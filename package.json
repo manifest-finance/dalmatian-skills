@@ -1,9 +1,11 @@
 {
   "name": "@manifest-finance/lookout",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "files": [
     "dist/cli",
+    "!dist/cli/test",
     "README.md"
   ],
   "engines": {

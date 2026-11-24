@@ -1,0 +1,56 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { EXIT } from "../src/errors.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const bin = join(root, "dist", "cli", "src", "bin.js");
+
+test("the binary prints help and exits 0", () => {
+  const r = spawnSync("node", [bin, "--help"], { encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /channel add/);
+});
+
+test("channel add from a non-terminal refuses and asks the user to run it", async () => {
+  const { setup, signIn } = await import("./helpers.js");
+  const ctx = await setup(); signIn(ctx);
+  try {
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url };
+    // The mock lives in this process, so the child must not block it: run asynchronously.
+    const { spawn } = await import("node:child_process");
+    const r = await new Promise<{ status: number | null; stderr: string }>((ok) => {
+      const p = spawn("node", [bin, "channel", "add", "ops", "--type", "slack"], { env });
+      let stderr = ""; p.stderr.on("data", (d) => { stderr += d; });
+      p.on("close", (status) => ok({ status, stderr }));
+      p.stdin.end("secret\n");
+    });
+    assert.equal(r.status, EXIT.usage); assert.match(r.stderr, /yourself in a terminal/);
+    assert.ok(!r.stderr.includes("secret\n"));
+    assert.ok(!ctx.mock.state.teams.acme.channels.some((c) => c.name === "ops"));
+  } finally { await ctx.close(); }
+});
+
+test("the packed tarball installs and runs", { timeout: 300_000 }, () => {
+  const tmp = mkdtempSync(join(tmpdir(), "lookout-pack-"));
+  try {
+    const packDir = join(tmp, "pack"), installDir = join(tmp, "install");
+    for (const d of [packDir, installDir]) spawnSync("mkdir", ["-p", d]);
+    const pack = spawnSync("npm", ["pack", "--pack-destination", packDir, "--silent"], { cwd: root, encoding: "utf8" });
+    assert.equal(pack.status, 0, `npm pack failed: ${pack.stderr}`);
+    const tgz = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
+    assert.equal(tgz.length, 1, "expected one tarball");
+    spawnSync("npm", ["init", "-y"], { cwd: installDir, encoding: "utf8" });
+    const inst = spawnSync("npm", ["install", "--no-audit", "--no-fund", join(packDir, tgz[0])], { cwd: installDir, encoding: "utf8" });
+    assert.equal(inst.status, 0, `npm install of the tarball failed (the registry must be reachable for the yaml dependency): ${inst.stderr}`);
+    const installed = join(installDir, "node_modules", ".bin", "lookout");
+    assert.ok(existsSync(installed), "lookout bin was not linked");
+    const r = spawnSync(installed, ["--help"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /channel add/);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});

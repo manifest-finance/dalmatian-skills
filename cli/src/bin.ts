@@ -6,7 +6,7 @@ function promptSecret(label: string): Promise<string> {
   const stdin = process.stdin;
   if (!stdin.isTTY) throw new LookoutError("usage", "run this command yourself in a terminal");
   return new Promise((resolve, reject) => {
-    process.stderr.write(label);
+    process.stderr.write(`${label}: `);
     let value = "";
     const done = (fn: () => void) => { stdin.setRawMode(false); stdin.pause(); stdin.off("data", onData); process.stderr.write("\n"); fn(); };
     const onData = (chunk: Buffer) => {

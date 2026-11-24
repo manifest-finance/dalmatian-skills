@@ -1,0 +1,127 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { EXIT } from "../src/errors.js";
+import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
+
+let ctx: Ctx;
+beforeEach(async () => { ctx = await setup(); signIn(ctx); });
+afterEach(async () => { await ctx.close(); });
+
+const team = () => ctx.mock.state.teams.acme;
+const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+const alert = (id: string, monitor: string, hours: number, tx: string) =>
+  ({ id, monitor, severity: "HIGH" as const, at: ago(hours), network: "ethereum_mainnet", tx_hash: tx, summary: `summary ${id}` });
+
+test("status lists monitors with active or paused state", async () => {
+  seed(ctx, [M("A"), M("B", { enabled: false })]);
+  team().alerts = [alert("1", "A", 1, "0xaaa"), alert("2", "A", 100, "0xbbb")];
+  assert.equal(await ctx.lookout("status"), 0, ctx.err());
+  assert.match(ctx.out(), /A\s+active\s+1\s+\d{4}-/);
+  assert.match(ctx.out(), /B\s+paused\s+0\s+-/);
+});
+
+test("status --json prints the server response", async () => {
+  seed(ctx, [M("A")]);
+  assert.equal(await ctx.lookout("status", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).monitors[0].name, "A");
+});
+
+test("status uses the team in the file, not the only team of the user", async () => {
+  write(ctx, FILE(0));
+  assert.equal(await ctx.lookout("status", "--json"), 0, ctx.err());
+  assert.equal(await ctx.lookout("status", "--team", "globex"), EXIT.not_found);
+});
+
+test("alerts filters by monitor and since", async () => {
+  seed(ctx, [M("A"), M("B")]);
+  team().alerts = [alert("1", "A", 1, "0xaaa"), alert("2", "B", 2, "0xbbb"), alert("3", "A", 100, "0xccc")];
+  assert.equal(await ctx.lookout("alerts"), 0, ctx.err());
+  assert.match(ctx.out(), /0xaaa/); assert.match(ctx.out(), /0xbbb/); assert.ok(!ctx.out().includes("0xccc"));
+  assert.equal(await ctx.lookout("alerts", "--monitor", "A", "--since", "7d"), 0);
+  assert.match(ctx.out(), /0xaaa/); assert.match(ctx.out(), /0xccc/); assert.ok(!ctx.out().includes("0xbbb"));
+  assert.match(ctx.out(), /HIGH\s+A\s+summary 1/);
+});
+
+test("alerts with a bad duration is validation_failed", async () => {
+  assert.equal(await ctx.lookout("alerts", "--since", "soon"), EXIT.validation_failed);
+});
+
+test("alerts with none says so", async () => {
+  assert.equal(await ctx.lookout("alerts"), 0);
+  assert.match(ctx.out(), /no alerts/);
+});
+
+test("schema prints every check and its parameters from the server", async () => {
+  assert.equal(await ctx.lookout("schema"), 0, ctx.err());
+  for (const w of ["frequency", "window_seconds", "rate_limit", "direction", "supply_change", "oracle_change", "depeg", "ethereum_mainnet", "discord",
+    "name", "network", "address", "events", "expression", "check", "severity", "channels", "enabled"]) assert.ok(ctx.out().includes(w), w);
+});
+
+test("schema output follows the server response", async () => {
+  const orig = ctx.io.env.LOOKOUT_API_URL;
+  assert.ok(orig);
+  assert.equal(await ctx.lookout("schema", "--json"), 0);
+  const s = JSON.parse(ctx.out());
+  assert.equal(s.version, 1);
+  assert.deepEqual(s.networks, ["ethereum_mainnet"]);
+});
+
+test("channel list shows names and types, never secrets", async () => {
+  assert.equal(await ctx.lookout("channel", "list"), 0);
+  assert.match(ctx.out(), /security\s+discord/);
+  assert.ok(!ctx.out().includes("hooks.example"));
+});
+
+test("channel add takes the secret from the prompt and never prints it", async () => {
+  ctx.io.promptSecret = async () => "https://hooks.example/s3cret";
+  assert.equal(await ctx.lookout("channel", "add", "ops", "--type", "slack"), 0, ctx.err());
+  assert.ok(!(ctx.out() + ctx.err()).includes("s3cret"));
+  assert.equal(await ctx.lookout("channel", "add", "ops2", "--type", "slack", "--json"), 0);
+  assert.ok(!(ctx.out() + ctx.err()).includes("s3cret"));
+  assert.equal(team().channels.find((c) => c.name === "ops")!.secret, "https://hooks.example/s3cret");
+});
+
+test("channel add rejects a secret passed as an argument", async () => {
+  assert.equal(await ctx.lookout("channel", "add", "ops", "--type", "slack", "--secret", "x"), EXIT.usage);
+  assert.ok(!team().channels.some((c) => c.name === "ops"));
+});
+
+test("channel add needs a name and a type", async () => {
+  assert.equal(await ctx.lookout("channel", "add", "--type", "slack"), EXIT.usage);
+  assert.equal(await ctx.lookout("channel", "add", "ops"), EXIT.usage);
+});
+
+test("channel add with an empty secret is a usage error", async () => {
+  ctx.io.promptSecret = async () => "";
+  assert.equal(await ctx.lookout("channel", "add", "ops", "--type", "slack"), EXIT.usage);
+});
+
+test("channel add with an unknown type is validation_failed", async () => {
+  ctx.io.promptSecret = async () => "https://hooks.example/x";
+  assert.equal(await ctx.lookout("channel", "add", "ops", "--type", "pager"), EXIT.validation_failed);
+});
+
+test("channel remove deletes a channel", async () => {
+  assert.equal(await ctx.lookout("channel", "remove", "security"), 0, ctx.err());
+  assert.equal(team().channels.length, 0);
+});
+
+test("channel remove of a missing channel is not_found", async () => {
+  assert.equal(await ctx.lookout("channel", "remove", "nope"), EXIT.not_found);
+});
+
+test("channel remove of a channel in use is validation_failed", async () => {
+  seed(ctx, [M("A")]);
+  assert.equal(await ctx.lookout("channel", "remove", "security"), EXIT.validation_failed);
+  assert.equal(team().channels.length, 1);
+});
+
+test("channel with an unknown subcommand is a usage error", async () => {
+  assert.equal(await ctx.lookout("channel", "frobnicate"), EXIT.usage);
+  assert.equal(await ctx.lookout("channel"), EXIT.usage);
+});
+
+test("--help lists every command", async () => {
+  assert.equal(await ctx.lookout("--help"), 0);
+  for (const c of ["login", "logout", "whoami", "pull", "plan", "apply", "status", "alerts", "schema", "channel list", "channel add", "channel remove"]) assert.ok(ctx.out().includes(c), c);
+});

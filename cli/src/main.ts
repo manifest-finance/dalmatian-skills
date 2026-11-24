@@ -1,6 +1,8 @@
 import { EXIT, LookoutError } from "./errors.js";
 import { login, logout, whoami } from "./commands/auth.js";
 import { apply, plan, pull } from "./commands/sync.js";
+import { alerts, schema, status } from "./commands/info.js";
+import { channel } from "./commands/channel.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
@@ -21,6 +23,10 @@ const COMMANDS: Record<string, { summary: string; run: Command }> = {
   pull: { summary: "write the server's monitors to lookout.yaml (--team, --force, --file)", run: pull },
   plan: { summary: "preview the file's changes (--lookback, --file)", run: plan },
   apply: { summary: "apply the planned changes (--prune, --file)", run: apply },
+  status: { summary: "show each monitor's state and recent alerts (--team, --file)", run: status },
+  alerts: { summary: "list alerts (--monitor, --since <24h|7d>, --team, --file)", run: alerts },
+  schema: { summary: "show the lookout.yaml fields, networks, channel types and checks", run: schema },
+  channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
 };
 
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
