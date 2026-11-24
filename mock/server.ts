@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { assertMatchesContract } from "./contract.js";
-import { diff, listKey, prepare, validate } from "./monitors.js";
+import { diff, listKey, normalise, validate } from "./monitors.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -139,8 +139,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   let slowDown = false;
   let url = "";
 
+  const findTeam = (slug: string): MockTeam | undefined => Object.hasOwn(state.teams, slug) ? state.teams[slug] : undefined;
   const teamFor = (email: string, slug: string): MockTeam => {
-    const t = Object.hasOwn(state.teams, slug) ? state.teams[slug] : undefined;
+    const t = findTeam(slug);
     if (!t || !t.members.includes(email)) throw new ApiError("not_found", "team not found");
     return t;
   };
@@ -152,6 +153,14 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { access_token, refresh_token, expires_in: 3600, token_type: "Bearer" };
   };
   const byUserCode = (uc: string) => [...devices.values()].find((d) => d.userCode === uc);
+  const setStatus = (uc: string, status: Device["status"]): boolean => {
+    const d = byUserCode(uc);
+    if (d) d.status = status;
+    return d !== undefined;
+  };
+  const mustSetStatus = (uc: string, status: Device["status"]) => {
+    if (!setStatus(uc, status)) throw new Error(`unknown user code ${uc}`);
+  };
 
   const routes: Route[] = [];
   const route = (method: string, template: string, auth: boolean, handler: (c: Ctx) => Reply) =>
@@ -197,7 +206,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   // Plan ids are random handles; the server remembers what each was issued for.
   const plans = new Map<string, { email: string; team: string; base: number; key: string }>();
   const checkList = (t: MockTeam, list: unknown[]) => {
-    const monitors = prepare(list);
+    const monitors = list.map(normalise);
     const { errors, badNetwork } = validate(monitors, t.channels.map((c) => c.name), SCHEMA.networks);
     if (errors.length) throw new ApiError("validation_failed", `${errors.length} validation error(s)`, { errors });
     if (badNetwork) throw new ApiError("unsupported_network", `network ${badNetwork} is not supported`, { network: badNetwork });
@@ -333,15 +342,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       if (path.startsWith("/__mock/")) {
         const b = raw ? JSON.parse(raw) : {};
         if (method === "POST" && path === "/__mock/approve") {
-          const d = byUserCode(b.user_code);
-          if (!d) return send(404, { error: "unknown user_code" });
-          d.status = "approved";
+          if (!setStatus(b.user_code, "approved")) return send(404, { error: "unknown user_code" });
           return send(200, { ok: true });
         }
         if (method === "POST" && path === "/__mock/seed") {
-          const t = Object.hasOwn(state.teams, b.team) ? state.teams[b.team] : undefined;
+          const t = findTeam(b.team);
           if (!t) return send(404, { error: "unknown team" });
-          if (b.monitors) { t.monitors = prepare(b.monitors); t.revision += 1; }
+          if (b.monitors) { t.monitors = b.monitors.map(normalise); t.revision += 1; }
           if (b.alerts) t.alerts = b.alerts;
           return send(200, { ok: true, revision: t.revision });
         }
@@ -389,17 +396,12 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   await new Promise<void>((ok) => server.listen(opts.port ?? 0, "127.0.0.1", ok));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  const setStatus = (uc: string, status: Device["status"]) => {
-    const d = byUserCode(uc);
-    if (!d) throw new Error(`unknown user code ${uc}`);
-    d.status = status;
-  };
   return {
     url, state, seen,
     close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
-    approve: (uc) => setStatus(uc, "approved"),
-    deny: (uc) => setStatus(uc, "denied"),
-    expireDevice: (uc) => setStatus(uc, "expired"),
+    approve: (uc) => mustSetStatus(uc, "approved"),
+    deny: (uc) => mustSetStatus(uc, "denied"),
+    expireDevice: (uc) => mustSetStatus(uc, "expired"),
     expireAccessTokens: () => { for (const t of accessTokens.values()) t.expired = true; },
     revokeAllTokens: () => { accessTokens.clear(); refreshTokens.clear(); },
     slowDownNext: () => { slowDown = true; },

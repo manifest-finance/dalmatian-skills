@@ -1,4 +1,4 @@
-import { API, TEAM } from "./bridge.mjs";
+import { seed } from "./bridge.mjs";
 import { TUNE_MONITORS, MINT_NAME } from "./tune-monitors.mjs";
 
 const HOUR = 3600_000;
@@ -14,10 +14,5 @@ const alerts = Array.from({ length: 40 }, (_, i) => ({
   summary: "Transfer from the zero address on HarborToken",
 }));
 
-const res = await fetch(`${API}/__mock/seed`, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ team: TEAM, monitors: TUNE_MONITORS, alerts }),
-});
-if (!res.ok) { console.error(`seed failed: ${res.status}`); process.exit(1); }
+await seed({ monitors: TUNE_MONITORS, alerts });
 console.log(`seeded ${TUNE_MONITORS.length} monitors and ${alerts.length} alerts`);

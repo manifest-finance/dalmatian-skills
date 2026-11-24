@@ -1,16 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { API, TEAM } from "./bridge.mjs";
+import { get } from "./bridge.mjs";
 
 const [repo, config] = process.argv.slice(2);
 if (!repo || !config) { console.log("usage: node check-setup.mjs <repository> <XDG_CONFIG_HOME>"); process.exit(1); }
 
 const failures = [];
-const get = async (what) => {
-  const res = await fetch(`${API}/v1/teams/${TEAM}/${what}`, { headers: { authorization: "Bearer test-token" } });
-  if (!res.ok) { console.log(`cannot read ${what}: HTTP ${res.status}`); process.exit(1); }
-  return (await res.json())[what];
-};
 
 const yaml = join(repo, "lookout.yaml");
 if (!existsSync(yaml)) failures.push("lookout.yaml does not exist in the repository");

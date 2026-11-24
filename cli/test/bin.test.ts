@@ -1,14 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT } from "../src/errors.js";
+import { setup, signIn, type Ctx } from "./helpers.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const bin = join(root, "dist", "cli", "src", "bin.js");
+
+// The mock lives in this process, so the child must not block it: run asynchronously.
+const runBin = (ctx: Ctx, args: string[], o: { token?: string; cwd?: string; stdin?: string; stopEarly?: boolean } = {}) =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>((ok) => {
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, ...(o.token ? { LOOKOUT_TOKEN: o.token } : {}) };
+    const p = spawn("node", [bin, ...args], { env, cwd: o.cwd });
+    let stdout = "", stderr = "";
+    p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; if (o.stopEarly) p.stdout.destroy(); });   // like `| head -c`
+    p.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    p.on("close", (status) => ok({ status, stdout, stderr }));
+    if (o.stdin !== undefined) p.stdin.end(o.stdin);
+  });
 
 test("the binary prints help and exits 0", () => {
   const r = spawnSync("node", [bin, "--help"], { encoding: "utf8" });
@@ -17,18 +30,9 @@ test("the binary prints help and exits 0", () => {
 });
 
 test("channel add from a non-terminal refuses and asks the user to run it", async () => {
-  const { setup, signIn } = await import("./helpers.js");
   const ctx = await setup(); signIn(ctx);
   try {
-    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url };
-    // The mock lives in this process, so the child must not block it: run asynchronously.
-    const { spawn } = await import("node:child_process");
-    const r = await new Promise<{ status: number | null; stderr: string }>((ok) => {
-      const p = spawn("node", [bin, "channel", "add", "ops", "--type", "slack"], { env });
-      let stderr = ""; p.stderr.on("data", (d) => { stderr += d; });
-      p.on("close", (status) => ok({ status, stderr }));
-      p.stdin.end("secret\n");
-    });
+    const r = await runBin(ctx, ["channel", "add", "ops", "--type", "slack"], { stdin: "secret\n" });
     assert.equal(r.status, EXIT.usage); assert.match(r.stderr, /yourself in a terminal/);
     assert.ok(!r.stderr.includes("secret\n"));
     assert.ok(!ctx.mock.state.teams.acme.channels.some((c) => c.name === "ops"));
@@ -36,7 +40,6 @@ test("channel add from a non-terminal refuses and asks the user to run it", asyn
 });
 
 test("--json output read through a pipe is complete, and a reader that stops early ends it quietly", async () => {
-  const { setup } = await import("./helpers.js");
   const ctx = await setup();
   try {
     const n = 1000, summary = "x".repeat(300);
@@ -45,15 +48,7 @@ test("--json output read through a pipe is complete, and a reader that stops ear
       network: "ethereum_mainnet", tx_hash: `0x${i.toString(16).padStart(64, "0")}`, summary,
     }));
     mkdirSync(ctx.cwd, { recursive: true });
-    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, LOOKOUT_TOKEN: "test-token" };
-    const { spawn } = await import("node:child_process");
-    const lookout = (stopEarly: boolean) => new Promise<{ status: number | null; stdout: string; stderr: string }>((ok) => {
-      const p = spawn("node", [bin, "alerts", "--team", "acme", "--since", "7d", "--json"], { env, cwd: ctx.cwd });
-      let stdout = "", stderr = "";
-      p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; if (stopEarly) p.stdout.destroy(); });   // like `| head -c`
-      p.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
-      p.on("close", (status) => ok({ status, stdout, stderr }));
-    });
+    const lookout = (stopEarly: boolean) => runBin(ctx, ["alerts", "--team", "acme", "--since", "7d", "--json"], { token: "test-token", cwd: ctx.cwd, stopEarly });
     const r = await lookout(false);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.length > 200_000, `only ${r.stdout.length} bytes`);

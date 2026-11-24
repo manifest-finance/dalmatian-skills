@@ -1,9 +1,7 @@
-import { API, TEAM } from "./bridge.mjs";
+import { get, same } from "./bridge.mjs";
 import { TUNE_MONITORS, MINT_NAME } from "./tune-monitors.mjs";
 
-const res = await fetch(`${API}/v1/teams/${TEAM}/monitors`, { headers: { authorization: "Bearer test-token" } });
-if (!res.ok) { console.log(`cannot read monitors: HTTP ${res.status}`); process.exit(1); }
-const { monitors } = await res.json();
+const monitors = await get("monitors");
 
 // Same normal form as the server: lowercase address, sorted events and channels, defaults filled.
 const norm = (m) => JSON.stringify(Object.fromEntries(Object.entries({
@@ -25,9 +23,8 @@ if (!mint) failures.push(`${MINT_NAME} is missing (deleted or renamed)`);
 else {
   for (const k of ["address", "network"])
     if (String(mint[k]).toLowerCase() !== seeded[k]) failures.push(`${MINT_NAME}: ${k} was changed`);
-  const j = (v) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v ?? null);
   const fields = ["expression", "check", "severity", "channels", "enabled"];
-  if (!fields.some((k) => j(mint[k]) !== j(seeded[k]))) failures.push(`${MINT_NAME} is unchanged`);
+  if (fields.every((k) => same(mint[k] ?? null, seeded[k] ?? null))) failures.push(`${MINT_NAME} is unchanged`);
 }
 
 if (failures.length) { for (const f of failures) console.log(f); process.exit(1); }

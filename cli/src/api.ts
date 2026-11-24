@@ -13,16 +13,18 @@ export const baseUrl = (io: Io): string => {
 /** For people and for agents, whose shell cannot show the code while plain `lookout login` waits. */
 export const LOGIN_HINT = "run: lookout login (agents: lookout login --start, then lookout login --wait)";
 
-const sameOrigin = (a: string, b: string) => {
-  try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+/** Was this stored URL recorded for the API the environment points at? Compares origins. */
+export const sameApi = (io: Io, stored: string): boolean => {
+  const base = baseUrl(io);
+  try { return new URL(stored).origin === new URL(base).origin; } catch { return false; }
 };
 
 interface Raw { status: number; text: string }
 
 async function send(io: Io, url: string, init: RequestInit): Promise<Raw> {
   try {
-    // redirect: "error" keeps the bearer from following a redirect to another host.
-    const res = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(io.timeoutMs ?? 30000) });
+    // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
+    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(io.timeoutMs ?? 30000) });
     return { status: res.status, text: await res.text() };
   } catch (e) {
     throw new LookoutError("unavailable", `cannot reach the API: ${(e as Error).name === "TimeoutError" ? "request timed out" : "network error"}`);
@@ -98,13 +100,19 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
 
 export async function api<T>(io: Io, method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
-  const base = baseUrl(io);
+  baseUrl(io);   // fail early on a missing or insecure LOOKOUT_API_URL
   const envToken = io.env.LOOKOUT_TOKEN;
-  if (envToken) return request<T>(io, method, path, envToken, opts);
+  if (envToken) {
+    try { return await request<T>(io, method, path, envToken, opts); } catch (e) {
+      // The variable wins over stored credentials, so `lookout login` cannot repair this.
+      if (e instanceof LookoutError && e.code === "unauthorized") throw new LookoutError("unauthorized", "the API rejected LOOKOUT_TOKEN; replace it, or unset it to use lookout login");
+      throw e;
+    }
+  }
 
   const creds = readCredentials(io);
   if (!creds) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
-  if (!sameOrigin(creds.api_url, base)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
+  if (!sameApi(io, creds.api_url)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
 
   try {
     return await request<T>(io, method, path, creds.access_token, opts);
@@ -113,15 +121,22 @@ export async function api<T>(io: Io, method: string, path: string, opts: { body?
   }
 
   const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
+  if (!creds.refresh_token) throw fail();   // the provider issued none at login
   // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
   const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: "lookout-cli" });
   const t = r.body;
-  if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) throw fail();
-  if (r.status !== 200 || typeof t.access_token !== "string" || typeof t.refresh_token !== "string") {
+  if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) {
+    // Another lookout process may have spent this refresh token first; its session is used, not cleared.
+    const now = readCredentials(io);
+    if (!now || now.refresh_token === creds.refresh_token || !sameApi(io, now.api_url)) throw fail();
+    return request<T>(io, method, path, now.access_token, opts);
+  }
+  if (r.status !== 200 || typeof t.access_token !== "string") {
     throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
   }
-  const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, access_token: t.access_token, refresh_token: t.refresh_token,
-    expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000 };
+  // A provider that does not rotate refresh tokens sends no new one; the current one stays valid (RFC 6749, section 6).
+  const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, access_token: t.access_token,
+    refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : creds.refresh_token };
   writeCredentials(io, fresh);
   try {
     return await request<T>(io, method, path, fresh.access_token, opts);

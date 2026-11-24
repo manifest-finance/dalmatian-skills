@@ -23,7 +23,7 @@ export async function setup(): Promise<Ctx> {
   const io: Io = {
     stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
     env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url },
-    cwd, isTTY: false,
+    cwd,
     promptSecret: async () => { throw new Error("no prompt in tests"); },
     sleep: async (ms) => { sleeps.push(ms); },
   };
@@ -35,7 +35,7 @@ export async function setup(): Promise<Ctx> {
 }
 
 export function signIn(ctx: Ctx): void {
-  writeCredentials(ctx.io, { api_url: ctx.mock.url, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "", expires_at: Date.now() + 3_600_000 });
+  writeCredentials(ctx.io, { api_url: ctx.mock.url, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "" });
 }
 
 export async function loginViaDeviceFlow(ctx: Ctx): Promise<void> {
