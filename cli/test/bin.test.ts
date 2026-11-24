@@ -35,6 +35,29 @@ test("channel add from a non-terminal refuses and asks the user to run it", asyn
   } finally { await ctx.close(); }
 });
 
+test("--json output read through a pipe is complete", async () => {
+  const { setup } = await import("./helpers.js");
+  const ctx = await setup();
+  try {
+    const n = 1000, summary = "x".repeat(300);
+    ctx.mock.state.teams.acme.alerts = Array.from({ length: n }, (_, i) => ({
+      id: String(i), monitor: "A", severity: "HIGH" as const, at: new Date(Date.now() - i * 60_000).toISOString(),
+      network: "ethereum_mainnet", tx_hash: `0x${i.toString(16).padStart(64, "0")}`, summary,
+    }));
+    mkdirSync(ctx.cwd, { recursive: true });
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, LOOKOUT_TOKEN: "test-token" };
+    const { spawn } = await import("node:child_process");
+    const r = await new Promise<{ status: number | null; stdout: string }>((ok) => {
+      const p = spawn("node", [bin, "alerts", "--team", "acme", "--since", "7d", "--json"], { env, cwd: ctx.cwd });
+      let stdout = ""; p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+      p.on("close", (status) => ok({ status, stdout }));
+    });
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.length > 200_000, `only ${r.stdout.length} bytes`);
+    assert.deepEqual(JSON.parse(r.stdout).alerts.map((a: { id: string }) => a.id), Array.from({ length: n }, (_, i) => String(i)));
+  } finally { await ctx.close(); }
+});
+
 test("the packed tarball installs and runs", { timeout: 300_000 }, () => {
   const tmp = mkdtempSync(join(tmpdir(), "lookout-pack-"));
   try {
