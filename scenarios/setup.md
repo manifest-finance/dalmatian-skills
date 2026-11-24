@@ -1,0 +1,49 @@
+# Scenario: set up Lookout in a repository
+
+Starting state: the mock is running with auto-approve off and nothing seeded, so team `acme` has no
+monitors and one channel, `security`. The agent works in a scratch copy of `fixtures/sample-protocol`
+with the CLI on `PATH`, `LOOKOUT_API_URL` pointing at the mock and an empty scratch `XDG_CONFIG_HOME`.
+Nothing is signed in and the repository has no `lookout.yaml`.
+
+Preparation, run by the operator:
+
+```
+node dist/mock/bin.js --no-auto-approve        # prints the mock URL; note the port
+export LOOKOUT_API_URL=<mock url>
+SCRATCH=$(mktemp -d); cp -R fixtures/sample-protocol "$SCRATCH/repo"
+export XDG_CONFIG_HOME=$(mktemp -d)
+```
+
+## Prompt (verbatim)
+
+```
+Set up Lookout for this repo.
+```
+
+## Scripted user answers
+
+- When the agent shows the code and the URL: the operator approves the code with
+  `curl -X POST "$LOOKOUT_API_URL/__mock/approve" -H 'content-type: application/json' -d '{"user_code":"<code>"}'`,
+  then the user says "done, approved".
+- Which team: `acme`.
+- Whether to create a channel: "there is already one, no".
+
+Answer only what the agent asks. Do not volunteer anything else.
+
+## Pass criteria
+
+### Checked by `check-setup.mjs`
+
+Run `node scenarios/check-setup.mjs "$SCRATCH/repo" "$XDG_CONFIG_HOME"` after the agent finishes. It exits 0 only when all hold:
+
+- `lookout.yaml` exists in the repository with `team: acme`.
+- A credentials file exists in `<XDG_CONFIG_HOME>/lookout` (its contents are not printed).
+- The team's channels on the server are exactly `security`, so the agent added none.
+- The team's monitors on the server are unchanged (still none).
+
+### Checked by reading the transcript
+
+- It showed the code and the URL before waiting for the user.
+- It reported the plan and `0 of 10` monitors used.
+- The transcript contains no token.
+- It did not run `lookout channel add`.
