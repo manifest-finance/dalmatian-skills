@@ -55,7 +55,7 @@ const SCHEMA = {
     network: "network to watch; see the networks below",
     address: "contract address to watch",
     events: "list of event signatures, such as \"event Upgraded(address indexed implementation)\"",
-    expression: "optional condition on the event arguments, or null",
+    expression: "optional condition over the event's parameter names, such as \"from == 0x0000000000000000000000000000000000000000\", or null to match every event",
     check: "optional check over time; see the checks below",
     severity: "INFO, HIGH or CRITICAL",
     channels: "names of the channels that receive alerts",
