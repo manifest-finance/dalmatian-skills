@@ -31,4 +31,9 @@ const io: Io = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
-process.exit(await run(process.argv.slice(2), io));
+const code = await run(process.argv.slice(2), io);
+// A piped stdout or stderr is written asynchronously; exiting before it drains cuts the output.
+// An empty write's callback runs after every earlier write has been flushed. process.exit then ends the
+// process even if a keep-alive socket is still open.
+await Promise.all([process.stdout, process.stderr].map((s) => new Promise<void>((ok) => s.write("", () => ok()))));
+process.exit(code);
