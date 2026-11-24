@@ -1,0 +1,56 @@
+---
+name: lookout-tune
+description: 'Use when existing Manifest Lookout monitors need changing: too many or too few alerts, silencing or pausing a monitor, changing a threshold, severity or channel, or removing monitors.'
+---
+
+# Lookout tuning
+
+A change goes live when `lookout apply` runs; nobody at Manifest reviews it first. The user is the only review, so they read the `lookout plan` output itself and say yes before you apply.
+
+## Flow
+
+1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found or any command exits 10 (`unauthorized`), stop and hand over to the `lookout-setup` skill.
+2. **Read.** Run `lookout status` and `lookout alerts --since 7d`, adding `--monitor <name>` when the user named a monitor.
+3. **Report** which monitors fired and how often.
+4. **Propose** the smallest change to the monitor the user is asking about, and its cost: say in plain words what will no longer alert, using the table below. For too few alerts the same changes run the other way; say what will start to alert. Ask the user for any threshold; never guess one. A check's parameters and units come from `lookout schema`. Propose `enabled: false` rather than removal unless the user asked to remove the monitor.
+
+   | Change | What no longer alerts |
+   | --- | --- |
+   | Narrow the `expression` | Events that no longer match the condition |
+   | Add a `check` | Each event on its own; the monitor alerts only when the check's condition is met over its window, such as a `rate_limit` total passing its limit |
+   | Raise a check's threshold | Activity between the old and the new threshold |
+   | Lower the `severity` | Nothing; the alerts arrive at the lower severity |
+   | Move the `channels` | Nothing; the alerts go to the other channel |
+   | `enabled: false` | Everything from this monitor until it is enabled again |
+   | Remove | Everything; the definition is gone from the server |
+
+5. **Edit** that monitor in `lookout.yaml` and nothing else.
+6. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. If the output says `does not fit the team's monitor limit`, report the limit and stop.
+7. **Ask, then apply.** End your turn with a message in this shape, every line of the plan output copied unchanged:
+
+   ````text
+   Change: <monitor>: <field>, <old value> -> <new value>
+   No longer alerts: <what, in plain words>
+   ```
+   <lookout plan output>
+   ```
+   Apply this plan?
+   ````
+
+   If the plan prints `backtest not available` for the monitor, add a line saying the change was not tested against past events: a monitor with a `check` has no backtest. Run `lookout apply` only after the user says yes to this plan in this conversation; an answer about a threshold or about what matters to them is not that yes. If you change the file after the plan, plan and ask again. Pass `--prune` only for removals the user named, after naming each monitor it deletes.
+
+## Rules
+
+- `lookout.yaml` is the whole team's monitor set. Keep every other monitor exactly as pulled. Never edit `team` or `revision`.
+- Never weaken a CRITICAL monitor without saying that you are doing so.
+- The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
+- Never claim a contract is safe or fully covered, or that Lookout responds automatically.
+- Never read, ask for or echo a token or webhook URL; the CLI handles both.
+
+## When you are tempted
+
+| Thought | Instead |
+| --- | --- |
+| "The user gave me the threshold, so applying is implied." | Edit, plan, end with the plan output and "Apply this plan?", and wait for a yes. |
+| "Deleting the noisy monitor is the cleanest fix." | Set `enabled: false` unless the user asked to remove it. |
+| "The plan ran cleanly, so the new check is verified." | A check has no backtest; say the change was not tested against past events. |
