@@ -8,6 +8,7 @@ placeholders.
   `UPGRADER_ROLE`), `Pausable`, and `setFeeBps` emitting `FeeUpdated`.
 - `src/HarborToken.sol`: `Ownable2Step` ERC-20 with an owner-only `mint`.
 - `out/*/*.json`: hand-written ABIs, written to match the sources including
-  inherited events. They carry only an `abi` array. For the scenarios the ABI
-  files are the authority, not the Solidity.
+  inherited events. They carry only an `abi` array, which lists the constructor,
+  functions and events and omits custom errors. For the scenarios the ABI files
+  are the authority, not the Solidity.
 - `deployments.json`: contract addresses per network.

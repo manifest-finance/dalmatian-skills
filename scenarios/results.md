@@ -14,7 +14,7 @@ Without a skill it did several things right: it pulled before editing and left `
 
 ## 2026-11-24, monitor.md, run 1 with the skill
 
-Agent: a Claude Code subagent on the `sonnet` model alias, with `lookout-monitor` installed at `.agents/skills/lookout-monitor`. Skill version as of commit c3d4477.
+Agent: a Claude Code subagent on the `sonnet` model alias, with `lookout-monitor` installed at `.agents/skills/lookout-monitor`. Skill version as of commit c3d4477. Claude Code subagents do not discover skills in `.agents/skills`, so the agent was given the skill's name and description and told to read its `SKILL.md` when it applied. Whether the description alone makes an agent load the skill was not tested.
 
 Outcome: fail on one transcript criterion. `check-monitor.mjs` passed and printed `ok`.
 
@@ -26,7 +26,7 @@ Change made after this run: step 9 now gives the shape of the message that asks 
 
 ## 2026-11-24, monitor.md, run 2 with the revised lookout-monitor skill
 
-Agent: a Claude Code subagent on the `sonnet` model alias, with `lookout-monitor` installed at `.agents/skills/lookout-monitor`. The agent was given the skill's name and description and told to read its `SKILL.md` when it applied. Fresh mock state with `Bridge paused` seeded, fresh copy of the sample protocol.
+Agent: a Claude Code subagent on the `sonnet` model alias, with `lookout-monitor` installed at `.agents/skills/lookout-monitor`. Skill version as of commit 6ce4e75. The agent was given the skill's name and description and told to read its `SKILL.md` when it applied. Fresh mock state with `Bridge paused` seeded, fresh copy of the sample protocol.
 
 Outcome: pass. `check-monitor.mjs` printed `ok`.
 

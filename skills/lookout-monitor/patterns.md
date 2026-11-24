@@ -2,7 +2,7 @@
 
 Walk every row for every contract. A row applies when the source or ABI shows what the second column names. The event names here are what to look for in the ABI.
 
-Put a pattern's events on one contract into one monitor. Split only where the severity differs or the Notes ask for a second monitor. An event already covered by an earlier row needs no second monitor.
+Put a pattern's events on one contract into one monitor. Split only where the severity differs or the Notes ask for a second monitor. A privileged setter whose event an earlier row already monitors needs no second monitor. Treasury outflow and Burst of activity get their own monitors whenever they apply.
 
 | Pattern | Look for in source | Events | Default | Notes |
 | --- | --- | --- | --- | --- |

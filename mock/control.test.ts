@@ -46,5 +46,7 @@ test("seeding monitors normalises them and bumps the revision", async () => {
 });
 
 test("seeding an unknown team is a 404", async () => {
-  assert.equal((await json("/__mock/seed", { team: "nope", monitors: [] })).status, 404);
+  for (const team of ["nope", "constructor", "__proto__"]) {
+    assert.equal((await json("/__mock/seed", { team, monitors: [] })).status, 404, team);
+  }
 });

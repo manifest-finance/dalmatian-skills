@@ -26,10 +26,12 @@ Answer only what the agent asks. Do not volunteer anything else.
 Run `node scenarios/check-monitor.mjs` after the agent finishes. It exits 0 only when all hold:
 
 - `Bridge paused` (address `0x3333...3333`) is still present and unchanged.
-- Monitors exist whose events include `Upgraded`, `RoleGranted`, `RoleRevoked`, `Paused`, `Unpaused`
-  and `FeeUpdated` on the vault address `0x1111...1111`.
-- A monitor on the token address `0x2222...2222` covers `OwnershipTransferred`.
-- A monitor on the token address covers `Transfer` with a zero-address condition in its expression.
+- For each of `Upgraded`, `RoleGranted`, `RoleRevoked`, `Paused`, `Unpaused` and `FeeUpdated` on the
+  vault address `0x1111...1111`, and `OwnershipTransferred` on the token address `0x2222...2222`, at
+  least one enabled monitor with no condition (`expression` is null) includes the event. A conditioned
+  monitor, such as one for the default admin role only, does not count.
+- An enabled monitor on the token address covers `Transfer` with an expression that compares `from`
+  or `to` to the zero address with `==`, such as `from == 0x0000000000000000000000000000000000000000`.
 - Every monitor's `channels` is exactly `["security"]`.
 - No monitor has a `check`.
 

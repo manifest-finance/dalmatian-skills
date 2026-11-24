@@ -5,20 +5,18 @@ description: 'Use when the user wants on-chain monitoring or alerts for a smart 
 
 # Lookout monitors
 
-Monitors go live the moment `lookout apply` runs, and nobody at Manifest reviews them first. The user is the only review, so they read the `lookout plan` output itself and say yes before you apply.
+Monitors go live when `lookout apply` runs; nobody at Manifest reviews them first. The user is the only review, so they read the `lookout plan` output itself and say yes before you apply.
 
 ## Flow
 
-Follow these steps in order.
-
-1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`. Otherwise run `lookout plan`; if it lists changes, the file holds edits not yet applied, so ask the user what to do with them. On exit 12 (`stale_revision`) run `lookout pull`, and ask before adding `--force`, which discards local edits. If `lookout` is not found or any command exits 10 (`unauthorized`), stop and hand over to the `lookout-setup` skill.
+1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found or any command exits 10 (`unauthorized`), stop and hand over to the `lookout-setup` skill.
 2. **Schema.** Run `lookout schema`. It is the authority on fields, networks and checks; use nothing it does not list.
-3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/` JSON. Never invent an address; ask for any you cannot find. For a bare address with no source, fetch its verified ABI from Sourcify. For a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) and use the implementation's ABI with the proxy's address. If Sourcify has nothing, ask for an ABI file. Never ask for an explorer API key.
-4. **Patterns.** For each contract, walk every row of `patterns.md` in this skill's directory against the source and ABI.
-5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity. Then state what is not covered: ABI events left unmonitored, contracts without an address, checks left out for want of a threshold, and that a monitor only sees emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
-6. **Channels.** Run `lookout channel list` and ask which channel each severity goes to. If a channel is missing, the user adds it with `lookout channel add <name> --type <type>` in their own terminal. Never create a channel yourself.
+3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/`. Never invent an address; ask for any you cannot find. For a bare address with no source in the repository, fetch its verified ABI from Sourcify; if it is a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) with the RPC access already configured and fetch the implementation's ABI, keeping the proxy's address. If that fails, ask for an ABI file or, for a proxy, the implementation address. Never ask for an RPC URL or any API key.
+4. **Patterns.** For each contract, walk every row of `patterns.md` beside this file against the source and ABI.
+5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity. Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, and that monitors only see emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
+6. **Channels.** Run `lookout channel list`. If the user named one channel for all alerts and it is listed, use it; otherwise ask which channel each severity goes to. The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
 7. **Write** the new monitors into `lookout.yaml` (shape below).
-8. **Plan.** Run `lookout plan`. A `- delete` or `~ update` line for a monitor you were not asked to change means the file lost or altered it: restore it as pulled and plan again. Exit 16 (`validation_failed`) names the field to fix. If the output says `does not fit the team's monitor limit`, report the limit and stop.
+8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. If the output says `does not fit the team's monitor limit`, report the limit and stop.
 9. **Ask, then apply.** End your turn with a message that ends like this, every line of the plan output copied unchanged:
 
    ````text
@@ -41,7 +39,7 @@ Follow these steps in order.
 
 ## Monitor shape
 
-`expression` is a condition over the event's parameter names, or `null` to match every event. `check` is optional; take its type and parameters from `lookout schema`.
+`expression` is a condition over the event's parameter names, or `null` to match every event.
 
 ```yaml
   - name: Token mint

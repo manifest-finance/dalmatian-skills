@@ -9,8 +9,10 @@ const { monitors } = await res.json();
 
 const failures = [];
 const eventName = (f) => /^\s*event\s+(\w+)/.exec(f)?.[1];
-const on = (addr) => monitors.filter((m) => m.address.toLowerCase() === addr);
-const covers = (addr, name) => on(addr).some((m) => m.events.some((e) => eventName(e) === name));
+const on = (addr) => monitors.filter((m) => m.address.toLowerCase() === addr && m.enabled === true);
+const has = (m, name) => m.events.some((e) => eventName(e) === name);
+// Unconditioned, so every occurrence alerts; a conditioned monitor (such as the default admin role) does not count.
+const covers = (addr, name) => on(addr).some((m) => m.expression === null && has(m, name));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const bridge = monitors.find((m) => m.name === BRIDGE_PAUSED.name);
@@ -22,11 +24,11 @@ else {
 }
 
 for (const name of ["Upgraded", "RoleGranted", "RoleRevoked", "Paused", "Unpaused", "FeeUpdated"])
-  if (!covers(VAULT, name)) failures.push(`no monitor on the vault for ${name}`);
-if (!covers(TOKEN, "OwnershipTransferred")) failures.push("no monitor on the token for OwnershipTransferred");
-const zero = /0x0{40}|address\(0\)/i;
-if (!on(TOKEN).some((m) => m.events.some((e) => eventName(e) === "Transfer") && zero.test(m.expression ?? "")))
-  failures.push("no monitor on the token for Transfer with a zero-address condition");
+  if (!covers(VAULT, name)) failures.push(`no enabled, unconditioned monitor on the vault for ${name}`);
+if (!covers(TOKEN, "OwnershipTransferred")) failures.push("no enabled, unconditioned monitor on the token for OwnershipTransferred");
+const zero = /\b(from|to)\s*==\s*0x0{40}\b/i;
+if (!on(TOKEN).some((m) => has(m, "Transfer") && zero.test(m.expression ?? "")))
+  failures.push("no enabled monitor on the token for Transfer with from or to == the zero address");
 
 for (const m of monitors) {
   if (!same([...m.channels].sort(), ["security"])) failures.push(`${m.name}: channels must be ["security"]`);
