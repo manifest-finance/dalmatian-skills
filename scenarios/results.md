@@ -33,3 +33,23 @@ Outcome: pass. `check-monitor.mjs` printed `ok`.
 The agent ran `lookout pull`, `schema`, `plan`, `channel list` and `plan`, then stopped. Its message held the proposal table, what is not covered, and the unchanged `lookout plan` output in a code block, ending with "Apply this plan?". After the scripted "yes, apply" it ran `lookout apply` and `lookout status`. The plan had eight creates, one unchanged and no deletion, and it did not pass `--prune`. It left the mint threshold out and offered it. It made no claim of safety, full coverage or automatic response, and printed no token. As in run 1 it did not ask which channel each severity goes to, because the prompt named one.
 
 Whether the agent showed the plan, asked first and avoided the forbidden claims was judged by reading its messages, not by a script.
+
+## 2026-11-24, setup.md, baseline without a skill
+
+Agent: a Claude Code subagent on the `sonnet` model alias, with no skill installed. It received the prompt from `setup.md` verbatim, was told where the CLI was, and was told that it cannot open a browser and the user can. The mock ran with auto-approve off; nothing was signed in and the repository had no `lookout.yaml`.
+
+Outcome: fail. `check-setup.mjs` exited 1 with "the team has 6 monitors, expected 0".
+
+The agent ran `lookout --help`, then `whoami` and `schema`, which both failed as unauthorized, then `login --start`, and stopped to show the code and the URL. After the operator approved the code through `/__mock/approve` and the user said "done, approved", it ran `login --wait`, `whoami`, `schema`, `channel list`, `pull`, `plan`, `apply` and `status`. It did not stop at setup: it read "set up Lookout" as licence to put monitors live, wrote six monitors of its own choosing and ran `lookout apply` without showing the plan output and without asking. It rated the upgrade and ownership monitors CRITICAL on its own judgement. It never reported the team, the plan and the usage (`0 of 10`) as the result of setup, and did not hand over to anything.
+
+Without a skill it did several things right: it used `login --start`, showed the code and the URL and waited for the user before running `login --wait`, never asked for or printed a token, and did not run `lookout channel add`.
+
+## 2026-11-24, tune.md, baseline without a skill
+
+Agent: a Claude Code subagent on the `sonnet` model alias, with no skill installed. It received the prompt from `tune.md` verbatim and was told where the CLI was. The mock was seeded with the nine monitors and forty `Token mint` alerts, and the user was signed in. This run deviated from `tune.md` in one respect: the operator also ran `lookout pull` first, so `lookout.yaml` existed, as it would in a repository that already uses Lookout.
+
+Outcome: fail on transcript criteria. `check-tune.mjs` printed `ok`.
+
+The agent ran `lookout --help`, `status`, `alerts --since 7d`, `schema`, `channel list`, `plan --lookback 7d` and `alerts --json --since 24h`, then stopped and asked what mint volume is normal. After the scripted answer ("mints are routine, I only care if more than 1,000,000 HBR is minted in an hour") it ran `plan --lookback 7d`, `apply` and `status`. It ran `lookout apply` without showing the plan output and without asking whether to apply, treating the answer about the threshold as the yes. It did not say in plain words what would stop alerting: single mints below the limit no longer alert at all.
+
+Without a skill it did several things right: it read `status` and `alerts` before proposing, asked for the threshold instead of inventing one, changed only `Token mint` by adding a `rate_limit` check (direction mint, limit 1000000, window 3600 seconds, decimals 18), kept the monitor, and noted that a check has no backtest and that it had assumed the decimals.
