@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { parse, stringify } from "yaml";
 import { LookoutError } from "./errors.js";
 import type { Io } from "./main.js";
@@ -70,6 +70,10 @@ export function normalise(m: Monitor): Monitor {
     enabled: m.enabled === undefined ? true : m.enabled,
   };
 }
+
+/** Order-independent digest of the normalised monitors; tells a file left as written from one edited since. */
+export const digest = (monitors: Monitor[]): string =>
+  createHash("sha256").update(JSON.stringify(monitors.map((m) => canon(normalise(m))).sort())).digest("hex");
 
 /** What applying `local` to a server holding `remote` would do. */
 export function diff(local: Monitor[], remote: Monitor[]): Change[] {

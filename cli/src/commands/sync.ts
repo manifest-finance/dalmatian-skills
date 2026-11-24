@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl } from "../api.js";
 import { readPrivate, removePrivate, writePrivate } from "../config.js";
-import { diff, filePath, readFile, writeFile, type Change, type LookoutFile, type Monitor } from "../file.js";
+import { diff, digest, filePath, readFile, writeFile, type Change, type LookoutFile, type Monitor } from "../file.js";
 import type { Io } from "../main.js";
 
 interface Listing { team: string; revision: number; monitors: Monitor[] }
@@ -32,9 +32,16 @@ async function guarded<T>(json: boolean, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function planName(path: string): string {
-  return `plans/${createHash("sha256").update(realpathSync(path)).digest("hex")}.json`;
+/** Per-file state in the config directory, keyed by the file's real path so a symlink shares it. */
+function stateName(kind: "plans" | "synced", path: string): string {
+  return `${kind}/${createHash("sha256").update(realpathSync(path)).digest("hex")}.json`;
 }
+
+/** Records what pull or apply wrote, so a later pull can tell a stale file from one with local edits. */
+const recordSynced = (io: Io, path: string, monitors: Monitor[]) =>
+  writePrivate(io, stateName("synced", path), JSON.stringify({ monitors: digest(monitors) }));
+const unedited = (io: Io, path: string, f: LookoutFile) =>
+  (readPrivate(io, stateName("synced", path)) as { monitors?: unknown } | null)?.monitors === digest(f.monitors);
 
 function needFile(path: string): LookoutFile {
   const f = readFile(path);
@@ -61,13 +68,16 @@ export async function pull(io: Io, args: string[], json: boolean): Promise<void>
   const slug = await resolveTeam(io, values.team, local?.team);
   const remote = await api<Listing>(io, "GET", `/v1/teams/${encodeURIComponent(slug)}/monitors`);
   const changes = local ? diff(local.monitors, remote.monitors) : [];
-  if (changes.length && !values.force) {
+  // A file unchanged since the last pull or apply is only stale: refresh it. Without a record, assume local edits.
+  if (changes.length && !values.force && !unedited(io, path, local!)) {
     throw new LookoutError("local_changes", `${path} differs from the server; use --force to overwrite it:\n${changes.map(line).join("\n")}`, { changes });
   }
   writeFile(path, { team: remote.team, revision: remote.revision, monitors: remote.monitors });
-  const upToDate = !!local && !changes.length;
-  io.stdout(json ? JSON.stringify({ team: remote.team, revision: remote.revision, monitors: remote.monitors.length, up_to_date: upToDate }) + "\n"
-    : upToDate ? "up to date\n" : `wrote ${path} (revision ${remote.revision}, ${remote.monitors.length} monitors)\n`);
+  recordSynced(io, path, remote.monitors);
+  const updated = local ? diff(remote.monitors, local.monitors) : [];   // what this pull changed in the file
+  io.stdout(json ? JSON.stringify({ team: remote.team, revision: remote.revision, monitors: remote.monitors.length, up_to_date: !!local && !updated.length, changes: updated }) + "\n"
+    : !local ? `wrote ${path} (revision ${remote.revision}, ${remote.monitors.length} monitors)\n`
+    : !updated.length ? "up to date\n" : `updated ${path} to revision ${remote.revision}:\n${updated.map(line).join("\n")}\n`);
 }
 
 export async function plan(io: Io, args: string[], json: boolean): Promise<void> {
@@ -77,7 +87,7 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
   const lookback = values.lookback ?? "30d";
   const r = await guarded(json, () => api<PlanResult>(io, "POST", `/v1/teams/${team(f)}/plan`,
     { body: { base_revision: f.revision, monitors: f.monitors, lookback } }));
-  writePrivate(io, planName(path), JSON.stringify({ plan_id: r.plan_id, api_url: baseUrl(io) }));
+  writePrivate(io, stateName("plans", path), JSON.stringify({ plan_id: r.plan_id, api_url: baseUrl(io) }));
   if (json) { io.stdout(JSON.stringify(r) + "\n"); return; }
   const u = r.usage.monitors;
   const out = [...r.changes.map(line), `= ${r.unchanged} unchanged`,
@@ -91,13 +101,14 @@ export async function apply(io: Io, args: string[], json: boolean): Promise<void
   const { values } = parseArgs({ args, options: { prune: { type: "boolean" }, file: { type: "string" } }, allowPositionals: false });
   const path = filePath(io, values.file);
   const f = needFile(path);
-  const saved = readPrivate(io, planName(path)) as { plan_id?: unknown; api_url?: unknown } | null;
+  const saved = readPrivate(io, stateName("plans", path)) as { plan_id?: unknown; api_url?: unknown } | null;
   if (!saved || typeof saved.plan_id !== "string" || saved.api_url !== baseUrl(io)) {
     throw new LookoutError("plan_required", "no plan for this file against this API; run: lookout plan");
   }
   const r = await guarded(json, () => api<Listing>(io, "PUT", `/v1/teams/${team(f)}/monitors`,
     { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }));
   writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
-  removePrivate(io, planName(path));
+  recordSynced(io, path, f.monitors);
+  removePrivate(io, stateName("plans", path));
   io.stdout(json ? JSON.stringify({ applied: true, revision: r.revision }) + "\n" : `applied; revision ${r.revision}\n`);
 }

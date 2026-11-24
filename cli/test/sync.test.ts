@@ -112,6 +112,40 @@ test("pull refuses to overwrite local changes, shows them, and obeys --force", a
   assert.equal(readFile(path())!.monitors.length, 1);
 });
 
+test("pull refreshes a stale file that has no local edits, without --force", async () => {
+  await seed(ctx, [M("A")]); assert.equal(await ctx.lookout("pull"), 0);
+  await seed(ctx, [M("A"), M("B")]);                      // another member applied a change
+  assert.equal(await ctx.lookout("pull"), 0, ctx.err());
+  assert.match(ctx.out(), /updated .* to revision 2/); assert.match(ctx.out(), /\+ create B/);
+  const f = readFile(path())!; assert.equal(f.revision, 2); assert.deepEqual(f.monitors.map((m) => m.name), ["A", "B"]);
+  assert.equal(await ctx.lookout("pull", "--json"), 0); assert.equal(JSON.parse(ctx.out()).up_to_date, true);
+});
+
+test("pull keeps a stale file that has local edits, and --force still overwrites it", async () => {
+  await seed(ctx, [M("A")]); await ctx.lookout("pull");
+  write(ctx, FILE(1, M("A"), M("Mine"))); const before = readFileSync(path(), "utf8");
+  await seed(ctx, [M("A"), M("B")]);
+  assert.equal(await ctx.lookout("pull"), EXIT.local_changes); assert.match(ctx.err(), /Mine/);
+  assert.equal(readFileSync(path(), "utf8"), before);
+  assert.equal(await ctx.lookout("pull", "--force"), 0);
+  assert.deepEqual(readFile(path())!.monitors.map((m) => m.name), ["A", "B"]);
+});
+
+test("a stale file with no record of its last pull or apply behaves as before", async () => {
+  await seed(ctx, [M("A")]); write(ctx, FILE(1, M("A")));
+  await seed(ctx, [M("A"), M("B")]);
+  assert.equal(await ctx.lookout("pull"), EXIT.local_changes); assert.match(ctx.err(), /- delete B/);
+  assert.equal(readFile(path())!.monitors.length, 1);
+});
+
+test("after apply, a later stale pull refreshes without --force", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan"); assert.equal(await ctx.lookout("apply"), 0);
+  await seed(ctx, [M("A"), M("B")]);
+  assert.equal(await ctx.lookout("pull"), 0, ctx.err()); assert.match(ctx.out(), /updated .* to revision 2/);
+  assert.deepEqual(readFile(path())!.monitors.map((m) => m.name), ["A", "B"]);
+  assert.equal(readdirSync(join(ctx.configHome, "lookout", "synced")).length, 1);
+});
+
 test("a file removing a monitor needs --prune and names it", async () => {
   await seed(ctx, [M("A"), M("B")]); write(ctx, FILE(1, M("A")));
   await ctx.lookout("plan"); assert.match(ctx.out(), /- delete B/); assert.match(ctx.out(), /lookout apply --prune/);
