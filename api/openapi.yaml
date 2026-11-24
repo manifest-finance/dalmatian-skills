@@ -398,10 +398,11 @@ components:
                   limit: { type: [integer, "null"], minimum: 0 }
     Schema:
       type: object
-      required: [version, networks, severities, channel_types, checks]
+      required: [version, fields, networks, severities, channel_types, checks]
       additionalProperties: false
       properties:
         version: { const: 1 }
+        fields: { type: object, additionalProperties: { type: string } }
         networks: { type: array, items: { type: string } }
         severities: { type: array, items: { enum: [INFO, HIGH, CRITICAL] } }
         channel_types: { type: array, items: { enum: [discord, slack, webhook] } }

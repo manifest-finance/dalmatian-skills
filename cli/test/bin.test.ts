@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,12 +39,13 @@ test("the packed tarball installs and runs", { timeout: 300_000 }, () => {
   const tmp = mkdtempSync(join(tmpdir(), "lookout-pack-"));
   try {
     const packDir = join(tmp, "pack"), installDir = join(tmp, "install");
-    for (const d of [packDir, installDir]) spawnSync("mkdir", ["-p", d]);
+    for (const d of [packDir, installDir]) mkdirSync(d);
     const pack = spawnSync("npm", ["pack", "--pack-destination", packDir, "--silent"], { cwd: root, encoding: "utf8" });
     assert.equal(pack.status, 0, `npm pack failed: ${pack.stderr}`);
     const tgz = readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
     assert.equal(tgz.length, 1, "expected one tarball");
-    spawnSync("npm", ["init", "-y"], { cwd: installDir, encoding: "utf8" });
+    const init = spawnSync("npm", ["init", "-y"], { cwd: installDir, encoding: "utf8" });
+    assert.equal(init.status, 0, `npm init failed: ${init.stderr}`);
     const inst = spawnSync("npm", ["install", "--no-audit", "--no-fund", join(packDir, tgz[0])], { cwd: installDir, encoding: "utf8" });
     assert.equal(inst.status, 0, `npm install of the tarball failed (the registry must be reachable for the yaml dependency): ${inst.stderr}`);
     const installed = join(installDir, "node_modules", ".bin", "lookout");
