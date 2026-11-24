@@ -1,5 +1,6 @@
 import { EXIT, LookoutError } from "./errors.js";
 import { login, logout, whoami } from "./commands/auth.js";
+import { apply, plan, pull } from "./commands/sync.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
@@ -17,6 +18,9 @@ const COMMANDS: Record<string, { summary: string; run: Command }> = {
   login: { summary: "sign in with the device flow (--start, --wait)", run: login },
   logout: { summary: "forget the stored credentials", run: logout },
   whoami: { summary: "show the signed-in user and team usage", run: whoami },
+  pull: { summary: "write the server's monitors to lookout.yaml (--team, --force, --file)", run: pull },
+  plan: { summary: "preview the file's changes (--lookback, --file)", run: plan },
+  apply: { summary: "apply the planned changes (--prune, --file)", run: apply },
 };
 
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"

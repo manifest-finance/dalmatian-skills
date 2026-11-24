@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { startMock, type MockHandle, type Monitor } from "../../mock/server.js";
 import { normalise } from "../../mock/monitors.js";
 import { run, type Io } from "../src/main.js";
+import { stringify } from "yaml";
 import { writeCredentials } from "../src/config.js";
 
 export type Ctx = {
@@ -63,3 +64,20 @@ export async function startStub(handler: Parameters<typeof createServer>[1]) {
     close: () => new Promise<void>((ok) => { server.closeAllConnections(); server.close(() => ok()); }),
   };
 }
+
+/** Write `lookout.yaml` (or `name`) in the test's working directory. */
+export function write(ctx: Ctx, yamlText: string, name = "lookout.yaml"): string {
+  mkdirSync(ctx.cwd, { recursive: true });
+  const p = join(ctx.cwd, name);
+  writeFileSync(p, yamlText);
+  return p;
+}
+
+export const M = (name: string, extra: Record<string, unknown> = {}): Monitor => ({
+  name, network: "ethereum_mainnet", address: "0x0000000000000000000000000000000000000001",
+  events: ["event Upgraded(address indexed implementation)"], expression: null, severity: "HIGH",
+  channels: ["security"], enabled: true, ...extra,
+}) as Monitor;
+
+/** A valid file for team `acme`. */
+export const FILE = (revision: number, ...monitors: unknown[]): string => stringify({ team: "acme", revision, monitors });
