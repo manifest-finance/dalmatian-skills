@@ -1,0 +1,200 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { EXIT } from "../src/errors.js";
+import { readFile, normalise } from "../src/file.js";
+import { normalise as serverNormalise } from "../../mock/monitors.js";
+import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
+
+let ctx: Ctx;
+beforeEach(async () => { ctx = await setup(); signIn(ctx); });
+afterEach(async () => { await ctx.close(); });
+
+const path = () => join(ctx.cwd, "lookout.yaml");
+const plansDir = () => join(ctx.configHome, "lookout", "plans");
+const server = () => ctx.mock.state.teams.acme;
+
+test("pull with no file writes the team's monitors and revision", async () => {
+  await seed(ctx, [M("A")]); assert.equal(await ctx.lookout("pull"), 0, ctx.err());
+  const f = readFile(path())!;
+  assert.equal(f.team, "acme"); assert.equal(f.revision, 1); assert.equal(f.monitors[0].name, "A");
+  assert.match(readFileSync(path(), "utf8"), /^# Lookout monitors for team acme\. The server is the source of truth; run "lookout pull" to refresh\.\n/);
+});
+
+test("pull with an equal file says up to date and refreshes the revision", async () => {
+  await seed(ctx, [M("A")]); write(ctx, FILE(0, M("A", { address: "0x0000000000000000000000000000000000000001".toUpperCase().replace("0X", "0x") })));
+  assert.equal(await ctx.lookout("pull"), 0); assert.match(ctx.out(), /up to date/);
+  assert.equal(readFile(path())!.revision, 1);
+});
+
+test("plan then apply goes live and updates the file's revision", async () => {
+  write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
+  assert.match(ctx.out(), /\+ create A/); assert.match(ctx.out(), /monitors: 0 -> 1 of 10/);
+  assert.match(ctx.out(), /would have fired 0 times in 30d/); assert.match(ctx.out(), /ready; run: lookout apply\n$/);
+  assert.equal(await ctx.lookout("apply"), 0); assert.match(ctx.out(), /applied; revision 1/);
+  assert.equal(server().monitors.length, 1);
+  assert.equal(readFile(path())!.revision, 1);
+  assert.deepEqual(readdirSync(plansDir()), []);
+});
+
+test("apply without a prior plan is plan_required", async () => {
+  write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("apply"), EXIT.plan_required);
+  assert.equal(server().monitors.length, 0);
+});
+
+test("plan and apply without a file are usage errors pointing at pull", async () => {
+  assert.equal(await ctx.lookout("plan"), EXIT.usage); assert.match(ctx.err(), /lookout pull/);
+  assert.equal(await ctx.lookout("apply"), EXIT.usage);
+});
+
+test("editing the file after plan makes apply plan_required", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan");
+  write(ctx, FILE(0, M("A"), M("Sneaky")));
+  assert.equal(await ctx.lookout("apply"), EXIT.plan_required);
+  assert.equal(server().monitors.length, 0);
+});
+
+test("a plan made against another API URL is plan_required", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan");
+  const p = join(plansDir(), readdirSync(plansDir())[0]);
+  const saved = JSON.parse(readFileSync(p, "utf8")); saved.api_url = "http://127.0.0.1:1";
+  writeFileSync(p, JSON.stringify(saved));
+  assert.equal(await ctx.lookout("apply"), EXIT.plan_required); assert.equal(server().monitors.length, 0);
+});
+
+test("planning in a second directory does not disturb the first one's pending plan", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan");
+  const first = ctx.cwd, second = join(ctx.cwd, "..", "other");
+  mkdirSync(second, { recursive: true }); ctx.io.cwd = ctx.cwd = second;
+  write(ctx, FILE(0, M("B"))); assert.equal(await ctx.lookout("plan"), 0);
+  assert.equal(readdirSync(plansDir()).length, 2);
+  ctx.io.cwd = ctx.cwd = first;
+  assert.equal(await ctx.lookout("apply"), 0);
+  assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+});
+
+test("the same file reached through a symlinked path shares one pending plan", async () => {
+  write(ctx, FILE(0, M("A")));
+  symlinkSync(path(), join(ctx.cwd, "link.yaml"));
+  assert.equal(await ctx.lookout("plan", "--file", join(ctx.cwd, "link.yaml")), 0);
+  assert.equal(readdirSync(plansDir()).length, 1);
+  assert.equal(await ctx.lookout("apply"), 0);
+  assert.equal(server().monitors.length, 1);
+});
+
+test("apply twice is a no-op", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan"); await ctx.lookout("apply");
+  assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /= 1 unchanged/);
+  assert.equal(await ctx.lookout("apply"), 0);
+  assert.equal(server().revision, 1); assert.equal(readFile(path())!.revision, 1);
+});
+
+test("a stale file is rejected and told to pull", async () => {
+  write(ctx, FILE(0, M("A"))); await seed(ctx, [M("B")]);
+  assert.equal(await ctx.lookout("plan"), EXIT.stale_revision); assert.match(ctx.err(), /lookout pull/);
+  assert.equal(await ctx.lookout("plan", "--json"), EXIT.stale_revision);
+  assert.doesNotMatch(JSON.parse(ctx.out()).error.message, /lookout pull/);
+});
+
+test("apply on a file made stale after plan is stale_revision and told to pull", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan"); await seed(ctx, [M("B")]);
+  assert.equal(await ctx.lookout("apply"), EXIT.stale_revision); assert.match(ctx.err(), /lookout pull/);
+});
+
+test("pull refuses to overwrite local changes, shows them, and obeys --force", async () => {
+  await seed(ctx, [M("A")]); write(ctx, FILE(1, M("A"), M("Mine")));
+  assert.equal(await ctx.lookout("pull"), EXIT.local_changes); assert.match(ctx.err(), /Mine/);
+  assert.equal(readFile(path())!.monitors.length, 2);
+  assert.equal(await ctx.lookout("pull", "--json"), EXIT.local_changes);
+  assert.deepEqual(JSON.parse(ctx.out()).error.details.changes, [{ action: "create", name: "Mine" }]);
+  assert.equal(await ctx.lookout("pull", "--force"), 0);
+  assert.equal(readFile(path())!.monitors.length, 1);
+});
+
+test("a file removing a monitor needs --prune and names it", async () => {
+  await seed(ctx, [M("A"), M("B")]); write(ctx, FILE(1, M("A")));
+  await ctx.lookout("plan"); assert.match(ctx.out(), /- delete B/); assert.match(ctx.out(), /lookout apply --prune/);
+  assert.equal(await ctx.lookout("apply"), EXIT.prune_required); assert.match(ctx.err(), /B/);
+  assert.equal(server().monitors.length, 2);
+  await ctx.lookout("plan"); assert.equal(await ctx.lookout("apply", "--prune"), 0);
+  assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+});
+
+test("over the limit: plan says it does not fit and apply is quota_exceeded", async () => {
+  server().limit = 1; write(ctx, FILE(0, M("A"), M("B")));
+  assert.equal(await ctx.lookout("plan"), 0);
+  assert.match(ctx.out(), /monitors: 0 -> 2 of 1/); assert.match(ctx.out(), /does not fit the team's monitor limit\n$/);
+  assert.equal(await ctx.lookout("apply"), EXIT.quota_exceeded);
+});
+
+test("an update lists its changed fields", async () => {
+  await seed(ctx, [M("A")]); write(ctx, FILE(1, M("A", { severity: "CRITICAL", enabled: false })));
+  await ctx.lookout("plan"); assert.match(ctx.out(), /~ update A \(.*severity.*\)/); assert.match(ctx.out(), /enabled/);
+});
+
+test("checksummed address and omitted defaults do not show as an update", async () => {
+  await seed(ctx, [M("A", { address: "0x00000000000000000000000000000000000000ab" })]);
+  const { expression, enabled, ...bare } = M("A", { address: "0x00000000000000000000000000000000000000AB" });
+  write(ctx, FILE(1, bare));
+  assert.equal(await ctx.lookout("plan"), 0);
+  assert.match(ctx.out(), /= 1 unchanged/); assert.doesNotMatch(ctx.out(), /update/);
+});
+
+test("a file naming a team the caller is not in is not_found", async () => {
+  write(ctx, FILE(0).replace("team: acme", "team: globex"));
+  assert.equal(await ctx.lookout("plan"), EXIT.not_found);
+});
+
+test("an unsupported network exits with its own status", async () => {
+  write(ctx, FILE(0, M("A", { network: "solana_mainnet" })));
+  assert.equal(await ctx.lookout("plan"), EXIT.unsupported_network);
+});
+
+test("pull with several teams and no file needs --team", async () => {
+  ctx.mock.state.teams.globex.members.push("dev@example.com");
+  assert.equal(await ctx.lookout("pull"), EXIT.usage); assert.match(ctx.err(), /acme/); assert.match(ctx.err(), /globex/);
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), 0);
+  assert.equal(readFile(path())!.team, "globex");
+});
+
+for (const [label, text] of [["invalid YAML", "team: [unclosed"], ["no team", "monitors: []"],
+  ["monitors not a list", "team: acme\nrevision: 0\nmonitors: {}"],
+  ["monitor without a name", "team: acme\nrevision: 0\nmonitors:\n  - network: ethereum_mainnet"],
+  ["duplicate names", FILE(0, M("A"), M("A"))]] as const)
+  test(`malformed file (${label}) is validation_failed without a stack trace`, async () => {
+    write(ctx, text); assert.equal(await ctx.lookout("plan"), EXIT.validation_failed);
+    assert.doesNotMatch(ctx.err(), /\n\s+at /);
+    assert.equal(await ctx.lookout("pull"), EXIT.validation_failed);
+  });
+
+test("server validation errors are shown per monitor and field", async () => {
+  write(ctx, FILE(0, M("Bad", { severity: "LOUD" })));
+  assert.equal(await ctx.lookout("plan"), EXIT.validation_failed);
+  assert.match(ctx.err(), /Bad: severity: severity must be one of/);
+});
+
+test("plan --json is the server's PlanResult", async () => {
+  write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan", "--json"), 0);
+  const r = JSON.parse(ctx.out());
+  assert.deepEqual(Object.keys(r).sort(), ["backtest", "base_revision", "changes", "fits", "plan_id", "unchanged", "usage"]);
+  assert.deepEqual(r.changes, [{ action: "create", name: "A" }]);
+});
+
+test("a backtest-less monitor prints 'backtest not available'", async () => {
+  write(ctx, FILE(0, M("C", { check: { type: "frequency", window_seconds: 60, threshold: 3 } })));
+  await ctx.lookout("plan"); assert.match(ctx.out(), /C: backtest not available/);
+});
+
+test("plan --lookback is sent and echoed", async () => {
+  write(ctx, FILE(0, M("A"))); await ctx.lookout("plan", "--lookback", "7d");
+  assert.match(ctx.out(), /A: would have fired 0 times in 7d/);
+});
+
+test("the CLI's normalise matches the server's", () => {
+  const samples = [
+    M("A"), M("B", { address: "0xABCDEFabcdef0123456789ABCDEFabcdef012345", events: ["event Z()", "event A()"], channels: ["b", "a"] }),
+    (({ expression, enabled, ...r }) => r)(M("C")), M("D", { check: { type: "frequency", threshold: 1, window_seconds: 5 }, extra: 1 }),
+  ];
+  for (const m of samples) assert.deepEqual(normalise(m as any), serverNormalise(m));
+});

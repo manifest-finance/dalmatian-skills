@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Io } from "./main.js";
 
@@ -15,14 +15,15 @@ const file = (io: Io, name: string) => join(configDir(io), name);
 
 /** Temp file + rename, so a reader never sees a partial file; modes are forced because mkdir/open modes do not apply to existing paths. */
 export function writePrivate(io: Io, name: string, data: string): void {
-  const dir = configDir(io);
+  const target = file(io, name), dir = dirname(target);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(configDir(io), 0o700);
   chmodSync(dir, 0o700);
-  const tmp = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
+  const tmp = join(dir, `.${basename(name)}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, data, { mode: 0o600 });
     chmodSync(tmp, 0o600);
-    renameSync(tmp, file(io, name));
+    renameSync(tmp, target);
   } catch (e) {
     rmSync(tmp, { force: true });
     throw e;
