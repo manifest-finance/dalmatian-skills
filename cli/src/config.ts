@@ -1,0 +1,49 @@
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import type { Io } from "./main.js";
+
+export interface Credentials { api_url: string; access_token: string; refresh_token: string; expires_at: number }
+
+export function configDir(io: Io): string {
+  const xdg = io.env.XDG_CONFIG_HOME;
+  return join(xdg ? xdg : join(io.env.HOME || homedir(), ".config"), "lookout");
+}
+
+const file = (io: Io, name: string) => join(configDir(io), name);
+
+/** Temp file + rename, so a reader never sees a partial file; modes are forced because mkdir/open modes do not apply to existing paths. */
+export function writePrivate(io: Io, name: string, data: string): void {
+  const dir = configDir(io);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const tmp = join(dir, `.${name}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, data, { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file(io, name));
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+export function readPrivate(io: Io, name: string): unknown {
+  try { return JSON.parse(readFileSync(file(io, name), "utf8")); } catch { return null; }
+}
+
+export function removePrivate(io: Io, name: string): void {
+  rmSync(file(io, name), { force: true });
+}
+
+export function readCredentials(io: Io): Credentials | null {
+  const c = readPrivate(io, "credentials.json") as Partial<Credentials> | null;
+  if (!c || typeof c !== "object") return null;
+  if (typeof c.api_url !== "string" || typeof c.access_token !== "string"
+    || typeof c.refresh_token !== "string" || typeof c.expires_at !== "number") return null;
+  return c as Credentials;
+}
+
+export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(io, "credentials.json", JSON.stringify(c));
+export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");

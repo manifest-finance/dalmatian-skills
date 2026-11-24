@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+import { LookoutError } from "./errors.js";
+import { run, type Io } from "./main.js";
+
+function promptSecret(label: string): Promise<string> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) throw new LookoutError("usage", "run this command yourself in a terminal");
+  return new Promise((resolve, reject) => {
+    process.stderr.write(label);
+    let value = "";
+    const done = (fn: () => void) => { stdin.setRawMode(false); stdin.pause(); stdin.off("data", onData); process.stderr.write("\n"); fn(); };
+    const onData = (chunk: Buffer) => {
+      for (const ch of chunk.toString("utf8")) {
+        if (ch === "\r" || ch === "\n") return done(() => resolve(value));
+        if (ch === "\u0003") return done(() => reject(new LookoutError("usage", "cancelled")));
+        if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
+        else value += ch;
+      }
+    };
+    stdin.setRawMode(true); stdin.resume(); stdin.on("data", onData);
+  });
+}
+
+const io: Io = {
+  stdout: (s) => { process.stdout.write(s); },
+  stderr: (s) => { process.stderr.write(s); },
+  env: process.env,
+  cwd: process.cwd(),
+  isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  promptSecret: async (label) => promptSecret(label),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+};
+
+process.exit(await run(process.argv.slice(2), io));

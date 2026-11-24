@@ -1,0 +1,44 @@
+import { EXIT, LookoutError } from "./errors.js";
+import { login, logout, whoami } from "./commands/auth.js";
+
+export interface Io {
+  stdout(s: string): void; stderr(s: string): void;
+  env: Record<string, string | undefined>; cwd: string; isTTY: boolean;
+  promptSecret(label: string): Promise<string>; sleep(ms: number): Promise<void>;
+  /** Per-request timeout; defaults to 30000. */
+  timeoutMs?: number;
+}
+
+/** A command receives its own arguments (without the command name and `--json`) and whether to print JSON. */
+export type Command = (io: Io, args: string[], json: boolean) => Promise<void>;
+
+// Register new commands here.
+const COMMANDS: Record<string, { summary: string; run: Command }> = {
+  login: { summary: "sign in with the device flow (--start, --wait)", run: login },
+  logout: { summary: "forget the stored credentials", run: logout },
+  whoami: { summary: "show the signed-in user and team usage", run: whoami },
+};
+
+const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
+  + Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(10)}${c.summary}`).join("\n") + "\n";
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const json = argv.includes("--json");
+  const args = argv.filter((a) => a !== "--json");
+  try {
+    const [name, ...rest] = args;
+    if (name === undefined || name === "--help" || name === "-h") { io.stdout(help()); return 0; }
+    if (!Object.hasOwn(COMMANDS, name)) throw new LookoutError("usage", `unknown command: ${name}`);
+    await COMMANDS[name].run(io, rest, json);
+    return 0;
+  } catch (e) {
+    let err: LookoutError;
+    if (e instanceof LookoutError) err = e;
+    else if (typeof (e as { code?: unknown })?.code === "string" && (e as { code: string }).code.startsWith("ERR_PARSE_ARGS_")) {
+      err = new LookoutError("usage", (e as Error).message);
+    } else err = new LookoutError("internal", `unexpected error: ${(e as Error)?.message ?? String(e)}`);
+    if (json) io.stdout(JSON.stringify(err.toJSON()) + "\n");
+    else io.stderr(`error[${err.code}]: ${err.message}\n`);
+    return EXIT[err.code];
+  }
+}

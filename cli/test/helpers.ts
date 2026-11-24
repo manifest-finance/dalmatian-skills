@@ -1,0 +1,65 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { startMock, type MockHandle, type Monitor } from "../../mock/server.js";
+import { normalise } from "../../mock/monitors.js";
+import { run, type Io } from "../src/main.js";
+import { writeCredentials } from "../src/config.js";
+
+export type Ctx = {
+  mock: MockHandle; io: Io; out(): string; err(): string; cwd: string; configHome: string;
+  sleeps: number[]; lookout(...argv: string[]): Promise<number>; close(): Promise<void>;
+};
+
+export async function setup(): Promise<Ctx> {
+  const mock = await startMock();
+  const root = mkdtempSync(join(tmpdir(), "lookout-test-"));
+  const cwd = join(root, "cwd"), configHome = join(root, "config");
+  let out = "", err = "";
+  const sleeps: number[] = [];
+  const io: Io = {
+    stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
+    env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url },
+    cwd, isTTY: false,
+    promptSecret: async () => { throw new Error("no prompt in tests"); },
+    sleep: async (ms) => { sleeps.push(ms); },
+  };
+  return {
+    mock, io, cwd, configHome, sleeps, out: () => out, err: () => err,
+    lookout: async (...argv) => { out = ""; err = ""; return run(argv, io); },
+    close: async () => { await mock.close(); rmSync(root, { recursive: true, force: true }); },
+  };
+}
+
+export function signIn(ctx: Ctx): void {
+  writeCredentials(ctx.io, { api_url: ctx.mock.url, access_token: "test-token", refresh_token: "", expires_at: Date.now() + 3_600_000 });
+}
+
+export async function loginViaDeviceFlow(ctx: Ctx): Promise<void> {
+  await ctx.lookout("login", "--start", "--json");
+  ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  const code = await ctx.lookout("login", "--wait");
+  if (code !== 0) throw new Error(`login --wait failed with ${code}: ${ctx.err()}`);
+}
+
+export function seed(ctx: Ctx, monitors: Monitor[]): void {
+  const t = ctx.mock.state.teams.acme;
+  t.monitors = monitors.map(normalise);
+  t.revision += 1;
+}
+
+/** A tiny HTTP server for tests; `handler` decides each reply. */
+export async function startStub(handler: Parameters<typeof createServer>[1]) {
+  const authHeaders: string[] = [];
+  const server: Server = createServer((req, res) => {
+    if (req.headers.authorization) authHeaders.push(req.headers.authorization);
+    handler!(req, res);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, authHeaders,
+    close: () => new Promise<void>((ok) => { server.closeAllConnections(); server.close(() => ok()); }),
+  };
+}
