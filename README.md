@@ -67,3 +67,33 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | 17 | `unsupported_network` | The network is not supported |
 | 18 | `quota_exceeded` | The team's monitor limit is reached |
 | 19 | `unavailable` | The API or identity provider could not be reached |
+
+## Agent skills
+
+Three skills under `skills/` let a coding agent drive the `lookout` command:
+
+- `lookout-setup`: first use in a repository: check the `lookout` command is installed and sign in.
+- `lookout-monitor`: set up monitors and alert channels for a smart contract.
+- `lookout-tune`: change existing monitors: thresholds, severity, channels, silencing or removal.
+
+Claude Code:
+
+```sh
+/plugin marketplace add manifest-finance/lookout-skills
+/plugin install lookout@manifest-lookout
+```
+
+Codex and opencode: copy the three directories into `.agents/skills/` in the repository where the agent runs. From a clone of this repository:
+
+```sh
+mkdir -p /path/to/your/repo/.agents/skills
+cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune /path/to/your/repo/.agents/skills/
+```
+
+Every agent needs the `lookout` command installed (see Install) and `LOOKOUT_API_URL` set.
+
+This version is distributed from GitHub only, runs against the mock only, and is not on npm. `npx` distribution follows once the package name and licence are decided.
+
+## Scenarios
+
+`scenarios/` holds the prompts, checks and recorded runs used to test the skills. `fixtures/sample-protocol` is an invented protocol used by them.
