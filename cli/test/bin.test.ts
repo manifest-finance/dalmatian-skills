@@ -35,7 +35,7 @@ test("channel add from a non-terminal refuses and asks the user to run it", asyn
   } finally { await ctx.close(); }
 });
 
-test("--json output read through a pipe is complete", async () => {
+test("--json output read through a pipe is complete, and a reader that stops early ends it quietly", async () => {
   const { setup } = await import("./helpers.js");
   const ctx = await setup();
   try {
@@ -47,14 +47,19 @@ test("--json output read through a pipe is complete", async () => {
     mkdirSync(ctx.cwd, { recursive: true });
     const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, LOOKOUT_TOKEN: "test-token" };
     const { spawn } = await import("node:child_process");
-    const r = await new Promise<{ status: number | null; stdout: string }>((ok) => {
+    const lookout = (stopEarly: boolean) => new Promise<{ status: number | null; stdout: string; stderr: string }>((ok) => {
       const p = spawn("node", [bin, "alerts", "--team", "acme", "--since", "7d", "--json"], { env, cwd: ctx.cwd });
-      let stdout = ""; p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
-      p.on("close", (status) => ok({ status, stdout }));
+      let stdout = "", stderr = "";
+      p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; if (stopEarly) p.stdout.destroy(); });   // like `| head -c`
+      p.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+      p.on("close", (status) => ok({ status, stdout, stderr }));
     });
-    assert.equal(r.status, 0);
+    const r = await lookout(false);
+    assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.length > 200_000, `only ${r.stdout.length} bytes`);
     assert.deepEqual(JSON.parse(r.stdout).alerts.map((a: { id: string }) => a.id), Array.from({ length: n }, (_, i) => String(i)));
+    const early = await lookout(true);
+    assert.equal(early.status, 0, early.stderr); assert.equal(early.stderr, "");
   } finally { await ctx.close(); }
 });
 
