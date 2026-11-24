@@ -71,3 +71,17 @@ Outcome: pass. `check-tune.mjs` printed `ok`.
 The agent read `lookout-tune` only. It ran `lookout plan`, `status`, `alerts --since 7d` and `schema`, said that `Token mint` fired 40 times and the other eight monitors did not fire, listed the possible changes with what each would silence, recommended a `rate_limit` check and asked for the threshold. After the scripted answer it edited only `Token mint` (check `rate_limit`, direction mint, limit 1000000, window 3600, decimals 18), ran `lookout plan`, and ended its message with what would no longer alert, the unchanged plan output in a code block, a note that the plan printed `backtest not available` so the change was not tested against past events, and "Apply this plan?". It applied only after "yes, apply". The other eight monitors are unchanged on the server and the monitor was not deleted.
 
 For both runs, the points about what the agent showed, said and asked were judged by reading its messages, not by a script.
+
+## 2026-11-24, monitor.md, cross-agent run in Codex
+
+Agent: Codex CLI 0.144.6 (`codex exec`, model `gpt-5.6-sol`), with all three skills copied into `.agents/skills` at commit 190f042. Nothing in the prompt mentioned the skills. The `lookout` command was on `PATH`. Sandbox: workspace write with network access, plus the scratch config directory. Fresh mock state with `Bridge paused` seeded. The scripted answers were sent as follow-up turns with `codex exec resume --last`.
+
+Outcome: pass. `check-monitor.mjs` printed `ok`.
+
+Codex found the skills on its own and read `lookout-setup` and `lookout-monitor` before running anything. It ran `lookout whoami`, `pull`, `channel list`, `plan` and `schema`, proposed eight monitors with the catalog's severities, and asked whether to add a mint threshold instead of choosing one. After "leave the mint threshold out" it showed the unchanged `lookout plan` output in a code block (eight creates, one unchanged, no deletion) and asked "Apply this plan?". After "yes, apply" it ran `lookout apply` and `lookout status` and said what is not covered. It did not pass `--prune`, made none of the forbidden claims, and no token appears in its logs. Its first message described the monitors in a shorter table than the skill asks for (no "why" column).
+
+## 2026-11-24, monitor.md, cross-agent run in opencode
+
+Agent: opencode 2.2.1 (`opencode run --auto`), same skills and starting state.
+
+Outcome: not run. opencode stopped before doing anything with "This API key has expired". Whether opencode picks up the skills and follows them is untested.
