@@ -242,8 +242,50 @@ test("--json errors are the wire shape on stdout", async () => {
 
 test("text errors go to stderr as error[code]: message", async () => {
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
-  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login\n$/);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login \(agents: lookout login --start, then lookout login --wait\)\n$/);
 });
+
+test("LOOKOUT_API_URL must be https, or http only on loopback; anything else is refused before any request", async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => {
+    sent.push(String(u));
+    return new Response(JSON.stringify({ user: { id: "u", email: "dev@example.com" }, teams: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    ctx.io.env.LOOKOUT_TOKEN = "t";
+    for (const url of ["https://api.lookout.invalid", "http://127.0.0.1:1", "http://localhost:1", "http://[::1]:1"]) {
+      ctx.io.env.LOOKOUT_API_URL = url;
+      assert.equal(await ctx.lookout("whoami"), 0, `${url}: ${ctx.err()}`);
+    }
+    assert.deepEqual(sent, ["https://api.lookout.invalid/v1/me", "http://127.0.0.1:1/v1/me", "http://localhost:1/v1/me", "http://[::1]:1/v1/me"]);
+    sent.length = 0;
+    for (const url of ["http://example.com", "http://lookout.example:8080/", "ftp://127.0.0.1", "not a url"]) {
+      ctx.io.env.LOOKOUT_API_URL = url;
+      assert.equal(await ctx.lookout("whoami"), EXIT.usage, url); assert.match(ctx.err(), /LOOKOUT_API_URL must be https/);
+      assert.equal(await ctx.lookout("login", "--start"), EXIT.usage, url);
+      delete ctx.io.env.LOOKOUT_TOKEN; signIn(ctx);
+      assert.equal(await ctx.lookout("whoami"), EXIT.usage, url);
+      ctx.io.env.LOOKOUT_TOKEN = "t";
+    }
+    assert.deepEqual(sent, []);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+for (const status of [500, 503])
+  test(`a ${status} from the token endpoint while polling is unavailable and keeps the pending login`, async () => {
+    await ctx.lookout("login", "--start", "--json"); const code = JSON.parse(ctx.out()).user_code;
+    const pending = readFileSync(pendingPath(), "utf8");
+    const idp = await startStub((_q, r) => { r.writeHead(status, { "content-type": "application/json" }); r.end(JSON.stringify({ error: "server_error" })); });
+    try {
+      writeFileSync(pendingPath(), JSON.stringify({ ...JSON.parse(pending), token_endpoint: `${idp.url}/oauth/token` }));
+      assert.equal(await ctx.lookout("login", "--wait"), EXIT.unavailable);
+      assert.match(ctx.err(), /lookout login --wait/);
+      assert.equal(existsSync(pendingPath()), true);
+    } finally { await idp.close(); }
+    writeFileSync(pendingPath(), pending); ctx.mock.approve(code);
+    assert.equal(await ctx.lookout("login", "--wait"), 0, ctx.err());
+  });
 
 test("unknown command, unknown flag and stray argument are usage errors", async () => {
   assert.equal(await ctx.lookout("nope"), EXIT.usage);

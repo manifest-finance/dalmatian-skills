@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
-import { readFile, normalise } from "../src/file.js";
-import { normalise as serverNormalise } from "../../mock/monitors.js";
+import { readFile, normalise, diff } from "../src/file.js";
+import { normalise as serverNormalise, diff as serverDiff, prepare } from "../../mock/monitors.js";
 import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -81,6 +81,12 @@ test("the same file reached through a symlinked path shares one pending plan", a
   assert.equal(readdirSync(plansDir()).length, 1);
   assert.equal(await ctx.lookout("apply"), 0);
   assert.equal(server().monitors.length, 1);
+});
+
+test("a plan with no changes says there is nothing to apply", async () => {
+  await seed(ctx, [M("A")]); write(ctx, FILE(1, M("A")));
+  assert.equal(await ctx.lookout("plan"), 0);
+  assert.match(ctx.out(), /= 1 unchanged\n/); assert.match(ctx.out(), /nothing to apply\n$/); assert.doesNotMatch(ctx.out(), /ready/);
 });
 
 test("apply twice is a no-op", async () => {
@@ -231,4 +237,17 @@ test("the CLI's normalise matches the server's", () => {
     (({ expression, enabled, ...r }) => r)(M("C")), M("D", { check: { type: "frequency", threshold: 1, window_seconds: 5 }, extra: 1 }),
   ];
   for (const m of samples) assert.deepEqual(normalise(m as any), serverNormalise(m));
+});
+
+test("the CLI's diff matches the server's", () => {
+  const remote = [M("A"), M("B", { events: ["event A()", "event Z()"], channels: ["a", "b"] }), M("C"), M("Gone")];
+  const local = [
+    M("A"), M("B", { address: "0x0000000000000000000000000000000000000001".toUpperCase().replace("0X", "0x"), events: ["event Z()", "event A()"], channels: ["b", "a"] }),
+    (({ expression, enabled, ...r }) => r)(M("C", { severity: "CRITICAL", check: { type: "frequency", threshold: 2, window_seconds: 60 } })),
+    M("New"), M("Extra", { extra: 1 }),
+  ];
+  for (const [l, r] of [[local, remote], [remote, local], [local, []], [[], remote], [[], []]] as const) {
+    // The server diffs its stored list against the request's list after normalising it.
+    assert.deepEqual(diff(l as any, r as any), serverDiff(r as any, prepare(l as any)).changes);
+  }
 });
