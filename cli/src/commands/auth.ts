@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, baseUrl, discover, endpointOk, LOGIN_HINT, oauthPost } from "../api.js";
+import { api, baseUrl, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
 import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
+import { emit } from "../output.js";
 
 const PENDING = "pending-login.json";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -10,16 +11,15 @@ const SLOW_DOWN_STEP_MS = 5000;
 
 interface Pending { api_url: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number }
 
-const emit = (io: Io, json: boolean, value: object, text: string) =>
-  io.stdout(json ? JSON.stringify(value) + "\n" : text + "\n");
-
 async function start(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
   const ep = await discover(io);
   const r = await oauthPost(io, ep.device_authorization_endpoint, { client_id: "lookout-cli" });
   const d = r.body;
+  // RFC 8628 requires verification_uri; verification_uri_complete is optional and some providers omit it.
+  const complete = typeof d.verification_uri_complete === "string";
   if (r.status !== 200 || typeof d.device_code !== "string" || typeof d.user_code !== "string"
-    || typeof d.verification_uri_complete !== "string") {
+    || (!complete && typeof d.verification_uri !== "string")) {
     throw new LookoutError("unavailable", "the API did not issue a device code");
   }
   const pending: Pending = {
@@ -29,7 +29,7 @@ async function start(io: Io, json: boolean): Promise<void> {
   };
   writePrivate(io, PENDING, JSON.stringify(pending));
   emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in },
-    `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}`);
+    complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
 }
 
 async function wait(io: Io, json: boolean): Promise<void> {
@@ -40,7 +40,7 @@ async function wait(io: Io, json: boolean): Promise<void> {
     removePrivate(io, PENDING);
     throw new LookoutError("usage", "no login in progress; run: lookout login --start");
   }
-  if (new URL(p.api_url).origin !== new URL(baseUrl(io)).origin) {
+  if (!sameApi(io, p.api_url)) {
     removePrivate(io, PENDING);
     throw new LookoutError("usage", "the pending login was started against a different API; run: lookout login --start");
   }
@@ -49,9 +49,10 @@ async function wait(io: Io, json: boolean): Promise<void> {
   for (let i = 0; i < polls; i++) {
     const r = await oauthPost(io, p.token_endpoint, { grant_type: GRANT, device_code: p.device_code, client_id: "lookout-cli" });
     const t = r.body;
-    if (r.status === 200 && typeof t.access_token === "string" && typeof t.refresh_token === "string") {
-      writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, access_token: t.access_token, refresh_token: t.refresh_token,
-        expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000 });
+    if (r.status === 200 && typeof t.access_token === "string") {
+      // A provider may issue no refresh token (RFC 6749, section 5.1); the session then ends when the access token does.
+      writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, access_token: t.access_token,
+        refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
       removePrivate(io, PENDING);
       emit(io, json, { signed_in: true }, "signed in");
       return;

@@ -17,8 +17,8 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
    npm install -g github:manifest-finance/lookout-skills
    ```
 
-2. **Signed in?** Run `lookout whoami`. If it succeeds, go to step 5. If it exits 2 with a message naming `LOOKOUT_API_URL`, such as `LOOKOUT_API_URL is not set`, ask the user for the value, never guess one, and set it for every later `lookout` command.
-3. **Start the login.** Run `lookout login --start --json`. Show the user its `verification_uri_complete` and `user_code`, tell them to open the URL and confirm the code, and end your turn. Do not run plain `lookout login`: it waits for the confirmation before you can show the code.
+2. **Signed in?** Run `lookout whoami`. If it succeeds, go to step 5. If it exits 2 with a message naming `LOOKOUT_API_URL`, such as `LOOKOUT_API_URL is not set`, ask the user for the value, never guess one, and set it for every later `lookout` command. If it exits 10 with a message naming `LOOKOUT_TOKEN`, tell the user that the token in their environment was rejected and stop: signing in does not replace it.
+3. **Start the login.** Run `lookout login --start --json`. Show the user its `verification_uri_complete`, or its `verification_uri` when that is absent, and `user_code`, tell them to open the URL and confirm the code, and end your turn. Do not run plain `lookout login`: it waits for the confirmation before you can show the code.
 4. **Finish the login.** When the user says they have confirmed, run `lookout login --wait`. If it fails, tell the user what its message says, such as denied or expired, and offer to start again from step 3.
 5. **Team.** Run `lookout whoami` if you have not since signing in. If it lists several teams and there is no `lookout.yaml`, ask which team; never pick one.
 6. **Pull.** Run `lookout pull`, with `--team <slug>` if you asked in step 5. If it exits 15 (`local_changes`), show the user the differences it lists and ask before running `lookout pull --force`, which overwrites their local edits. If they decline, keep the file, tell them it differs from the server, and stop.

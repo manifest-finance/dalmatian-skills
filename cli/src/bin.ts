@@ -13,8 +13,10 @@ function promptSecret(label: string): Promise<string> {
       for (const ch of chunk.toString("utf8")) {
         if (ch === "\r" || ch === "\n") return done(() => resolve(value));
         if (ch === "\u0003") return done(() => reject(new LookoutError("usage", "cancelled")));
+        // The input is hidden, so a stray key must not end up in the secret unseen.
+        if (ch === "\u001b") return;   // an arrow or function key: drop the rest of its escape sequence
         if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
-        else value += ch;
+        else if (ch >= " ") value += ch;
       }
     };
     stdin.setRawMode(true); stdin.resume(); stdin.on("data", onData);
@@ -26,7 +28,6 @@ const io: Io = {
   stderr: (s) => { process.stderr.write(s); },
   env: process.env,
   cwd: process.cwd(),
-  isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
   promptSecret: async (label) => promptSecret(label),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };

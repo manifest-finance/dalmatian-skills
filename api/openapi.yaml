@@ -381,7 +381,22 @@ components:
             code:
               enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded]
             message: { type: string }
-            details: { type: object }
+            details:
+              type: object
+              description: Depends on the code. quota_exceeded carries limit and after, unsupported_network carries network.
+              properties:
+                errors:
+                  description: validation_failed, one entry per problem; monitor is the name, or its position as "#0" when it has none.
+                  type: array
+                  items:
+                    type: object
+                    required: [monitor, field, message]
+                    properties:
+                      monitor: { type: string }
+                      field: { type: string }
+                      message: { type: string }
+                current_revision: { description: stale_revision, type: integer, minimum: 0 }
+                names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]

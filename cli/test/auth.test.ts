@@ -76,8 +76,9 @@ test("pending polls sleep the server interval", async () => {
 
 test("an unapproved login stops after expires_in/interval polls", async () => {
   await ctx.lookout("login", "--start", "--json");
+  writeFileSync(pendingPath(), JSON.stringify({ ...JSON.parse(readFileSync(pendingPath(), "utf8")), expires_in: 5 }));   // interval is 1
   assert.equal(await ctx.lookout("login", "--wait"), EXIT.unauthorized);
-  assert.equal(ctx.sleeps.length, 599);
+  assert.equal(ctx.sleeps.length, 4);   // 5 polls, and no sleep after the last
   assert.equal(existsSync(pendingPath()), false);
 });
 
@@ -146,6 +147,7 @@ test("LOOKOUT_TOKEN wins over stored credentials and is not refreshed", async ()
   await loginViaDeviceFlow(ctx); const before = readFileSync(credsPath(), "utf8");
   ctx.io.env.LOOKOUT_TOKEN = "bad";
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /rejected LOOKOUT_TOKEN/);                       // signing in again would not help
   assert.equal(readFileSync(credsPath(), "utf8"), before);
 });
 
@@ -180,9 +182,10 @@ test("a refresh is never sent to another origin either", async () => {
   const bodies: string[] = [];
   const other = await startStub((q, r) => { q.on("data", (c) => bodies.push(String(c))); q.on("end", () => { r.writeHead(401); r.end(); }); });
   try {
-    ctx.io.env.LOOKOUT_API_URL = other.url;
+    ctx.io.env.LOOKOUT_API_URL = other.url; ctx.mock.seen.clear();
     await ctx.lookout("whoami");
     assert.deepEqual(bodies, []);
+    assert.deepEqual([...ctx.mock.seen], []);          // nor to the token endpoint recorded at login
   } finally { await other.close(); }
 });
 
@@ -363,6 +366,62 @@ test("a refresh answered with 503 is unavailable and keeps the credentials", asy
     assert.equal(await ctx.lookout("whoami"), EXIT.unavailable);
     assert.deepEqual(JSON.parse(readFileSync(credsPath(), "utf8")), c);
   } finally { await idp.close(); }
+});
+
+test("a refresh answered without a new refresh token keeps the current one", async () => {
+  await loginViaDeviceFlow(ctx);
+  const idp = await startStub((_q, r) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify({ access_token: "test-token", expires_in: 60 })); });
+  try {
+    const c = { ...JSON.parse(readFileSync(credsPath(), "utf8")), access_token: "stale", token_endpoint: `${idp.url}/oauth/token` };
+    writeFileSync(credsPath(), JSON.stringify(c));
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    const now = JSON.parse(readFileSync(credsPath(), "utf8"));
+    assert.equal(now.access_token, "test-token"); assert.equal(now.refresh_token, c.refresh_token);
+  } finally { await idp.close(); }
+});
+
+test("a refresh token already spent by another lookout process uses that process's session and does not clear it", async () => {
+  await loginViaDeviceFlow(ctx);
+  const c = JSON.parse(readFileSync(credsPath(), "utf8"));
+  // By the time this process is refused, the other one has rotated the token and stored the result.
+  const idp = await startStub((_q, r) => {
+    writeFileSync(credsPath(), JSON.stringify({ ...c, access_token: "test-token", refresh_token: "rotated" }));
+    r.writeHead(400, { "content-type": "application/json" }); r.end(JSON.stringify({ error: "invalid_grant" }));
+  });
+  try {
+    writeFileSync(credsPath(), JSON.stringify({ ...c, access_token: "stale", token_endpoint: `${idp.url}/oauth/token` }));
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).refresh_token, "rotated");
+  } finally { await idp.close(); }
+});
+
+test("login works with a provider that sends no verification_uri_complete and no refresh token", async () => {
+  const idp = await startStub((q, r) => {
+    r.writeHead(200, { "content-type": "application/json" });
+    r.end(JSON.stringify(q.url === "/device"
+      ? { device_code: "dc", user_code: "WXYZ-1234", verification_uri: "https://idp.example/device", expires_in: 600, interval: 5 }
+      : { access_token: "test-token", token_type: "Bearer", expires_in: 3600 }));
+  });
+  const apiStub = await proxyTo(ctx.mock.url, [], { device_authorization_endpoint: `${idp.url}/device`, token_endpoint: `${idp.url}/token` });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url;
+    assert.equal(await ctx.lookout("login"), 0, ctx.err());
+    assert.match(ctx.out(), /Open https:\/\/idp\.example\/device\nand enter the code WXYZ-1234\n/);
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    ctx.mock.expireAccessTokens();                    // with no refresh token the session ends here
+    assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized); assert.match(ctx.err(), /lookout login/);
+    assert.equal(existsSync(credsPath()), false);
+  } finally { await apiStub.close(); await idp.close(); }
+});
+
+test("a redirecting API is reported with its status and the token does not follow the redirect", async () => {
+  const target = await startStub((_q, r) => { r.writeHead(200, { "content-type": "application/json" }); r.end("{}"); });
+  const s = await startStub((_q, r) => { r.writeHead(301, { location: `${target.url}/v1/me` }); r.end(); });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = s.url; ctx.io.env.LOOKOUT_TOKEN = "t";
+    assert.equal(await ctx.lookout("whoami"), EXIT.unavailable); assert.match(ctx.err(), /HTTP 301/);
+    assert.deepEqual(target.authHeaders, []);
+  } finally { await s.close(); await target.close(); }
 });
 
 test("a malformed api_url or endpoint in the pending file is treated as nothing pending", async () => {

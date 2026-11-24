@@ -1,10 +1,10 @@
-import { test, before, after } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";
 
 let mock: MockHandle;
-before(async () => { mock = await startMock(); });
-after(async () => { await mock.close(); });
+beforeEach(async () => { mock = await startMock(); });
+afterEach(async () => { await mock.close(); });
 
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const json = (path: string, body: unknown) =>

@@ -23,11 +23,9 @@ export function normalise(m: unknown): any {
   };
 }
 
-export const prepare = (list: unknown[]): any[] => list.map(normalise);
-
 // Order-independent key of the normalised list.
 export function listKey(list: unknown[]): string {
-  const norm = prepare(list).map((m) => canon(m));
+  const norm = list.map((m) => canon(normalise(m)));
   return JSON.stringify(norm.sort());
 }
 
@@ -56,7 +54,7 @@ function checkError(c: unknown): string | null {
   if (!isObj(c)) return "check must be an object";
   const spec = typeof c.type === "string" && Object.hasOwn(CHECKS, c.type) ? CHECKS[c.type] : null;
   if (!spec) return `check.type must be one of ${Object.keys(CHECKS).join(", ")}`;
-  const unknown = Object.keys(c).filter((k) => k !== "type" && !(k in spec));
+  const unknown = Object.keys(c).filter((k) => k !== "type" && !Object.hasOwn(spec, k));
   if (unknown.length) return `unknown check key ${unknown.join(", ")}`;
   const bad = Object.keys(spec).filter((k) => !spec[k](c[k]));
   return bad.length ? `invalid or missing check parameter ${bad.join(", ")}` : null;

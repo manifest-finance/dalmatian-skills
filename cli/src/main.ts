@@ -6,7 +6,7 @@ import { channel } from "./commands/channel.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
-  env: Record<string, string | undefined>; cwd: string; isTTY: boolean;
+  env: Record<string, string | undefined>; cwd: string;
   promptSecret(label: string): Promise<string>; sleep(ms: number): Promise<void>;
   /** Per-request timeout; defaults to 30000. */
   timeoutMs?: number;

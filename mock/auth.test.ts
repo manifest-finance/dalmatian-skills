@@ -1,11 +1,12 @@
-import { test, before, after } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";
 import { assertMatchesContract, documentedOperations } from "./contract.js";
 
+// One mock per test keeps each test independent of the others; a mock opened for the whole file also hangs a run whose name filter selects none of them.
 let mock: MockHandle;
-before(async () => { mock = await startMock(); });
-after(async () => { await mock.close(); });
+beforeEach(async () => { mock = await startMock(); });
+afterEach(async () => { await mock.close(); });
 
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 async function raw(method: string, path: string, o: { token?: string | null; body?: unknown } = {}) {
@@ -186,7 +187,7 @@ test("the contract rejects undocumented shapes, statuses and routes", () => {
 });
 
 test("seen records each response by method, template and status", async () => {
-  await raw("GET", "/v1/teams/acme/channels");
+  await raw("GET", "/v1/teams/acme/channels"); await raw("GET", "/v1/me", { token: null });
   assert.ok(mock.seen.has("GET /v1/teams/{team}/channels 200"));
   assert.ok(mock.seen.has("GET /v1/me 401"));
 });

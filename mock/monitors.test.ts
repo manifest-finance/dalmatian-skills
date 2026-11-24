@@ -201,6 +201,7 @@ test("unknown channel, bad address, empty events, bad severity each name their f
     [{ channels: ["security", "security"] }, "channels"],
     [{ check: { type: "nope" } }, "check"],
     [{ check: { type: "frequency", window_seconds: 300, threshold: 3, extra: 1 } }, "check"],
+    [{ check: { type: "frequency", window_seconds: 300, threshold: 3, constructor: 1 } }, "check"],   // inherited name, still unknown
     [{ check: { type: "frequency", window_seconds: 300 } }, "check"],
   ];
   for (const [extra, field] of cases) {

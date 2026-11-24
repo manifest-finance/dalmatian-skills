@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
 import { readFile, normalise, diff } from "../src/file.js";
-import { normalise as serverNormalise, diff as serverDiff, prepare } from "../../mock/monitors.js";
+import { normalise as serverNormalise, diff as serverDiff } from "../../mock/monitors.js";
 import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -78,6 +78,7 @@ test("the same file reached through a symlinked path shares one pending plan", a
   write(ctx, FILE(0, M("A")));
   symlinkSync(path(), join(ctx.cwd, "link.yaml"));
   assert.equal(await ctx.lookout("plan", "--file", join(ctx.cwd, "link.yaml")), 0);
+  assert.match(ctx.out(), /ready; run: lookout apply --file .*link\.yaml\n$/);   // the hint names the planned file
   assert.equal(readdirSync(plansDir()).length, 1);
   assert.equal(await ctx.lookout("apply"), 0);
   assert.equal(server().monitors.length, 1);
@@ -208,6 +209,13 @@ for (const [label, text] of [["invalid YAML", "team: [unclosed"], ["no team", "m
     assert.equal(await ctx.lookout("pull"), EXIT.validation_failed);
   });
 
+test("plan and apply refuse a file without an integer revision, and pull writes one", async () => {
+  write(ctx, "team: acme\nmonitors: []\n");
+  assert.equal(await ctx.lookout("plan"), EXIT.validation_failed); assert.match(ctx.err(), /revision/);
+  assert.equal(await ctx.lookout("apply"), EXIT.validation_failed);
+  assert.equal(await ctx.lookout("pull"), 0, ctx.err()); assert.equal(readFile(path())!.revision, 0);
+});
+
 test("server validation errors are shown per monitor and field", async () => {
   write(ctx, FILE(0, M("Bad", { severity: "LOUD" })));
   assert.equal(await ctx.lookout("plan"), EXIT.validation_failed);
@@ -248,6 +256,6 @@ test("the CLI's diff matches the server's", () => {
   ];
   for (const [l, r] of [[local, remote], [remote, local], [local, []], [[], remote], [[], []]] as const) {
     // The server diffs its stored list against the request's list after normalising it.
-    assert.deepEqual(diff(l as any, r as any), serverDiff(r as any, prepare(l as any)).changes);
+    assert.deepEqual(diff(l as any, r as any), serverDiff(r as any, (l as any[]).map(serverNormalise)).changes);
   }
 });
