@@ -1,0 +1,29 @@
+{
+  "name": "@manifest-finance/lookout",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist/cli",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "lookout": "dist/cli/src/bin.js"
+  },
+  "scripts": {
+    "prepare": "npm run build",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/**/*.test.js\"",
+    "mock": "npm run build && node dist/mock/bin.js"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "ajv": "^8.20.0",
+    "typescript": "^7.0.2"
+  }
+}
