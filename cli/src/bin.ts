@@ -31,6 +31,8 @@ const io: Io = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
+// A reader that stops early (`lookout alerts | head`) closes the pipe; that is not worth a stack trace.
+for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
 const code = await run(process.argv.slice(2), io);
 // A piped stdout or stderr is written asynchronously; exiting before it drains cuts the output.
 // An empty write's callback runs after every earlier write has been flushed. process.exit then ends the
