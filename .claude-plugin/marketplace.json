@@ -1,0 +1,13 @@
+{
+  "name": "manifest-lookout",
+  "description": "Agent skills for Manifest Lookout.",
+  "owner": { "name": "Manifest" },
+  "plugins": [
+    {
+      "name": "lookout",
+      "description": "Skills that let a coding agent set up, monitor and tune on-chain monitors with Manifest Lookout.",
+      "version": "0.1.0",
+      "source": "./"
+    }
+  ]
+}
