@@ -1,3 +1,69 @@
 # lookout-skills
 
-A TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool. The Lookout API is not live yet, so the tool can only be run against the bundled mock server.
+A TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
+
+The Lookout API is not live yet. This version runs against the bundled mock server only, and `LOOKOUT_API_URL` has no default: you must set it.
+
+## Install
+
+This version is distributed from GitHub only and is not on npm. The repository is private for now.
+
+```sh
+npm install -g github:manifest-finance/lookout-skills
+```
+
+Node 20 or later is required.
+
+## Run against the mock
+
+```sh
+npm install
+npm run mock          # listens on http://127.0.0.1:48611 and approves every login automatically
+```
+
+In another shell:
+
+```sh
+export LOOKOUT_API_URL=http://127.0.0.1:48611
+lookout login         # no browser step is needed against the mock
+lookout whoami        # shows the signed-in user and the team acme
+```
+
+The mock keeps its data in memory, so it starts empty each time.
+
+## Commands
+
+Every command accepts `--json`, which prints a machine-readable result and writes errors as JSON to standard output.
+
+| Command | What it does |
+| --- | --- |
+| `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. |
+| `pull` | Write the server's monitors to `lookout.yaml` (`--team`, `--force`, `--file`). |
+| `plan` | Preview the changes in `lookout.yaml` and a backtest (`--lookback`, `--file`). |
+| `apply` | Apply the planned changes (`--prune` allows deletions, `--file`). |
+| `status` | Show each monitor's state, alerts in the last 24 hours and last alert. |
+| `alerts` | List alerts, newest first (`--monitor <name>`, `--since <duration>`, default `24h`; durations look like `12h` or `7d`). |
+| `schema` | Show the `lookout.yaml` fields, networks, channel types and checks, as the server reports them. |
+| `channel list` | List the team's alert channels. |
+| `channel add <name> --type <type>` | Add a channel. The secret, such as a webhook URL, is read from a hidden prompt in a terminal. There is no `--secret` flag, and the secret is never printed. |
+| `channel remove <name>` | Remove a channel that no monitor uses. |
+
+`status`, `alerts`, `schema` and the `channel` commands take the team from `lookout.yaml` if it exists, otherwise from `--team`, otherwise from your only team. `--file` selects a different file.
+
+## Exit status
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| 0 | | Success |
+| 1 | `internal` | Unexpected error |
+| 2 | `usage` | Wrong arguments or missing configuration |
+| 10 | `unauthorized` | Not signed in, or the session ended |
+| 11 | `not_found` | Team, channel or other resource not found |
+| 12 | `stale_revision` | The server changed since the last `pull` |
+| 13 | `plan_required` | Run `plan` before `apply` |
+| 14 | `prune_required` | The plan deletes monitors; use `apply --prune` |
+| 15 | `local_changes` | `pull` would overwrite local edits; use `--force` |
+| 16 | `validation_failed` | The server rejected the input |
+| 17 | `unsupported_network` | The network is not supported |
+| 18 | `quota_exceeded` | The team's monitor limit is reached |
+| 19 | `unavailable` | The API or identity provider could not be reached |
