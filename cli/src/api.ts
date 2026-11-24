@@ -28,9 +28,34 @@ const parse = (text: string): unknown => {
   try { return JSON.parse(text); } catch { return undefined; }
 };
 
-/** POST an OAuth form to the API's own token or device endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
-export async function oauthPost(io: Io, path: string, form: Record<string, string>): Promise<{ status: number; body: any }> {
-  const r = await send(io, baseUrl(io) + path, {
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]", "::1"];
+
+/** An identity-provider endpoint must be https, or plain http only on loopback (local mock). */
+export function endpointOk(u: unknown): u is string {
+  if (typeof u !== "string") return false;
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" || (x.protocol === "http:" && LOOPBACK.includes(x.hostname));
+  } catch { return false; }
+}
+
+export interface Endpoints { device_authorization_endpoint: string; token_endpoint: string }
+
+/** Read the identity provider's endpoints from the API's discovery document. */
+export async function discover(io: Io): Promise<Endpoints> {
+  const r = await send(io, baseUrl(io) + "/.well-known/oauth-authorization-server", { method: "GET" });
+  const d = parse(r.text) as Partial<Endpoints> | undefined;
+  if (r.status !== 200 || !d || typeof d !== "object") throw new LookoutError("unavailable", `the API returned HTTP ${r.status} for its discovery document`);
+  if (!endpointOk(d.device_authorization_endpoint) || !endpointOk(d.token_endpoint)) {
+    throw new LookoutError("unavailable", "the discovery document has a missing or insecure endpoint");
+  }
+  return { device_authorization_endpoint: d.device_authorization_endpoint, token_endpoint: d.token_endpoint };
+}
+
+/** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
+export async function oauthPost(io: Io, endpoint: string, form: Record<string, string>): Promise<{ status: number; body: any }> {
+  if (!endpointOk(endpoint)) throw new LookoutError("unavailable", "refusing an insecure or malformed identity-provider endpoint");
+  const r = await send(io, endpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),
@@ -83,10 +108,14 @@ export async function api<T>(io: Io, method: string, path: string, opts: { body?
   }
 
   const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
-  const r = await oauthPost(io, "/oauth/token", { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: "lookout-cli" });
+  // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
+  const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: "lookout-cli" });
   const t = r.body;
-  if (r.status !== 200 || typeof t.access_token !== "string" || typeof t.refresh_token !== "string") throw fail();
-  const fresh = { api_url: creds.api_url, access_token: t.access_token, refresh_token: t.refresh_token,
+  if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) throw fail();
+  if (r.status !== 200 || typeof t.access_token !== "string" || typeof t.refresh_token !== "string") {
+    throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
+  }
+  const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, access_token: t.access_token, refresh_token: t.refresh_token,
     expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000 };
   writeCredentials(io, fresh);
   try {

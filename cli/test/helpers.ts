@@ -34,7 +34,7 @@ export async function setup(): Promise<Ctx> {
 }
 
 export function signIn(ctx: Ctx): void {
-  writeCredentials(ctx.io, { api_url: ctx.mock.url, access_token: "test-token", refresh_token: "", expires_at: Date.now() + 3_600_000 });
+  writeCredentials(ctx.io, { api_url: ctx.mock.url, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "", expires_at: Date.now() + 3_600_000 });
 }
 
 export async function loginViaDeviceFlow(ctx: Ctx): Promise<void> {

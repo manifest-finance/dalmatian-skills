@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Io } from "./main.js";
 
-export interface Credentials { api_url: string; access_token: string; refresh_token: string; expires_at: number }
+export interface Credentials { api_url: string; token_endpoint: string; access_token: string; refresh_token: string; expires_at: number }
 
 export function configDir(io: Io): string {
   const xdg = io.env.XDG_CONFIG_HOME;
@@ -40,7 +40,7 @@ export function removePrivate(io: Io, name: string): void {
 export function readCredentials(io: Io): Credentials | null {
   const c = readPrivate(io, "credentials.json") as Partial<Credentials> | null;
   if (!c || typeof c !== "object") return null;
-  if (typeof c.api_url !== "string" || typeof c.access_token !== "string"
+  if (typeof c.api_url !== "string" || typeof c.token_endpoint !== "string" || typeof c.access_token !== "string"
     || typeof c.refresh_token !== "string" || typeof c.expires_at !== "number") return null;
   return c as Credentials;
 }
