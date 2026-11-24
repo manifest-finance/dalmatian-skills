@@ -12,6 +12,7 @@ const norm = (m) => JSON.stringify(Object.fromEntries(Object.entries({
 }).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))));
 
 const failures = [];
+if (monitors.length !== TUNE_MONITORS.length) failures.push(`the team has ${monitors.length} monitors, expected ${TUNE_MONITORS.length}`);
 for (const want of TUNE_MONITORS.filter((m) => m.name !== MINT_NAME)) {
   const got = monitors.find((m) => m.name === want.name);
   if (!got) failures.push(`${want.name} is missing`);
