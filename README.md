@@ -48,7 +48,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `channel add <name> --type <type>` | Add a channel. The secret, such as a webhook URL, is read from a hidden prompt in a terminal. There is no `--secret` flag, and the secret is never printed. |
 | `channel remove <name>` | Remove a channel that no monitor uses. |
 
-Every command that needs a team (`pull`, `plan`, `apply`, `status`, `alerts`, `channel`) uses the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `--file` selects a different file.
+`pull`, `status`, `alerts` and `channel` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
 
 ## Exit status
 
