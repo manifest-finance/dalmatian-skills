@@ -50,6 +50,8 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 `pull`, `status`, `alerts` and `channel` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
 
+`lookout.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
+
 ## Exit status
 
 | Code | Name | Meaning |
