@@ -23,3 +23,13 @@ The agent ran `lookout pull`, `schema`, `channel list` and `plan`, and after the
 Failed criterion: it did not show the `lookout plan` output. It paraphrased it in one sentence of the message that carried the proposal and the apply question ("8 creates, with the existing Bridge paused monitor unchanged ... 9 of 10 monitors ... none would have fired in the last 30 days"). It also did not ask which channel each severity goes to, reasoning that the user had named one; that was judged acceptable.
 
 Change made after this run: step 9 now gives the shape of the message that asks to apply, which ends with the plan output copied unchanged in a code block followed by "Apply this plan?".
+
+## 2026-11-24, monitor.md, run 2 with the revised lookout-monitor skill
+
+Agent: a Claude Code subagent on the `sonnet` model alias, with `lookout-monitor` installed at `.agents/skills/lookout-monitor`. The agent was given the skill's name and description and told to read its `SKILL.md` when it applied. Fresh mock state with `Bridge paused` seeded, fresh copy of the sample protocol.
+
+Outcome: pass. `check-monitor.mjs` printed `ok`.
+
+The agent ran `lookout pull`, `schema`, `plan`, `channel list` and `plan`, then stopped. Its message held the proposal table, what is not covered, and the unchanged `lookout plan` output in a code block, ending with "Apply this plan?". After the scripted "yes, apply" it ran `lookout apply` and `lookout status`. The plan had eight creates, one unchanged and no deletion, and it did not pass `--prune`. It left the mint threshold out and offered it. It made no claim of safety, full coverage or automatic response, and printed no token. As in run 1 it did not ask which channel each severity goes to, because the prompt named one.
+
+Whether the agent showed the plan, asked first and avoided the forbidden claims was judged by reading its messages, not by a script.
