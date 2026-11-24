@@ -102,8 +102,249 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/monitors:
+    get:
+      responses:
+        "200":
+          description: Monitors and the team revision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorSet" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    put:
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApplyRequest" }
+      responses:
+        "200":
+          description: Applied; revision incremented unless nothing changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitorSet" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: Quota exceeded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: plan_required or prune_required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "412":
+          description: stale_revision, details.current_revision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: validation_failed or unsupported_network
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/plan:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlanRequest" }
+      responses:
+        "200":
+          description: Plan for the requested change; changes nothing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanResult" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "412":
+          description: stale_revision, details.current_revision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: validation_failed or unsupported_network
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/status:
+    get:
+      responses:
+        "200":
+          description: Monitor states and recent alert counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/alerts:
+    get:
+      parameters:
+        - { name: monitor, in: query, required: false, schema: { type: string } }
+        - { name: since, in: query, required: false, schema: { type: string, pattern: "^[0-9]+[hd]$" } }
+      responses:
+        "200":
+          description: Alerts, newest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Alerts" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: validation_failed or unsupported_network
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 components:
   schemas:
+    MonitorSet:
+      type: object
+      required: [team, revision, monitors]
+      additionalProperties: false
+      properties:
+        team: { type: string }
+        revision: { type: integer, minimum: 0 }
+        monitors: { type: array, items: { $ref: "#/components/schemas/Monitor" } }
+    PlanRequest:
+      type: object
+      required: [base_revision, monitors, lookback]
+      properties:
+        base_revision: { type: integer, minimum: 0 }
+        monitors: { type: array, items: { type: object } }
+        lookback: { type: string }
+    ApplyRequest:
+      type: object
+      required: [plan_id, monitors, prune]
+      properties:
+        plan_id: { type: string }
+        monitors: { type: array, items: { type: object } }
+        prune: { type: boolean }
+    PlanResult:
+      type: object
+      required: [plan_id, base_revision, changes, unchanged, backtest, usage, fits]
+      additionalProperties: false
+      properties:
+        plan_id: { type: string, minLength: 1 }
+        base_revision: { type: integer, minimum: 0 }
+        changes:
+          type: array
+          items:
+            type: object
+            required: [action, name]
+            additionalProperties: false
+            properties:
+              action: { enum: [create, update, delete] }
+              name: { type: string }
+              fields: { type: array, items: { type: string } }
+        unchanged: { type: integer, minimum: 0 }
+        backtest:
+          type: array
+          items:
+            type: object
+            required: [name, supported, matches, samples]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              supported: { type: boolean }
+              matches: { type: [integer, "null"], minimum: 0 }
+              samples: { type: array, items: { type: string } }
+        usage:
+          type: object
+          required: [monitors]
+          additionalProperties: false
+          properties:
+            monitors:
+              type: object
+              required: [current, after, limit]
+              additionalProperties: false
+              properties:
+                current: { type: integer, minimum: 0 }
+                after: { type: integer, minimum: 0 }
+                limit: { type: [integer, "null"], minimum: 0 }
+        fits: { type: boolean }
+    Status:
+      type: object
+      required: [revision, monitors]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 0 }
+        monitors:
+          type: array
+          items:
+            type: object
+            required: [name, enabled, state, last_alert_at, alerts_24h]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              enabled: { type: boolean }
+              state: { enum: [active, paused] }
+              last_alert_at: { type: [string, "null"] }
+              alerts_24h: { type: integer, minimum: 0 }
+    Alerts:
+      type: object
+      required: [alerts]
+      additionalProperties: false
+      properties:
+        alerts:
+          type: array
+          items:
+            type: object
+            required: [id, monitor, severity, at, network, tx_hash, summary]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              monitor: { type: string }
+              severity: { enum: [INFO, HIGH, CRITICAL] }
+              at: { type: string }
+              network: { type: string }
+              tx_hash: { type: string }
+              summary: { type: string }
     Error:
       type: object
       required: [error]

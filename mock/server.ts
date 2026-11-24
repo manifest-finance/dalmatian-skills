@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { assertMatchesContract } from "./contract.js";
+import { diff, listKey, prepare, validate } from "./monitors.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -17,10 +18,13 @@ export interface Monitor {
   channels: string[]; enabled: boolean;
 }
 export interface MockChannel { name: string; type: string; secret: string }
+export interface MockAlert {
+  id: string; monitor: string; severity: Severity; at: string; network: string; tx_hash: string; summary: string;
+}
 export interface MockTeam {
   slug: string; name: string; plan: string; members: string[];
   revision: number; monitors: Monitor[]; channels: MockChannel[];
-  limit: number | null; alerts: unknown[]; backtest: unknown;
+  limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
 }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
@@ -40,7 +44,7 @@ const STATUS: Record<string, number> = {
   prune_required: 409, validation_failed: 422, unsupported_network: 422, quota_exceeded: 403,
 };
 class ApiError extends Error {
-  constructor(public code: string, message: string) { super(message); }
+  constructor(public code: string, message: string, public details?: object) { super(message); }
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
@@ -81,7 +85,7 @@ const SCHEMA = {
   },
 };
 
-interface Ctx { params: string[]; body: any; email: string | null }
+interface Ctx { params: string[]; body: any; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
 type Reply = { status: number; body?: unknown };
 interface Route { method: string; template: string; re: RegExp; auth: boolean; handler: (c: Ctx) => Reply }
 
@@ -95,11 +99,11 @@ function seedState(): MockState {
       acme: {
         slug: "acme", name: "Acme Corp", plan: "starter", members: ["dev@example.com", "ops@example.com"],
         revision: 0, monitors: [], channels: [{ name: "security", type: "discord", secret: "https://hooks.example/security" }],
-        limit: 10, alerts: [], backtest: null,
+        limit: 10, alerts: [], backtest: {},
       },
       globex: {
         slug: "globex", name: "Globex", plan: "enterprise", members: [],
-        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: null,
+        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: {},
       },
     },
   };
@@ -179,6 +183,93 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 204 };
   });
 
+  // Plan ids are random handles; the server remembers what each was issued for.
+  const plans = new Map<string, { email: string; team: string; base: number; key: string }>();
+  const checkList = (t: MockTeam, list: unknown[]) => {
+    const monitors = prepare(list);
+    const { errors, badNetwork } = validate(monitors, t.channels.map((c) => c.name), SCHEMA.networks);
+    if (errors.length) throw new ApiError("validation_failed", `${errors.length} validation error(s)`, { errors });
+    if (badNetwork) throw new ApiError("unsupported_network", `network ${badNetwork} is not supported`, { network: badNetwork });
+    return monitors as Monitor[];
+  };
+  const stale = (t: MockTeam) => new ApiError("stale_revision", `team revision is ${t.revision}`, { current_revision: t.revision });
+  const teamParam = (c: Ctx) => teamFor(c.email!, decodeURIComponent(c.params[0]));
+
+  route("GET", "/v1/teams/{team}/monitors", true, (c) => {
+    const t = teamParam(c);
+    return { status: 200, body: { team: t.slug, revision: t.revision, monitors: t.monitors } };
+  });
+  route("POST", "/v1/teams/{team}/plan", true, (c) => {
+    const t = teamParam(c);
+    const { base_revision, monitors } = c.body ?? {};
+    if (!Number.isInteger(base_revision)) throw new ApiError("validation_failed", "base_revision must be an integer");
+    if (!Array.isArray(monitors)) throw new ApiError("validation_failed", "monitors must be an array");
+    if (base_revision !== t.revision) throw stale(t);
+    const next = checkList(t, monitors);
+    const { changes, unchanged, touched } = diff(t.monitors, next);
+    const plan_id = randomBytes(16).toString("hex");
+    plans.set(plan_id, { email: c.email!, team: t.slug, base: t.revision, key: listKey(monitors) });
+    return { status: 200, body: {
+      plan_id, base_revision: t.revision, changes, unchanged,
+      backtest: next.filter((m) => touched.includes(m.name)).map((m) => {
+        if (m.check) return { name: m.name, supported: false, matches: null, samples: [] };
+        const b = Object.hasOwn(t.backtest, m.name) ? t.backtest[m.name] : { matches: 0, samples: [] };
+        return { name: m.name, supported: true, matches: b.matches, samples: b.samples };
+      }),
+      usage: { monitors: { current: t.monitors.length, after: next.length, limit: t.limit } },
+      fits: t.limit === null || next.length <= t.limit,
+    } };
+  });
+  route("PUT", "/v1/teams/{team}/monitors", true, (c) => {
+    const t = teamParam(c);
+    const ifMatch = /^"?(\d+)"?$/.exec(String(c.headers["if-match"] ?? ""))?.[1];
+    if (ifMatch === undefined || Number(ifMatch) !== t.revision) throw stale(t);
+    const { plan_id, monitors, prune } = c.body ?? {};
+    const issued = typeof plan_id === "string" ? plans.get(plan_id) : undefined;
+    if (!issued || issued.email !== c.email || issued.team !== t.slug || issued.base !== t.revision
+      || !Array.isArray(monitors) || issued.key !== listKey(monitors)) {
+      throw new ApiError("plan_required", "plan_id was not issued to this caller for exactly this team, revision and monitor list");
+    }
+    if (typeof prune !== "boolean") throw new ApiError("validation_failed", "prune must be a boolean");
+    const next = checkList(t, monitors);
+    const { changes } = diff(t.monitors, next);
+    const names = changes.filter((x) => x.action === "delete").map((x) => x.name);
+    if (names.length && !prune) throw new ApiError("prune_required", `would delete ${names.join(", ")}`, { names });
+    if (t.limit !== null && next.length > t.limit) {
+      throw new ApiError("quota_exceeded", `${next.length} monitors exceeds the limit of ${t.limit}`, { limit: t.limit, after: next.length });
+    }
+    if (changes.length) {
+      t.monitors = next;
+      t.revision += 1;
+      for (const [id, p] of plans) if (p.team === t.slug) plans.delete(id);
+    }
+    return { status: 200, body: { team: t.slug, revision: t.revision, monitors: t.monitors } };
+  });
+  route("GET", "/v1/teams/{team}/status", true, (c) => {
+    const t = teamParam(c);
+    const day = Date.now() - 24 * 3600_000;
+    return { status: 200, body: { revision: t.revision, monitors: t.monitors.map((m) => {
+      const mine = t.alerts.filter((a) => a.monitor === m.name);
+      const last = mine.map((a) => a.at).sort().at(-1) ?? null;
+      return { name: m.name, enabled: m.enabled, state: m.enabled ? "active" : "paused", last_alert_at: last,
+        alerts_24h: mine.filter((a) => Date.parse(a.at) >= day).length };
+    }) } };
+  });
+  route("GET", "/v1/teams/{team}/alerts", true, (c) => {
+    const t = teamParam(c);
+    const monitor = c.query.get("monitor");
+    const since = c.query.get("since");
+    let cutoff = 0;
+    if (since !== null) {
+      const m = /^(\d+)([hd])$/.exec(since);
+      if (!m) throw new ApiError("validation_failed", "since must be a duration like 24h or 7d");
+      cutoff = Date.now() - Number(m[1]) * (m[2] === "h" ? 3600_000 : 86_400_000);
+    }
+    const alerts = t.alerts.filter((a) => (monitor === null || a.monitor === monitor) && Date.parse(a.at) >= cutoff)
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    return { status: 200, body: { alerts } };
+  });
+
   const oauth = (status: number, body: unknown): Reply => ({ status, body });
   const oauthErr = (error: string) => oauth(400, { error });
   const oauthRoutes = async (method: string, path: string, form: URLSearchParams): Promise<Reply | null> => {
@@ -245,13 +336,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             email = entry.email;
           }
           let body: any;
-          if (raw && r.method === "POST") {
+          if (raw && (r.method === "POST" || r.method === "PUT")) {
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ params: m!.slice(1), body, email });
+          reply = r.handler({ params: m!.slice(1), body, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
-          reply = { status: STATUS[e.code], body: { error: { code: e.code, message: e.message } } };
+          reply = { status: STATUS[e.code], body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
         }
         try {
           assertMatchesContract(method, r.template, reply.status, reply.body);
