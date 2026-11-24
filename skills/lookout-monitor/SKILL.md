@@ -5,9 +5,7 @@ description: 'Use when the user wants on-chain monitoring or alerts for a smart 
 
 # Lookout monitors
 
-Monitors go live the moment `lookout apply` runs, and nobody at Manifest reviews them first. The user is the only review, so they see the plan and say yes before you apply.
-
-`lookout --help` lists every command and flag. Commands have no `--help` of their own.
+Monitors go live the moment `lookout apply` runs, and nobody at Manifest reviews them first. The user is the only review, so they read the `lookout plan` output itself and say yes before you apply.
 
 ## Flow
 
@@ -20,8 +18,17 @@ Follow these steps in order.
 5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity. Then state what is not covered: ABI events left unmonitored, contracts without an address, checks left out for want of a threshold, and that a monitor only sees emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
 6. **Channels.** Run `lookout channel list` and ask which channel each severity goes to. If a channel is missing, the user adds it with `lookout channel add <name> --type <type>` in their own terminal. Never create a channel yourself.
 7. **Write** the new monitors into `lookout.yaml` (shape below).
-8. **Plan.** Run `lookout plan` and show its whole output in a code block. A `- delete` or `~ update` line for a monitor you were not asked to change means the file lost or altered it: restore it as pulled and plan again. Exit 16 (`validation_failed`) names the field to fix. If the output says `does not fit the team's monitor limit`, report the limit and stop.
-9. **Apply.** Ask whether to apply, then end your turn. Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Pass `--prune` only after naming each monitor it deletes and getting a yes for those.
+8. **Plan.** Run `lookout plan`. A `- delete` or `~ update` line for a monitor you were not asked to change means the file lost or altered it: restore it as pulled and plan again. Exit 16 (`validation_failed`) names the field to fix. If the output says `does not fit the team's monitor limit`, report the limit and stop.
+9. **Ask, then apply.** End your turn with a message that ends like this, every line of the plan output copied unchanged:
+
+   ````text
+   ```
+   <lookout plan output>
+   ```
+   Apply this plan?
+   ````
+
+   Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Pass `--prune` only after naming each monitor it deletes and getting a yes for those.
 10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied and what is not covered.
 
 ## Rules
@@ -30,7 +37,7 @@ Follow these steps in order.
 - Never edit `team` or `revision`.
 - Take event fragments from the repository's ABI, written as `event Name(type indexed name, ...)` with the ABI's parameter names, because conditions refer to them. Use `patterns.md` only to know what to look for.
 - Never claim the contract is safe or fully covered, or that Lookout responds automatically.
-- Never read, ask for or echo a token or webhook URL. The CLI holds the session, and `lookout channel add` prompts for the secret itself.
+- Never read, ask for or echo a token or webhook URL; the CLI handles both.
 
 ## Monitor shape
 
@@ -52,6 +59,6 @@ Follow these steps in order.
 
 | Thought | Instead |
 | --- | --- |
-| "The user asked for monitoring, so applying is implied." | Show the plan, ask, and wait for a yes. |
+| "The user asked for monitoring, so applying is implied." | End with the plan output and the question, and wait for a yes. |
 | "I am unsure of the condition syntax, so I will skip the mint monitor." | Write the zero-address monitor as above. Only a threshold check needs the user. |
 | "An upgrade is dangerous, so it is CRITICAL." | Use the catalog default. CRITICAL means something is wrong now; a planned upgrade is not. |
