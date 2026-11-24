@@ -256,3 +256,79 @@ test("--help and no arguments list the commands", async () => {
   assert.equal(await ctx.lookout(), 0); assert.match(ctx.out(), /login/); assert.match(ctx.out(), /whoami/);
   assert.equal(await ctx.lookout("--help"), 0); assert.match(ctx.out(), /logout/);
 });
+
+// An API origin that serves its own discovery document and forwards everything else to the mock.
+async function proxyTo(target: string, record: string[], discovery?: object) {
+  return startStub(async (q, r) => {
+    record.push(`${q.method} ${q.url}`);
+    if (q.url === "/.well-known/oauth-authorization-server" && discovery) {
+      r.writeHead(200, { "content-type": "application/json" }); return r.end(JSON.stringify(discovery));
+    }
+    const chunks: Buffer[] = []; for await (const c of q) chunks.push(c as Buffer);
+    const up = await fetch(target + q.url, {
+      method: q.method, body: chunks.length ? Buffer.concat(chunks) : undefined,
+      headers: { ...(q.headers.authorization ? { authorization: q.headers.authorization } : {}), ...(q.headers["content-type"] ? { "content-type": q.headers["content-type"] } : {}) },
+    });
+    r.writeHead(up.status, { "content-type": "application/json" }); r.end(await up.text());
+  });
+}
+
+test("endpoints from a discovery document on other origins get the device poll and the refresh, /v1 stays on the API origin", async () => {
+  const tokenSeen: string[] = [], apiSeen: string[] = [];
+  const idp = await proxyTo(ctx.mock.url, tokenSeen);
+  const doc = { device_authorization_endpoint: `${ctx.mock.url}/oauth/device`, token_endpoint: `${idp.url}/oauth/token` };
+  const apiStub = await proxyTo(ctx.mock.url, apiSeen, doc);
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url;
+    await ctx.lookout("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+    assert.equal(await ctx.lookout("login", "--wait"), 0);
+    assert.deepEqual(tokenSeen, ["POST /oauth/token"]);
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).token_endpoint, doc.token_endpoint);
+    ctx.mock.expireAccessTokens();
+    assert.equal(await ctx.lookout("whoami"), 0);
+    assert.deepEqual(tokenSeen, ["POST /oauth/token", "POST /oauth/token"]);
+    assert.deepEqual(apiSeen.filter((x) => x.includes("/oauth/")), []);
+    assert.ok(apiSeen.includes("GET /v1/me"));
+    assert.deepEqual(idp.authHeaders, []);          // the access token never reaches the identity provider
+    // Changing the API URL afterwards sends neither token anywhere.
+    const before = tokenSeen.length, third: string[] = [];
+    const other = await proxyTo(ctx.mock.url, third);
+    try {
+      ctx.io.env.LOOKOUT_API_URL = other.url;
+      assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+      assert.deepEqual(third, []); assert.equal(tokenSeen.length, before);
+    } finally { await other.close(); }
+  } finally { await apiStub.close(); await idp.close(); }
+});
+
+test("a non-https, non-loopback discovered endpoint is refused", async () => {
+  const bad = { device_authorization_endpoint: `${ctx.mock.url}/oauth/device`, token_endpoint: "http://idp.example.com/token" };
+  const apiStub = await proxyTo(ctx.mock.url, [], bad);
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url;
+    assert.equal(await ctx.lookout("login", "--start"), EXIT.unavailable);
+    assert.equal(existsSync(pendingPath()), false);
+  } finally { await apiStub.close(); }
+});
+
+test("a refresh answered with 503 is unavailable and keeps the credentials", async () => {
+  await loginViaDeviceFlow(ctx);
+  const idp = await startStub((_q, r) => { r.writeHead(503, { "content-type": "application/json" }); r.end(JSON.stringify({ error: "temporarily_unavailable" })); });
+  try {
+    const c = JSON.parse(readFileSync(credsPath(), "utf8")); c.token_endpoint = `${idp.url}/oauth/token`;
+    writeFileSync(credsPath(), JSON.stringify(c));
+    ctx.mock.expireAccessTokens();
+    assert.equal(await ctx.lookout("whoami"), EXIT.unavailable);
+    assert.deepEqual(JSON.parse(readFileSync(credsPath(), "utf8")), c);
+  } finally { await idp.close(); }
+});
+
+test("a malformed api_url or endpoint in the pending file is treated as nothing pending", async () => {
+  await ctx.lookout("login", "--start", "--json");
+  for (const patch of [{ api_url: "not a url" }, { token_endpoint: "nope" }, { token_endpoint: "http://idp.example.com/t" }]) {
+    writeFileSync(pendingPath(), JSON.stringify({ ...JSON.parse(readFileSync(pendingPath(), "utf8")), ...patch }));
+    assert.equal(await ctx.lookout("login", "--wait"), EXIT.usage);
+    assert.equal(existsSync(pendingPath()), false);
+    await ctx.lookout("login", "--start", "--json");
+  }
+});

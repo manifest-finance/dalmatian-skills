@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, baseUrl, oauthPost } from "../api.js";
+import { api, baseUrl, discover, endpointOk, oauthPost } from "../api.js";
 import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
 
@@ -8,21 +8,22 @@ const PENDING = "pending-login.json";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN_STEP_MS = 5000;
 
-interface Pending { api_url: string; device_code: string; interval: number; expires_in: number }
+interface Pending { api_url: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number }
 
 const emit = (io: Io, json: boolean, value: object, text: string) =>
   io.stdout(json ? JSON.stringify(value) + "\n" : text + "\n");
 
 async function start(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
-  const r = await oauthPost(io, "/oauth/device", { client_id: "lookout-cli" });
+  const ep = await discover(io);
+  const r = await oauthPost(io, ep.device_authorization_endpoint, { client_id: "lookout-cli" });
   const d = r.body;
   if (r.status !== 200 || typeof d.device_code !== "string" || typeof d.user_code !== "string"
     || typeof d.verification_uri_complete !== "string") {
     throw new LookoutError("unavailable", "the API did not issue a device code");
   }
   const pending: Pending = {
-    api_url: base, device_code: d.device_code,
+    api_url: base, ...ep, device_code: d.device_code,
     interval: Number(d.interval) > 0 ? Number(d.interval) : 5,
     expires_in: Number(d.expires_in) > 0 ? Number(d.expires_in) : 600,
   };
@@ -34,6 +35,7 @@ async function start(io: Io, json: boolean): Promise<void> {
 async function wait(io: Io, json: boolean): Promise<void> {
   const p = readPrivate(io, PENDING) as Partial<Pending> | null;
   if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string"
+    || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
     || !(p.interval! > 0) || !(p.expires_in! > 0)) {
     removePrivate(io, PENDING);
     throw new LookoutError("usage", "no login in progress; run: lookout login --start");
@@ -45,10 +47,10 @@ async function wait(io: Io, json: boolean): Promise<void> {
   const polls = Math.ceil(p.expires_in! / p.interval!);
   let interval = p.interval! * 1000;
   for (let i = 0; i < polls; i++) {
-    const r = await oauthPost(io, "/oauth/token", { grant_type: GRANT, device_code: p.device_code, client_id: "lookout-cli" });
+    const r = await oauthPost(io, p.token_endpoint, { grant_type: GRANT, device_code: p.device_code, client_id: "lookout-cli" });
     const t = r.body;
     if (r.status === 200 && typeof t.access_token === "string" && typeof t.refresh_token === "string") {
-      writeCredentials(io, { api_url: p.api_url, access_token: t.access_token, refresh_token: t.refresh_token,
+      writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, access_token: t.access_token, refresh_token: t.refresh_token,
         expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000 });
       removePrivate(io, PENDING);
       emit(io, json, { signed_in: true }, "signed in");
