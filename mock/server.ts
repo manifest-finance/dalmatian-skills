@@ -329,6 +329,24 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     };
     try {
       const raw = await readBody(req);
+      // Scenario controls: outside the OpenAPI contract and the bearer check.
+      if (path.startsWith("/__mock/")) {
+        const b = raw ? JSON.parse(raw) : {};
+        if (method === "POST" && path === "/__mock/approve") {
+          const d = byUserCode(b.user_code);
+          if (!d) return send(404, { error: "unknown user_code" });
+          d.status = "approved";
+          return send(200, { ok: true });
+        }
+        if (method === "POST" && path === "/__mock/seed") {
+          const t = state.teams[b.team];
+          if (!t) return send(404, { error: "unknown team" });
+          if (b.monitors) { t.monitors = prepare(b.monitors); t.revision += 1; }
+          if (b.alerts) t.alerts = b.alerts;
+          return send(200, { ok: true, revision: t.revision });
+        }
+        return send(404, { error: "not_found" });
+      }
       if (path.startsWith("/oauth/")) {
         const r = await oauthRoutes(method, path, new URLSearchParams(raw));
         return r ? send(r.status, r.body) : send(404, { error: "not_found" });
