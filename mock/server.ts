@@ -50,6 +50,17 @@ class ApiError extends Error {
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
 const SCHEMA = {
   version: 1,
+  fields: {
+    name: "unique monitor name",
+    network: "network to watch; see the networks below",
+    address: "contract address to watch",
+    events: "list of event signatures, such as \"event Upgraded(address indexed implementation)\"",
+    expression: "optional condition on the event arguments, or null",
+    check: "optional check over time; see the checks below",
+    severity: "INFO, HIGH or CRITICAL",
+    channels: "names of the channels that receive alerts",
+    enabled: "true to run the monitor, false to pause it",
+  },
   networks: ["ethereum_mainnet"],
   severities: ["INFO", "HIGH", "CRITICAL"],
   channel_types: CHANNEL_TYPES,

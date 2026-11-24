@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EXIT } from "../src/errors.js";
-import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
+import { setup, signIn, seed, startStub, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
 beforeEach(async () => { ctx = await setup(); signIn(ctx); });
@@ -26,10 +26,22 @@ test("status --json prints the server response", async () => {
   assert.equal(JSON.parse(ctx.out()).monitors[0].name, "A");
 });
 
-test("status uses the team in the file, not the only team of the user", async () => {
+test("status uses the team in the file; a different --team is a usage error", async () => {
   write(ctx, FILE(0));
   assert.equal(await ctx.lookout("status", "--json"), 0, ctx.err());
-  assert.equal(await ctx.lookout("status", "--team", "globex"), EXIT.not_found);
+  assert.equal(await ctx.lookout("status", "--team", "acme", "--json"), 0, ctx.err());
+  assert.equal(await ctx.lookout("status", "--team", "globex"), EXIT.usage);
+  assert.match(ctx.err(), /globex.*acme/);
+});
+
+test("pull with a --team that differs from the file's team is a usage error", async () => {
+  write(ctx, FILE(0));
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), EXIT.usage);
+  assert.match(ctx.err(), /globex.*acme/);
+});
+
+test("status without a file uses --team", async () => {
+  assert.equal(await ctx.lookout("status", "--team", "globex", "--json"), EXIT.not_found);
 });
 
 test("alerts filters by monitor and since", async () => {
@@ -57,13 +69,18 @@ test("schema prints every check and its parameters from the server", async () =>
     "name", "network", "address", "events", "expression", "check", "severity", "channels", "enabled"]) assert.ok(ctx.out().includes(w), w);
 });
 
-test("schema output follows the server response", async () => {
-  const orig = ctx.io.env.LOOKOUT_API_URL;
-  assert.ok(orig);
-  assert.equal(await ctx.lookout("schema", "--json"), 0);
-  const s = JSON.parse(ctx.out());
-  assert.equal(s.version, 1);
-  assert.deepEqual(s.networks, ["ethereum_mainnet"]);
+test("schema output is built from the server response", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ version: 1, fields: { widget: "frobnicates the gizmo" }, networks: ["testnet_x"], severities: ["INFO"],
+      channel_types: ["carrier_pigeon"], checks: { sparkle: { glitter: "amount of glitter" } } }));
+  });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url; ctx.io.env.LOOKOUT_TOKEN = "t";
+    assert.equal(await ctx.lookout("schema"), 0, ctx.err());
+    for (const w of ["widget", "frobnicates the gizmo", "testnet_x", "carrier_pigeon", "sparkle", "glitter", "amount of glitter"]) assert.ok(ctx.out().includes(w), w);
+    assert.ok(!ctx.out().includes("ethereum_mainnet"));
+  } finally { await stub.close(); }
 });
 
 test("channel list shows names and types, never secrets", async () => {

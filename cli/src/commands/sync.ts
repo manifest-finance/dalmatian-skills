@@ -42,9 +42,13 @@ function needFile(path: string): LookoutFile {
   return f;
 }
 
-/** The given slug, else the user's only team. */
-export async function resolveTeam(io: Io, slug?: string): Promise<string> {
-  if (slug) return slug;
+/** The file's team; `--team` may only repeat it. With no file: `--team`, else the user's only team. */
+export async function resolveTeam(io: Io, flag?: string, fileTeam?: string): Promise<string> {
+  if (fileTeam) {
+    if (flag && flag !== fileTeam) throw new LookoutError("usage", `--team ${flag} differs from the team in the file (${fileTeam})`);
+    return fileTeam;
+  }
+  if (flag) return flag;
   const me = await api<{ teams: { slug: string }[] }>(io, "GET", "/v1/me");
   if (me.teams.length !== 1) throw new LookoutError("usage", `choose a team with --team: ${me.teams.map((t) => t.slug).join(", ") || "(you are in no team)"}`);
   return me.teams[0].slug;
@@ -54,7 +58,7 @@ export async function pull(io: Io, args: string[], json: boolean): Promise<void>
   const { values } = parseArgs({ args, options: { team: { type: "string" }, force: { type: "boolean" }, file: { type: "string" } }, allowPositionals: false });
   const path = filePath(io, values.file);
   const local = readFile(path);
-  const slug = await resolveTeam(io, local?.team ?? values.team);
+  const slug = await resolveTeam(io, values.team, local?.team);
   const remote = await api<Listing>(io, "GET", `/v1/teams/${encodeURIComponent(slug)}/monitors`);
   const changes = local ? diff(local.monitors, remote.monitors) : [];
   if (changes.length && !values.force) {
