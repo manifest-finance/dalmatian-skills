@@ -1,6 +1,8 @@
 # lookout-skills
 
-A TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
+Manifest Lookout is managed on-chain monitoring. You choose which contract events to watch and where the alerts go, and Lookout runs the monitors and sends the alerts to your channels.
+
+This repository holds the tooling for it: a TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
 
 The Lookout API is not live yet. This version runs against the bundled mock server only, and `LOOKOUT_API_URL` has no default: you must set it.
 
@@ -12,7 +14,15 @@ This version is distributed from GitHub only and is not on npm.
 npm install -g github:manifest-finance/lookout-skills
 ```
 
-Node 20 or later is required.
+Node 20 or later is required. While the repository is private, the install needs read access to it, through an SSH key or a GitHub token that git can use. npm builds the command from its TypeScript sources during the install.
+
+## Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `LOOKOUT_API_URL` | The API to use. Required; there is no default. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
+| `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
+| `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
 
 ## Run against the mock
 
@@ -58,7 +68,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | --- | --- | --- |
 | 0 | | Success |
 | 1 | `internal` | Unexpected error |
-| 2 | `usage` | Wrong arguments or missing configuration |
+| 2 | `usage` | Wrong arguments, or missing or refused configuration such as `LOOKOUT_API_URL` |
 | 10 | `unauthorized` | Not signed in, or the session ended |
 | 11 | `not_found` | Team, channel or other resource not found |
 | 12 | `stale_revision` | The server changed since the last `pull` |
@@ -93,6 +103,8 @@ cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune /path/to/y
 ```
 
 Every agent needs the `lookout` command installed (see Install) and `LOOKOUT_API_URL` set.
+
+The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
 
 This version is distributed from GitHub only, runs against the mock only, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 

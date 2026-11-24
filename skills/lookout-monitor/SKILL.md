@@ -1,6 +1,6 @@
 ---
 name: lookout-monitor
-description: 'Use when the user wants on-chain monitoring or alerts for a smart contract with Manifest Lookout: "monitor this contract", "set up Lookout", "alert me on upgrades or role changes", or after adding or changing a contract that is already monitored.'
+description: 'Use when the user wants on-chain monitoring or alerts for a smart contract with Manifest Lookout: "monitor this contract", "alert me on upgrades or role changes", or after adding or changing a contract that is already monitored.'
 ---
 
 # Lookout monitors
@@ -9,7 +9,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 
 ## Flow
 
-1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found or any command exits 10 (`unauthorized`), stop and hand over to the `lookout-setup` skill.
+1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found, any command exits 10 (`unauthorized`), or a command exits 2 with a message naming `LOOKOUT_API_URL`, stop and hand over to the `lookout-setup` skill.
 2. **Schema.** Run `lookout schema`. It is the authority on fields, networks and checks; use nothing it does not list.
 3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/`. Never invent an address; ask for any you cannot find. For a bare address with no source in the repository, fetch its verified ABI from Sourcify; if it is a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) with the RPC access already configured and fetch the implementation's ABI, keeping the proxy's address. If that fails, ask for an ABI file or, for a proxy, the implementation address. Never ask for an RPC URL or any API key.
 4. **Patterns.** For each contract, walk every row of `patterns.md` beside this file against the source and ABI.

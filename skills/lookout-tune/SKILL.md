@@ -9,7 +9,7 @@ A change goes live when `lookout apply` runs; nobody at Manifest reviews it firs
 
 ## Flow
 
-1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found or any command exits 10 (`unauthorized`), stop and hand over to the `lookout-setup` skill.
+1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found, any command exits 10 (`unauthorized`), or a command exits 2 with a message naming `LOOKOUT_API_URL`, stop and hand over to the `lookout-setup` skill.
 2. **Read.** Run `lookout status` and `lookout alerts --since 7d`, adding `--monitor <name>` when the user named a monitor.
 3. **Report** which monitors fired and how often.
 4. **Propose** the smallest change to the monitor the user is asking about, and its cost: say in plain words what will no longer alert, using the table below. For too few alerts the same changes run the other way; say what will start to alert. Ask the user for any threshold; never guess one. A check's parameters and units come from `lookout schema`. Propose `enabled: false` rather than removal unless the user asked to remove the monitor.
