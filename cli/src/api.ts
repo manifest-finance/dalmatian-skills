@@ -5,8 +5,13 @@ import type { Io } from "./main.js";
 export const baseUrl = (io: Io): string => {
   const u = io.env.LOOKOUT_API_URL;
   if (!u) throw new LookoutError("usage", "LOOKOUT_API_URL is not set");
+  // The bearer token and channel secrets go to this URL, so the identity-provider rule applies.
+  if (!endpointOk(u)) throw new LookoutError("usage", "LOOKOUT_API_URL must be https, or plain http only on a loopback address such as 127.0.0.1");
   return u.replace(/\/+$/, "");
 };
+
+/** For people and for agents, whose shell cannot show the code while plain `lookout login` waits. */
+export const LOGIN_HINT = "run: lookout login (agents: lookout login --start, then lookout login --wait)";
 
 const sameOrigin = (a: string, b: string) => {
   try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
@@ -90,7 +95,7 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
   throw new LookoutError(e.code as ErrorCode, typeof e.message === "string" ? e.message : "", e.details);
 }
 
-const NOT_SIGNED_IN = "not signed in; run: lookout login";
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
 
 export async function api<T>(io: Io, method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const base = baseUrl(io);
@@ -99,7 +104,7 @@ export async function api<T>(io: Io, method: string, path: string, opts: { body?
 
   const creds = readCredentials(io);
   if (!creds) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
-  if (!sameOrigin(creds.api_url, base)) throw new LookoutError("unauthorized", "signed in to a different API; run: lookout login");
+  if (!sameOrigin(creds.api_url, base)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
 
   try {
     return await request<T>(io, method, path, creds.access_token, opts);

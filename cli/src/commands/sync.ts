@@ -93,7 +93,7 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
   const out = [...r.changes.map(line), `= ${r.unchanged} unchanged`,
     ...r.backtest.map((b) => b.supported && b.matches !== null ? `${b.name}: would have fired ${b.matches} times in ${lookback}` : `${b.name}: backtest not available`),
     `monitors: ${u.current} -> ${u.after} of ${u.limit ?? "unlimited"}`,
-    r.fits ? `ready; run: lookout apply${r.changes.some((c) => c.action === "delete") ? " --prune" : ""}` : "does not fit the team's monitor limit"];
+    !r.changes.length ? "nothing to apply" : r.fits ? `ready; run: lookout apply${r.changes.some((c) => c.action === "delete") ? " --prune" : ""}` : "does not fit the team's monitor limit"];
   io.stdout(out.join("\n") + "\n");
 }
 

@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, baseUrl, discover, endpointOk, oauthPost } from "../api.js";
+import { api, baseUrl, discover, endpointOk, LOGIN_HINT, oauthPost } from "../api.js";
 import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
 
@@ -56,16 +56,18 @@ async function wait(io: Io, json: boolean): Promise<void> {
       emit(io, json, { signed_in: true }, "signed in");
       return;
     }
+    // A server fault says nothing about the device code, so the login stays pending.
+    if (r.status >= 500) throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout login --wait`);
     if (t.error === "slow_down") interval += SLOW_DOWN_STEP_MS;
     else if (t.error !== "authorization_pending") {
       removePrivate(io, PENDING);
       throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
-        : t.error === "expired_token" ? "login expired; run: lookout login" : "login failed; run: lookout login");
+        : t.error === "expired_token" ? `login expired; ${LOGIN_HINT}` : `login failed; ${LOGIN_HINT}`);
     }
     if (i < polls - 1) await io.sleep(interval);
   }
   removePrivate(io, PENDING);
-  throw new LookoutError("unauthorized", "login expired; run: lookout login");
+  throw new LookoutError("unauthorized", `login expired; ${LOGIN_HINT}`);
 }
 
 export async function login(io: Io, args: string[], json: boolean): Promise<void> {
