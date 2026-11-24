@@ -2,9 +2,12 @@ openapi: 3.1.0
 info:
   title: Lookout API
   version: "1"
+security:
+  - bearer: []
 paths:
   /.well-known/oauth-authorization-server:
     get:
+      security: []
       responses:
         "200":
           description: OAuth server metadata (RFC 8414)
@@ -38,6 +41,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/channels:
+    parameters:
+      - $ref: "#/components/parameters/team"
     get:
       responses:
         "200":
@@ -83,6 +88,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/channels/{name}:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/name"
     delete:
       responses:
         "204":
@@ -103,6 +111,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/monitors:
+    parameters:
+      - $ref: "#/components/parameters/team"
     get:
       responses:
         "200":
@@ -165,6 +175,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/plan:
+    parameters:
+      - $ref: "#/components/parameters/team"
     post:
       requestBody:
         required: true
@@ -198,6 +210,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/status:
+    parameters:
+      - $ref: "#/components/parameters/team"
     get:
       responses:
         "200":
@@ -216,6 +230,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/alerts:
+    parameters:
+      - $ref: "#/components/parameters/team"
     get:
       parameters:
         - { name: monitor, in: query, required: false, schema: { type: string } }
@@ -237,11 +253,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: validation_failed or unsupported_network
+          description: validation_failed
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    team: { name: team, in: path, required: true, description: Team slug, schema: { type: string } }
+    name: { name: name, in: path, required: true, description: Channel name, schema: { type: string } }
   schemas:
     MonitorSet:
       type: object

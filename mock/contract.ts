@@ -11,7 +11,8 @@ ajv.addSchema({ $id: ID, ...doc });
 
 export function documentedOperations(): { method: string; path: string; statuses: number[] }[] {
   return Object.entries<any>(doc.paths).flatMap(([path, ops]) =>
-    Object.entries<any>(ops).map(([method, op]) => ({
+    // A path item's `parameters` apply to its operations; it is not an operation itself.
+    Object.entries<any>(ops).filter(([key]) => key !== "parameters").map(([method, op]) => ({
       method: method.toUpperCase(), path, statuses: Object.keys(op.responses).map(Number),
     })));
 }
