@@ -1,0 +1,90 @@
+import { parseArgs } from "node:util";
+import { LookoutError } from "../errors.js";
+import { api, baseUrl, oauthPost } from "../api.js";
+import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import type { Io } from "../main.js";
+
+const PENDING = "pending-login.json";
+const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const SLOW_DOWN_STEP_MS = 5000;
+
+interface Pending { api_url: string; device_code: string; interval: number; expires_in: number }
+
+const emit = (io: Io, json: boolean, value: object, text: string) =>
+  io.stdout(json ? JSON.stringify(value) + "\n" : text + "\n");
+
+async function start(io: Io, json: boolean): Promise<void> {
+  const base = baseUrl(io);
+  const r = await oauthPost(io, "/oauth/device", { client_id: "lookout-cli" });
+  const d = r.body;
+  if (r.status !== 200 || typeof d.device_code !== "string" || typeof d.user_code !== "string"
+    || typeof d.verification_uri_complete !== "string") {
+    throw new LookoutError("unavailable", "the API did not issue a device code");
+  }
+  const pending: Pending = {
+    api_url: base, device_code: d.device_code,
+    interval: Number(d.interval) > 0 ? Number(d.interval) : 5,
+    expires_in: Number(d.expires_in) > 0 ? Number(d.expires_in) : 600,
+  };
+  writePrivate(io, PENDING, JSON.stringify(pending));
+  emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in },
+    `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}`);
+}
+
+async function wait(io: Io, json: boolean): Promise<void> {
+  const p = readPrivate(io, PENDING) as Partial<Pending> | null;
+  if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string"
+    || !(p.interval! > 0) || !(p.expires_in! > 0)) {
+    removePrivate(io, PENDING);
+    throw new LookoutError("usage", "no login in progress; run: lookout login --start");
+  }
+  if (new URL(p.api_url).origin !== new URL(baseUrl(io)).origin) {
+    removePrivate(io, PENDING);
+    throw new LookoutError("usage", "the pending login was started against a different API; run: lookout login --start");
+  }
+  const polls = Math.ceil(p.expires_in! / p.interval!);
+  let interval = p.interval! * 1000;
+  for (let i = 0; i < polls; i++) {
+    const r = await oauthPost(io, "/oauth/token", { grant_type: GRANT, device_code: p.device_code, client_id: "lookout-cli" });
+    const t = r.body;
+    if (r.status === 200 && typeof t.access_token === "string" && typeof t.refresh_token === "string") {
+      writeCredentials(io, { api_url: p.api_url, access_token: t.access_token, refresh_token: t.refresh_token,
+        expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000 });
+      removePrivate(io, PENDING);
+      emit(io, json, { signed_in: true }, "signed in");
+      return;
+    }
+    if (t.error === "slow_down") interval += SLOW_DOWN_STEP_MS;
+    else if (t.error !== "authorization_pending") {
+      removePrivate(io, PENDING);
+      throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
+        : t.error === "expired_token" ? "login expired; run: lookout login" : "login failed; run: lookout login");
+    }
+    if (i < polls - 1) await io.sleep(interval);
+  }
+  removePrivate(io, PENDING);
+  throw new LookoutError("unauthorized", "login expired; run: lookout login");
+}
+
+export async function login(io: Io, args: string[], json: boolean): Promise<void> {
+  const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
+  if (values.start && values.wait) throw new LookoutError("usage", "use --start or --wait, not both");
+  if (!values.wait) await start(io, json);
+  if (!values.start) await wait(io, json);
+}
+
+export async function logout(io: Io, args: string[], json: boolean): Promise<void> {
+  parseArgs({ args, options: {}, allowPositionals: false });
+  clearCredentials(io);
+  removePrivate(io, PENDING);
+  emit(io, json, { signed_out: true }, "signed out");
+}
+
+interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null } }[] }
+
+export async function whoami(io: Io, args: string[], json: boolean): Promise<void> {
+  parseArgs({ args, options: {}, allowPositionals: false });
+  const me = await api<Me>(io, "GET", "/v1/me");
+  const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
+  emit(io, json, me, lines.join("\n"));
+}
