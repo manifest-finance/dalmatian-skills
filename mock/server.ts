@@ -339,7 +339,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           return send(200, { ok: true });
         }
         if (method === "POST" && path === "/__mock/seed") {
-          const t = state.teams[b.team];
+          const t = Object.hasOwn(state.teams, b.team) ? state.teams[b.team] : undefined;
           if (!t) return send(404, { error: "unknown team" });
           if (b.monitors) { t.monitors = prepare(b.monitors); t.revision += 1; }
           if (b.alerts) t.alerts = b.alerts;
