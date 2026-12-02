@@ -110,6 +110,89 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    get:
+      description: The team's unrevoked tokens, never their secrets. A person's bearer only; a team token is refused.
+      responses:
+        "200":
+          description: Tokens of the team
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      description: Issues a team-scoped bearer token for an agent or CI job. The value is returned once. A person's bearer only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenCreate" }
+      responses:
+        "201":
+          description: Token issued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenIssued" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The team has its maximum number of unrevoked tokens (quota_exceeded)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/tokens/{id}:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/tokenId"
+    delete:
+      description: Revokes the token; the next request that presents it is refused. A person's bearer only.
+      responses:
+        "204":
+          description: Token revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or no unrevoked token with this id in the team
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/monitors:
     parameters:
       - $ref: "#/components/parameters/team"
@@ -265,7 +348,42 @@ components:
   parameters:
     team: { name: team, in: path, required: true, description: Team slug, schema: { type: string } }
     name: { name: name, in: path, required: true, description: Channel name, schema: { type: string } }
+    tokenId: { name: id, in: path, required: true, description: Team token id, schema: { type: string } }
   schemas:
+    TokenCreate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        expires_in_days: { type: integer, minimum: 1, maximum: 365, description: "Default 90" }
+    Token:
+      type: object
+      required: [id, name, created_by, created_at, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_by: { type: string, description: The user id of the person who issued the token }
+        created_at: { type: string, description: "ISO 8601 UTC" }
+        expires_at: { type: string, description: "ISO 8601 UTC" }
+    TokenIssued:
+      type: object
+      required: [id, name, created_by, created_at, expires_at, token]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, description: "ISO 8601 UTC" }
+        expires_at: { type: string, description: "ISO 8601 UTC" }
+        token: { type: string, description: "The bearer value, lkt_<id>_<secret>; returned only here" }
+    Tokens:
+      type: object
+      required: [tokens]
+      additionalProperties: false
+      properties:
+        tokens: { type: array, items: { $ref: "#/components/schemas/Token" } }
     MonitorSet:
       type: object
       required: [team, revision, monitors]

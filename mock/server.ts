@@ -26,6 +26,7 @@ export interface MockTeam {
   revision: number; monitors: Monitor[]; channels: MockChannel[];
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
 }
+interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
 export interface MockOptions { port?: number; autoApprove?: boolean }
@@ -134,6 +135,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     ["other-token", { email: "ops@example.com", expired: false }],
   ]);
   const refreshTokens = new Map<string, string>();
+  const teamTokens = new Map<string, MockToken>();
   type Device = { userCode: string; status: "pending" | "approved" | "denied" | "expired" | "used" };
   const devices = new Map<string, Device>();
   let slowDown = false;
@@ -174,10 +176,53 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const u = state.users[c.email!];
     return { status: 200, body: {
       user: { id: u.id, email: u.email },
-      teams: Object.values(state.teams).filter((t) => t.members.includes(u.email)).map((t) => ({
+      teams: Object.values(state.teams).filter((t) => t.members.includes(c.email!)).map((t) => ({
         slug: t.slug, name: t.name, plan: t.plan, monitors: { current: t.monitors.length, limit: t.limit },
       })),
     } };
+  });
+  // Team tokens: issued by a person, scoped to one team through a "token:<id>" member.
+  const personOnly = (c: Ctx) => {
+    if (c.email!.startsWith("token:")) throw new ApiError("validation_failed", "team tokens cannot issue, list or revoke team tokens; sign in as a person");
+  };
+  const tokenView = ({ id, name, created_by, created_at, expires_at }: MockToken) => ({ id, name, created_by, created_at, expires_at });
+  route("POST", "/v1/teams/{team}/tokens", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    personOnly(c);
+    const { name, expires_in_days, ...extra } = c.body ?? {};
+    if (typeof name !== "string" || !/^[!-~](?:[ -~]*[!-~])?$/.test(name) || name.length > 64) throw new ApiError("validation_failed", "name must be 1 to 64 printable characters");
+    const days = expires_in_days ?? 90;
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new ApiError("validation_failed", "expires_in_days must be an integer from 1 to 365");
+    if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
+    if ([...teamTokens.values()].filter((x) => x.team === t.slug).length >= 50) throw new ApiError("quota_exceeded", "a team can have at most 50 unrevoked tokens; revoke one first");
+    const id = randomBytes(16).toString("hex");
+    const token = `lkt_${id}_${randomBytes(32).toString("base64url")}`;
+    const now = Date.now();
+    const rec: MockToken = {
+      id, team: t.slug, name, token, created_by: state.users[c.email!].id,
+      created_at: new Date(now).toISOString(), expires_at: new Date(now + days * 86_400_000).toISOString(),
+    };
+    teamTokens.set(id, rec);
+    state.users[`token:${id}`] = { id: `token:${id}`, email: "" };
+    accessTokens.set(token, { email: `token:${id}`, expired: false });
+    t.members.push(`token:${id}`);
+    return { status: 201, body: { ...tokenView(rec), token } };
+  });
+  route("GET", "/v1/teams/{team}/tokens", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    personOnly(c);
+    return { status: 200, body: { tokens: [...teamTokens.values()].filter((x) => x.team === t.slug).map(tokenView) } };
+  });
+  route("DELETE", "/v1/teams/{team}/tokens/{id}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    personOnly(c);
+    const id = decodeURIComponent(c.params[1]);
+    const rec = teamTokens.get(id);
+    if (!rec || rec.team !== t.slug) throw new ApiError("not_found", `token ${id} not found`);
+    teamTokens.delete(id);
+    accessTokens.delete(rec.token);
+    t.members = t.members.filter((m) => m !== `token:${id}`);
+    return { status: 204 };
   });
   route("GET", "/v1/schema", true, () => ({ status: 200, body: SCHEMA }));
   route("GET", "/v1/teams/{team}/channels", true, (c) => ({
