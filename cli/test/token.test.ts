@@ -69,3 +69,22 @@ test("usage errors: no subcommand, no name, a bad --expires-in-days", async () =
   // The server keeps the range: 366 days is a validation failure.
   assert.equal(await ctx.lookout("token", "issue", "ci", "--expires-in-days", "366"), EXIT.validation_failed);
 });
+
+test("token list strips control characters from what the server sends", async () => {
+  await ctx.lookout("token", "issue", "ci", "--json");
+  const id = JSON.parse(ctx.out()).id;
+  // The API refuses such a name, so rewrite the response to stand in for a hostile or broken server.
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (...a: Parameters<typeof fetch>) => {
+    const res = await real(...a);
+    if (!String(a[0]).endsWith("/tokens")) return res;
+    const body = await res.json() as any;
+    body.tokens[0].name = "evil\u001b]52;c;aGk=\u0007name";
+    return new Response(JSON.stringify(body), { status: res.status, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    assert.equal(await ctx.lookout("token", "list"), 0, ctx.err());
+  } finally { globalThis.fetch = real; }
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(ctx.out().replace(/\n$/, "")));
+  assert.match(ctx.out(), new RegExp(`^${id}  evil\\]52;c;aGk=name`));
+});

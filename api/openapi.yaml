@@ -355,7 +355,7 @@ components:
       required: [name]
       additionalProperties: false
       properties:
-        name: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 64, pattern: "^[!-~](?:[ -~]*[!-~])?$", description: "Printable ASCII; no leading or trailing space" }
         expires_in_days: { type: integer, minimum: 1, maximum: 365, description: "Default 90" }
     Token:
       type: object

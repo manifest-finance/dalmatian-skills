@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api } from "../api.js";
 import type { Io } from "../main.js";
-import { emit } from "../output.js";
+import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 
 interface TokenView { id: string; name: string; created_by: string; created_at: string; expires_at: string }
@@ -15,7 +15,7 @@ export async function token(io: Io, args: string[], json: boolean): Promise<void
     const { values } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: false });
     const r = await api<{ tokens: TokenView[] }>(io, "GET", `${await teamPath(io, values)}/tokens`);
     emit(io, json, r, () => r.tokens.length
-      ? r.tokens.map((t) => `${t.id}  ${t.name.padEnd(20)} expires ${t.expires_at.slice(0, 10)}  by ${t.created_by}`).join("\n")
+      ? r.tokens.map((t) => `${p(t.id)}  ${p(t.name).padEnd(20)} expires ${p(t.expires_at.slice(0, 10))}  by ${p(t.created_by)}`).join("\n")
       : "no tokens");
   } else if (sub === "issue") {
     const { values, positionals } = parseArgs({
@@ -33,7 +33,7 @@ export async function token(io: Io, args: string[], json: boolean): Promise<void
     else {
       // The token alone goes to stdout, so it can be piped into a secret store; the notes go to stderr.
       io.stdout(r.token + "\n");
-      io.stderr(`issued token ${r.name} (id ${r.id}), expires ${r.expires_at}\n`
+      io.stderr(`issued token ${p(r.name)} (id ${p(r.id)}), expires ${p(r.expires_at)}\n`
         + "Store it now: it is not shown again. Use it as LOOKOUT_TOKEN; revoke it with lookout token revoke <id>.\n");
     }
   } else if (sub === "revoke") {
