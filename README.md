@@ -21,7 +21,7 @@ Node 20 or later is required. While the repository is private, the install needs
 | Variable | Meaning |
 | --- | --- |
 | `LOOKOUT_API_URL` | The API to use. Required; there is no default. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
-| `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members, such as a team token from `lookout token issue`. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
+| `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
 | `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
 
 ## Run against the mock
