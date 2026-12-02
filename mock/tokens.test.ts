@@ -51,7 +51,8 @@ test("a team token cannot issue, list or revoke tokens", async () => {
 
 test("refuses a malformed body, and a team the caller is not in", async () => {
   for (const b of [{}, { name: "" }, { name: " x" }, { name: "x".repeat(65) }, { name: "x", expires_in_days: 0 },
-    { name: "x", expires_in_days: 366 }, { name: "x", expires_in_days: 1.5 }, { name: "x", extra: 1 }]) {
+    { name: "x", expires_in_days: 366 }, { name: "x", expires_in_days: 1.5 }, { name: "x", extra: 1 },
+    { name: "x", expires_in_days: null }]) {
     assert.equal((await issue(b)).status, 422, JSON.stringify(b));
   }
   assert.equal((await call("POST", "/v1/teams/globex/tokens", TOKENS, { body: { name: "x" } })).status, 404);
@@ -69,4 +70,32 @@ test("holds at most 50 unrevoked tokens per team", async () => {
   assert.equal(over.body.error.code, "quota_exceeded");
   await call("DELETE", `/v1/teams/acme/tokens/${first}`, TOKEN);
   assert.equal((await issue({ name: "again" })).status, 201);
+});
+
+test("a team token is 401 from its expiry, and stays listed and counted until revoked", async () => {
+  await mock.close();
+  let now = Date.parse("2026-12-01T00:00:00Z");
+  mock = await startMock({ now: () => now });
+  const r = await issue({ name: "ci", expires_in_days: 1 });
+  assert.equal(r.body.expires_at, "2026-12-02T00:00:00.000Z");
+  now += 86_400_000 - 1;
+  assert.equal((await call("GET", "/v1/me", "/v1/me", { token: r.body.token })).status, 200);
+  now += 1;   // expires_at itself is past, as in the API (expiresAt <= now)
+  const me = await call("GET", "/v1/me", "/v1/me", { token: r.body.token });
+  assert.equal(me.status, 401);
+  assert.equal(me.body.error.code, "unauthorized");
+  assert.deepEqual((await call("GET", "/v1/teams/acme/tokens", TOKENS)).body.tokens.map((t: any) => t.id), [r.body.id]);
+  for (let i = 1; i < 50; i++) assert.equal((await issue({ name: `t${i}` })).status, 201);
+  assert.equal((await issue({ name: "over" })).status, 403);
+  assert.equal((await call("DELETE", `/v1/teams/acme/tokens/${r.body.id}`, TOKEN)).status, 204);
+  assert.equal((await issue({ name: "again" })).status, 201);
+});
+
+test("revoking an unknown id answers a fixed message that never repeats the id", async () => {
+  const { body } = await issue({ name: "ci" });
+  for (const id of [body.token, "0".repeat(32), "not-an-id"]) {
+    const r = await call("DELETE", `/v1/teams/acme/tokens/${encodeURIComponent(id)}`, TOKEN);
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error.message, "token not found");
+  }
 });

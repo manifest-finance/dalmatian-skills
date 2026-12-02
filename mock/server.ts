@@ -29,7 +29,8 @@ export interface MockTeam {
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
-export interface MockOptions { port?: number; autoApprove?: boolean }
+/** `now` is the clock team-token expiry is read from (default Date.now), so tests can move it. */
+export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number }
 export interface MockHandle {
   url: string; state: MockState; close(): Promise<void>;
   approve(userCode: string): void; deny(userCode: string): void;
@@ -130,7 +131,9 @@ async function readBody(req: IncomingMessage): Promise<string> {
 export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const state = seedState();
   const seen = new Set<string>();
-  const accessTokens = new Map<string, { email: string; expired: boolean }>([
+  const now = opts.now ?? Date.now;
+  // expiresAt (epoch ms) is set for team tokens, which stop at their expiry as in the API.
+  const accessTokens = new Map<string, { email: string; expired: boolean; expiresAt?: number }>([
     ["test-token", { email: "dev@example.com", expired: false }],
     ["other-token", { email: "ops@example.com", expired: false }],
   ]);
@@ -191,20 +194,21 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     personOnly(c);
     const { name, expires_in_days, ...extra } = c.body ?? {};
     if (typeof name !== "string" || !/^[!-~](?:[ -~]*[!-~])?$/.test(name) || name.length > 64) throw new ApiError("validation_failed", "name must be 1 to 64 printable characters");
-    const days = expires_in_days ?? 90;
+    // Only an omitted field takes the default; an explicit null is refused, as in the API.
+    const days = expires_in_days === undefined ? 90 : expires_in_days;
     if (!Number.isInteger(days) || days < 1 || days > 365) throw new ApiError("validation_failed", "expires_in_days must be an integer from 1 to 365");
     if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
     if ([...teamTokens.values()].filter((x) => x.team === t.slug).length >= 50) throw new ApiError("quota_exceeded", "a team can have at most 50 unrevoked tokens; revoke one first");
     const id = randomBytes(16).toString("hex");
     const token = `lkt_${id}_${randomBytes(32).toString("base64url")}`;
-    const now = Date.now();
+    const createdAt = now(), expiresAt = createdAt + days * 86_400_000;
     const rec: MockToken = {
       id, team: t.slug, name, token, created_by: state.users[c.email!].id,
-      created_at: new Date(now).toISOString(), expires_at: new Date(now + days * 86_400_000).toISOString(),
+      created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),
     };
     teamTokens.set(id, rec);
     state.users[`token:${id}`] = { id: `token:${id}`, email: "" };
-    accessTokens.set(token, { email: `token:${id}`, expired: false });
+    accessTokens.set(token, { email: `token:${id}`, expired: false, expiresAt });
     t.members.push(`token:${id}`);
     return { status: 201, body: { ...tokenView(rec), token } };
   });
@@ -218,7 +222,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     personOnly(c);
     const id = decodeURIComponent(c.params[1]);
     const rec = teamTokens.get(id);
-    if (!rec || rec.team !== t.slug) throw new ApiError("not_found", `token ${id} not found`);
+    // A fixed message, as in the API: the id could be a pasted secret.
+    if (!rec || rec.team !== t.slug) throw new ApiError("not_found", "token not found");
     teamTokens.delete(id);
     accessTokens.delete(rec.token);
     t.members = t.members.filter((m) => m !== `token:${id}`);
@@ -413,7 +418,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           if (r.auth) {
             const tok = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
             const entry = tok ? accessTokens.get(tok) : undefined;
-            if (!entry || entry.expired) throw new ApiError("unauthorized", "missing or invalid bearer token");
+            if (!entry || entry.expired || (entry.expiresAt !== undefined && entry.expiresAt <= now())) throw new ApiError("unauthorized", "missing or invalid bearer token");
             email = entry.email;
           }
           let body: any;
