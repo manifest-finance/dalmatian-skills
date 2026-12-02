@@ -10,6 +10,19 @@ export const baseUrl = (io: Io): string => {
   return u.replace(/\/+$/, "");
 };
 
+/**
+ * The OAuth client id the device flow and refresh send. The identity provider
+ * issues it, and RFC 8414 discovery has no field for it, so it is configured.
+ */
+export const clientId = (io: Io): string => {
+  const id = io.env.LOOKOUT_CLIENT_ID;
+  if (!id) {
+    throw new LookoutError("usage", "LOOKOUT_CLIENT_ID is not set; use the client id of the identity provider named by "
+      + `${io.env.LOOKOUT_API_URL ? io.env.LOOKOUT_API_URL.replace(/\/+$/, "") : "the API"}/.well-known/oauth-authorization-server (the local mock accepts lookout-cli)`);
+  }
+  return id;
+};
+
 /** For people and for agents, whose shell cannot show the code while plain `lookout login` waits. */
 export const LOGIN_HINT = "run: lookout login (agents: lookout login --start, then lookout login --wait)";
 
@@ -97,6 +110,9 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
   throw new LookoutError(e.code as ErrorCode, typeof e.message === "string" ? e.message : "", e.details);
 }
 
+/** Credentials written before the client id was configurable were issued to this id. */
+const LEGACY_CLIENT_ID = "lookout-cli";
+
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
 
 export async function api<T>(io: Io, method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
@@ -123,7 +139,7 @@ export async function api<T>(io: Io, method: string, path: string, opts: { body?
   const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
   if (!creds.refresh_token) throw fail();   // the provider issued none at login
   // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
-  const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: "lookout-cli" });
+  const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID });
   const t = r.body;
   if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) {
     // Another lookout process may have spent this refresh token first; its session is used, not cleared.
@@ -135,7 +151,7 @@ export async function api<T>(io: Io, method: string, path: string, opts: { body?
     throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
   }
   // A provider that does not rotate refresh tokens sends no new one; the current one stays valid (RFC 6749, section 6).
-  const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, access_token: t.access_token,
+  const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, client_id: creds.client_id, access_token: t.access_token,
     refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : creds.refresh_token };
   writeCredentials(io, fresh);
   try {

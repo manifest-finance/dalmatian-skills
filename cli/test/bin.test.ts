@@ -14,7 +14,7 @@ const bin = join(root, "dist", "cli", "src", "bin.js");
 // The mock lives in this process, so the child must not block it: run asynchronously.
 const runBin = (ctx: Ctx, args: string[], o: { token?: string; cwd?: string; stdin?: string; stopEarly?: boolean } = {}) =>
   new Promise<{ status: number | null; stdout: string; stderr: string }>((ok) => {
-    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, ...(o.token ? { LOOKOUT_TOKEN: o.token } : {}) };
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, LOOKOUT_CLIENT_ID: "lookout-cli", ...(o.token ? { LOOKOUT_TOKEN: o.token } : {}) };
     const p = spawn("node", [bin, ...args], { env, cwd: o.cwd });
     let stdout = "", stderr = "";
     p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; if (o.stopEarly) p.stdout.destroy(); });   // like `| head -c`
