@@ -1,0 +1,45 @@
+import { parseArgs } from "node:util";
+import { LookoutError } from "../errors.js";
+import { api } from "../api.js";
+import type { Io } from "../main.js";
+import { emit } from "../output.js";
+import { TEAM_OPTS, teamPath } from "../team.js";
+
+interface TokenView { id: string; name: string; created_by: string; created_at: string; expires_at: string }
+
+const USAGE = "usage: lookout token list | issue <name> [--expires-in-days <n>] | revoke <id>";
+
+export async function token(io: Io, args: string[], json: boolean): Promise<void> {
+  const [sub, ...rest] = args;
+  if (sub === "list") {
+    const { values } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: false });
+    const r = await api<{ tokens: TokenView[] }>(io, "GET", `${await teamPath(io, values)}/tokens`);
+    emit(io, json, r, () => r.tokens.length
+      ? r.tokens.map((t) => `${t.id}  ${t.name.padEnd(20)} expires ${t.expires_at.slice(0, 10)}  by ${t.created_by}`).join("\n")
+      : "no tokens");
+  } else if (sub === "issue") {
+    const { values, positionals } = parseArgs({
+      args: rest, options: { ...TEAM_OPTS, "expires-in-days": { type: "string" } }, allowPositionals: true,
+    });
+    if (positionals.length !== 1) throw new LookoutError("usage", "usage: lookout token issue <name> [--expires-in-days <n>]");
+    const body: { name: string; expires_in_days?: number } = { name: positionals[0] };
+    const days = values["expires-in-days"];
+    if (days !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(days)) throw new LookoutError("usage", "--expires-in-days must be a whole number of days");
+      body.expires_in_days = Number(days);
+    }
+    const r = await api<TokenView & { token: string }>(io, "POST", `${await teamPath(io, values)}/tokens`, { body });
+    if (json) io.stdout(JSON.stringify(r) + "\n");
+    else {
+      // The token alone goes to stdout, so it can be piped into a secret store; the notes go to stderr.
+      io.stdout(r.token + "\n");
+      io.stderr(`issued token ${r.name} (id ${r.id}), expires ${r.expires_at}\n`
+        + "Store it now: it is not shown again. Use it as LOOKOUT_TOKEN; revoke it with lookout token revoke <id>.\n");
+    }
+  } else if (sub === "revoke") {
+    const { values, positionals } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: true });
+    if (positionals.length !== 1) throw new LookoutError("usage", "usage: lookout token revoke <id>");
+    await api<void>(io, "DELETE", `${await teamPath(io, values)}/tokens/${encodeURIComponent(positionals[0])}`);
+    emit(io, json, { revoked: positionals[0] }, `revoked token ${positionals[0]}`);
+  } else throw new LookoutError("usage", USAGE);
+}

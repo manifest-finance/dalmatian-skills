@@ -3,6 +3,7 @@ import { login, logout, whoami } from "./commands/auth.js";
 import { apply, plan, pull } from "./commands/sync.js";
 import { alerts, schema, status } from "./commands/info.js";
 import { channel } from "./commands/channel.js";
+import { token } from "./commands/token.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
@@ -27,6 +28,7 @@ const COMMANDS: Record<string, { summary: string; run: Command }> = {
   alerts: { summary: "list alerts (--monitor, --since <24h|7d>, --team, --file)", run: alerts },
   schema: { summary: "show the lookout.yaml fields, networks, channel types and checks", run: schema },
   channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
+  token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
 };
 
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
