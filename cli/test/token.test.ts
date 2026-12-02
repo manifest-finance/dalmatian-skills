@@ -88,3 +88,16 @@ test("token list strips control characters from what the server sends", async ()
   assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(ctx.out().replace(/\n$/, "")));
   assert.match(ctx.out(), new RegExp(`^${id}  evil\\]52;c;aGk=name`));
 });
+
+test("token revoke refuses a value that is not a token id, and never prints it", async () => {
+  await ctx.lookout("token", "issue", "ci", "--json");
+  const { id, token } = JSON.parse(ctx.out());
+  for (const arg of [token, id.toUpperCase(), id.slice(1), `${id}x`, "../me"]) {
+    assert.equal(await ctx.lookout("token", "revoke", arg), EXIT.usage, arg);
+    assert.match(ctx.err(), /32-character hex id/);
+    assert.ok(!ctx.err().includes(arg) && !ctx.out().includes(arg), "the argument is echoed");
+  }
+  // The token was not revoked by any of those.
+  ctx.io.env.LOOKOUT_TOKEN = token;
+  assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+});

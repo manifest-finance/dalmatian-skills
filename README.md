@@ -59,7 +59,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `channel remove <name>` | Remove a channel that no monitor uses. |
 | `token list` | List the team's unrevoked tokens: id, name, expiry and who issued each. The token itself is never listed. |
 | `token issue <name>` | Issue a team token for a CI job or an agent, valid for 90 days or `--expires-in-days <n>` (1 to 365). The token is printed once, alone on standard output, so it can be piped into a secret store; set it as `LOOKOUT_TOKEN` where it runs. A team holds at most 50 unrevoked tokens. |
-| `token revoke <id>` | Revoke a token. The next request made with it is refused. |
+| `token revoke <id>` | Revoke a token by the 32-character id that `token list` shows, never the token itself. The next request made with it is refused. |
 
 `pull`, `status`, `alerts`, `channel` and `token` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
 

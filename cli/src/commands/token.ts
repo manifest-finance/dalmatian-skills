@@ -7,6 +7,7 @@ import { TEAM_OPTS, teamPath } from "../team.js";
 
 interface TokenView { id: string; name: string; created_by: string; created_at: string; expires_at: string }
 
+const TOKEN_ID = /^[0-9a-f]{32}$/;
 const USAGE = "usage: lookout token list | issue <name> [--expires-in-days <n>] | revoke <id>";
 
 export async function token(io: Io, args: string[], json: boolean): Promise<void> {
@@ -39,6 +40,10 @@ export async function token(io: Io, args: string[], json: boolean): Promise<void
   } else if (sub === "revoke") {
     const { values, positionals } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: true });
     if (positionals.length !== 1) throw new LookoutError("usage", "usage: lookout token revoke <id>");
+    // Check the shape locally with a fixed message: a pasted token value must never be sent or echoed.
+    if (!TOKEN_ID.test(positionals[0])) {
+      throw new LookoutError("usage", "lookout token revoke takes the 32-character hex id from lookout token list, not the token");
+    }
     await api<void>(io, "DELETE", `${await teamPath(io, values)}/tokens/${encodeURIComponent(positionals[0])}`);
     emit(io, json, { revoked: positionals[0] }, `revoked token ${positionals[0]}`);
   } else throw new LookoutError("usage", USAGE);
