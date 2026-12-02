@@ -59,8 +59,11 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `channel list` | List the team's alert channels. |
 | `channel add <name> --type <type>` | Add a channel. The secret, such as a webhook URL, is read from a hidden prompt in a terminal. There is no `--secret` flag, and the secret is never printed. |
 | `channel remove <name>` | Remove a channel that no monitor uses. |
+| `token list` | List the team's unrevoked tokens: id, name, expiry and who issued each. The token itself is never listed. |
+| `token issue <name>` | Issue a team token for a CI job or an agent, valid for 90 days or `--expires-in-days <n>` (1 to 365). The token is printed once, alone on standard output, so it can be piped into a secret store; set it as `LOOKOUT_TOKEN` where it runs. A team holds at most 50 unrevoked tokens. |
+| `token revoke <id>` | Revoke a token by the 32-character id that `token list` shows, never the token itself. The next request made with it is refused. |
 
-`pull`, `status`, `alerts` and `channel` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
+`pull`, `status`, `alerts`, `channel` and `token` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
 
 `lookout.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 
