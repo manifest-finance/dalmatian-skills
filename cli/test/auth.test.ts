@@ -433,3 +433,57 @@ test("a malformed api_url or endpoint in the pending file is treated as nothing 
     await ctx.lookout("login", "--start", "--json");
   }
 });
+
+test("login without LOOKOUT_CLIENT_ID is a usage error that points at the discovery document and sends nothing", async () => {
+  const seen: string[] = [];
+  const apiStub = await proxyTo(ctx.mock.url, seen);
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url; delete ctx.io.env.LOOKOUT_CLIENT_ID;
+    assert.equal(await ctx.lookout("login", "--start"), EXIT.usage);
+    assert.match(ctx.err(), /LOOKOUT_CLIENT_ID is not set/);
+    assert.ok(ctx.err().includes(`${apiStub.url}/.well-known/oauth-authorization-server`), ctx.err());
+    assert.deepEqual(seen, []);
+    assert.equal(existsSync(pendingPath()), false);
+  } finally { await apiStub.close(); }
+});
+
+// An identity provider that records the client_id of every request and answers like the mock's happy path.
+async function clientIdpStub(ids: string[]) {
+  return startStub(async (q, r) => {
+    const chunks: Buffer[] = []; for await (const c of q) chunks.push(c as Buffer);
+    ids.push(`${q.url} ${new URLSearchParams(Buffer.concat(chunks).toString()).get("client_id")}`);
+    r.writeHead(200, { "content-type": "application/json" });
+    r.end(JSON.stringify(q.url === "/device"
+      ? { device_code: "dc", user_code: "WXYZ-1234", verification_uri: "https://idp.example/device", expires_in: 600, interval: 5 }
+      : { access_token: "test-token", refresh_token: "rt", token_type: "Bearer" }));
+  });
+}
+
+test("the configured client id goes to the device and token endpoints, and refresh keeps the id the session was issued to", async () => {
+  const ids: string[] = [];
+  const idp = await clientIdpStub(ids);
+  const apiStub = await proxyTo(ctx.mock.url, [], { device_authorization_endpoint: `${idp.url}/device`, token_endpoint: `${idp.url}/token` });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url; ctx.io.env.LOOKOUT_CLIENT_ID = "client_01ABC";
+    assert.equal(await ctx.lookout("login"), 0, ctx.err());
+    assert.deepEqual(ids, ["/device client_01ABC", "/token client_01ABC"]);
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "client_01ABC");
+    ctx.io.env.LOOKOUT_CLIENT_ID = "client_changed_later";
+    writeFileSync(credsPath(), JSON.stringify({ ...JSON.parse(readFileSync(credsPath(), "utf8")), access_token: "stale" }));
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.deepEqual(ids.at(-1), "/token client_01ABC");
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "client_01ABC");
+  } finally { await apiStub.close(); await idp.close(); }
+});
+
+test("credentials from before LOOKOUT_CLIENT_ID refresh with lookout-cli, even when it is unset", async () => {
+  const ids: string[] = [];
+  const idp = await clientIdpStub(ids);
+  try {
+    mkdirSync(dir(), { recursive: true });
+    writeFileSync(credsPath(), JSON.stringify({ api_url: ctx.mock.url, token_endpoint: `${idp.url}/token`, access_token: "stale", refresh_token: "rt" }));
+    delete ctx.io.env.LOOKOUT_CLIENT_ID;
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.deepEqual(ids, ["/token lookout-cli"]);
+  } finally { await idp.close(); }
+});

@@ -22,7 +22,7 @@ export async function setup(): Promise<Ctx> {
   const sleeps: number[] = [];
   const io: Io = {
     stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
-    env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url },
+    env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url, LOOKOUT_CLIENT_ID: "lookout-cli" },
     cwd,
     promptSecret: async () => { throw new Error("no prompt in tests"); },
     sleep: async (ms) => { sleeps.push(ms); },
