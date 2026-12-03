@@ -9,8 +9,21 @@ import { emit } from "../output.js";
 import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
 const line = (c) => c.action === "create" ? `+ create ${c.name}` : c.action === "delete" ? `- delete ${c.name}`
     : `~ update ${c.name} (${(c.fields ?? []).join(", ")})`;
-/** Human-mode rewrites of server errors; `--json` keeps the server's message unchanged. */
-async function guarded(json, fn) {
+/**
+ * An internal error from apply leaves the change unconfirmed (the contract's monitor-apply 500): the server may have
+ * stored it without queueing the compile, or stored nothing. Replaying the same apply is not a reliable recovery.
+ */
+function unconfirmedHint(details) {
+    const rev = details?.current_revision;
+    const state = Number.isInteger(rev)
+        ? `; revision ${rev} is stored, but its compile was not confirmed queued, so the engine may still run earlier rules`
+        : "; the apply was not confirmed, and the server may or may not have stored it";
+    return `${state}\nrecover: run lookout pull (if it reports local changes, keep your file: the server does not have them), `
+        + "then lookout plan and lookout apply; an apply that changes nothing re-queues the compile. "
+        + "Running lookout apply again on its own is not a reliable recovery.";
+}
+/** Human-mode rewrites of server errors; `--json` keeps the server's message unchanged. `unconfirmed` marks apply. */
+async function guarded(json, fn, unconfirmed = false) {
     try {
         return await fn();
     }
@@ -19,6 +32,8 @@ async function guarded(json, fn) {
             throw e;
         if (e.code === "stale_revision")
             throw new LookoutError(e.code, `${e.message}; run: lookout pull`, e.details);
+        if (e.code === "internal" && unconfirmed)
+            throw new LookoutError(e.code, `${e.message}${unconfirmedHint(e.details)}`, e.details);
         const errs = e.details?.errors;
         if (e.code === "validation_failed" && Array.isArray(errs) && errs.length) {
             throw new LookoutError(e.code, errs.map((x) => [x.monitor, x.field, x.message].filter((s) => s).join(": ")).join("\n"), e.details);
@@ -95,7 +110,7 @@ export async function apply(io, args, json) {
     if (!saved || typeof saved.plan_id !== "string" || typeof saved.api_url !== "string" || !sameApi(io, saved.api_url)) {
         throw new LookoutError("plan_required", "no plan for this file against this API; run: lookout plan");
     }
-    const r = await guarded(json, () => api(io, "PUT", `${teamBase(f.team)}/monitors`, { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }));
+    const r = await guarded(json, () => api(io, "PUT", `${teamBase(f.team)}/monitors`, { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }), true);
     writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
     recordSynced(io, path, f.monitors);
     removePrivate(io, stateName("plans", path));

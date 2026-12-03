@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
 import { readFile, normalise, diff } from "../src/file.js";
 import { normalise as serverNormalise, diff as serverDiff } from "../../mock/monitors.js";
-import { setup, signIn, seed, write, FILE, M, type Ctx } from "./helpers.js";
+import { setup, signIn, seed, write, startStub, FILE, M, type Ctx } from "./helpers.js";
+import { writeCredentials } from "../src/config.js";
 
 let ctx: Ctx;
 beforeEach(async () => { ctx = await setup(); signIn(ctx); });
@@ -258,4 +259,76 @@ test("the CLI's diff matches the server's", () => {
     // The server diffs its stored list against the request's list after normalising it.
     assert.deepEqual(diff(l as any, r as any), serverDiff(r as any, (l as any[]).map(serverNormalise)).changes);
   }
+});
+
+/**
+ * A proxy in front of the mock whose monitor apply answers 500, as the API does when it cannot confirm the change
+ * is live. With `store`, the apply reaches the mock first and the 500 carries the stored revision.
+ */
+async function failingApply(c: Ctx, opts: { store: boolean }) {
+  const s = { failing: true };
+  const stub = await startStub((q, r) => {
+    const chunks: Buffer[] = [];
+    q.on("data", (x) => chunks.push(x));
+    q.on("end", async () => {
+      const forward = () => fetch(c.mock.url + q.url, {
+        method: q.method,
+        headers: Object.fromEntries(["authorization", "content-type", "if-match"].filter((h) => q.headers[h]).map((h) => [h, String(q.headers[h])])),
+        body: chunks.length ? Buffer.concat(chunks) : undefined,
+      });
+      if (s.failing && q.method === "PUT" && q.url === "/v1/teams/acme/monitors") {
+        if (opts.store) await forward();
+        const details = opts.store ? { current_revision: server().revision } : undefined;
+        r.writeHead(500, { "content-type": "application/json" });
+        r.end(JSON.stringify({ error: { code: "internal", message: "the compile trigger was not confirmed", ...(details && { details }) } }));
+      } else {
+        const res = await forward();
+        r.writeHead(res.status, { "content-type": res.headers.get("content-type") ?? "application/json" });
+        r.end(await res.text());
+      }
+    });
+  });
+  c.io.env.LOOKOUT_API_URL = stub.url;
+  writeCredentials(c.io, { api_url: stub.url, token_endpoint: `${c.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "" });
+  return { stub, s };
+}
+
+test("an apply 500 with a stored revision prints the recovery, and following it re-queues the compile", async () => {
+  const { stub, s } = await failingApply(ctx, { store: true });
+  try {
+    write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await ctx.lookout("apply"), EXIT.internal);
+    assert.match(ctx.err(), /^error\[internal\]: the compile trigger was not confirmed; revision 1 is stored, but its compile was not confirmed queued/);
+    assert.match(ctx.err(), /\nrecover: run lookout pull .*then lookout plan and lookout apply; an apply that changes nothing re-queues the compile\. Running lookout apply again on its own is not a reliable recovery\.\n$/);
+    assert.equal(readFile(path())!.revision, 0);            // the file is not marked applied
+    s.failing = false;
+    assert.equal(await ctx.lookout("pull"), 0); assert.match(ctx.out(), /up to date/);
+    assert.equal(readFile(path())!.revision, 1);
+    assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /nothing to apply/);
+    assert.equal(await ctx.lookout("apply"), 0); assert.match(ctx.out(), /applied; revision 1/);
+    assert.equal(server().revision, 1);
+  } finally { await stub.close(); }
+});
+
+test("an apply 500 without details says the change may not be stored, and the recovery keeps the edit", async () => {
+  const { stub, s } = await failingApply(ctx, { store: false });
+  try {
+    write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await ctx.lookout("apply"), EXIT.internal);
+    assert.match(ctx.err(), /; the apply was not confirmed, and the server may or may not have stored it\nrecover: run lookout pull \(if it reports local changes, keep your file: the server does not have them\)/);
+    s.failing = false;
+    assert.equal(await ctx.lookout("pull"), EXIT.local_changes);
+    assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /\+ create A/);
+    assert.equal(await ctx.lookout("apply"), 0); assert.match(ctx.out(), /applied; revision 1/);
+    assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+  } finally { await stub.close(); }
+});
+
+test("an apply 500 with --json keeps the server's error unchanged", async () => {
+  const { stub } = await failingApply(ctx, { store: true });
+  try {
+    write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await ctx.lookout("apply", "--json"), EXIT.internal);
+    assert.deepEqual(JSON.parse(ctx.out()), { error: { code: "internal", message: "the compile trigger was not confirmed", details: { current_revision: 1 } } });
+  } finally { await stub.close(); }
 });
