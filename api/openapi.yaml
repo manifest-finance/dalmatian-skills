@@ -473,6 +473,33 @@ components:
       additionalProperties: false
       properties:
         revision: { type: integer, minimum: 0 }
+        # The shared engine's own health, from the status file it writes (lookout-api ADR-0008). Optional so a
+        # server without an engine status source (the mock) still conforms; lookout-api always sends it.
+        engine:
+          type: object
+          required: [state, stale_after_seconds, networks]
+          additionalProperties: false
+          properties:
+            # live: every network's engine status is fresh; stale: one is older than stale_after_seconds (the engine
+            # or its status relay stopped); unknown: one has never been reported. Only fresh status changes a
+            # monitor's state.
+            state: { enum: [live, stale, unknown] }
+            stale_after_seconds: { type: integer, minimum: 1 }
+            networks:
+              type: array
+              items:
+                type: object
+                required: [name, state, last_block, last_block_at, written_at, rules_version]
+                additionalProperties: false
+                properties:
+                  name: { type: string }
+                  # unknown: the engine's status for it is stale or missing; `reason` says which.
+                  state: { enum: [watching, not_running, unknown] }
+                  reason: { type: string }
+                  last_block: { type: [integer, "null"], minimum: 0 }
+                  last_block_at: { type: [string, "null"] }
+                  written_at: { type: [string, "null"] }
+                  rules_version: { type: [string, "null"] }
         monitors:
           type: array
           items:
@@ -482,7 +509,9 @@ components:
             properties:
               name: { type: string }
               enabled: { type: boolean }
-              # not_running: enabled, but the compiler left it out of the engine's rules; `reason` says why.
+              # not_running: enabled, but the compiler left it out of the engine's rules, or the engine reports it
+              # not running (its network has stalled, failed or is not watched, or it is missing from the engine's
+              # running rules while a newer version fails to load); `reason` says why.
               state: { enum: [active, paused, not_running] }
               reason: { type: string }
               last_alert_at: { type: [string, "null"] }
