@@ -29,32 +29,95 @@ When you change the sources under `cli/src`, run `npm run compile` and commit th
 
 ## Staging quick start
 
-Internal testers share one staging team, `e2e`. It holds at most 10 monitors across everyone, and every alert goes to one shared Discord channel.
+Internal testers share one staging team, `e2e`. It holds at most 10 monitors across everyone, and every alert goes to one shared Discord channel, `e2e-discord`.
 
-**Before you start:** ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds.
+There are two ways to work: ask a coding agent with the Lookout skills installed (recommended), or run the `lookout` commands yourself. Both start with the same setup, and both follow the same rules for the shared team.
 
-1. Install the command (Node 20 or later, and read access to this repository):
+### Sharing the `e2e` team
+
+- The team holds 10 monitors in total. Keep one or two at a time, and remove them when you finish.
+- Every alert lands in the shared Discord channel. Keep thresholds quiet, such as the 1,000,000,000 USDC example below; do not monitor every transfer of a busy token.
+- Use severity `INFO` unless you are testing severity routing.
+- Start each monitor's name with your own name, so others can tell it is yours.
+- Never change or remove another tester's monitor. `lookout.yaml` holds the whole team's monitors, including other testers', so a plan that shows a change you did not make means the file is out of date, not that the change is yours to apply.
+
+### Setup
+
+**Before you start:** ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds. You also need Node 20 or later and read access to this repository.
+
+1. Install the command:
 
    ```sh
    npm install -g github:manifest-finance/lookout-skills
    lookout --help
    ```
 
-2. Point it at staging:
+2. For the agent track, install the skills. In Claude Code:
+
+   ```sh
+   /plugin marketplace add manifest-finance/lookout-skills
+   /plugin install lookout@manifest-lookout
+   ```
+
+   For Codex or opencode, copy the skill directories into `.agents/skills/` of the repository you will start the agent in, as described in [Agent skills](#agent-skills). Start the agent there in the next section.
+
+3. Point the command at staging. Set these in the shell you start the agent from, so the agent's `lookout` commands see them too:
 
    ```sh
    export LOOKOUT_API_URL=https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com
    export LOOKOUT_CLIENT_ID=client_01M8TQRS80TAVHGXAX0HHF3M8D
    ```
 
-3. Sign in. `lookout login` prints a link and a code: open the link, sign in with the emailed code, and confirm the code the command printed. Then check you are in team `e2e`:
+4. Sign in once. `lookout login` prints a link and a code: open the link, sign in with the emailed code, and confirm the code the command printed. Then check you are in team `e2e`:
 
    ```sh
    lookout login
    lookout whoami      # e2e  staging-e2e  <n> of 10 monitors
    ```
 
-4. In a new, empty directory (so no `lookout.yaml` from the mock walkthrough is in the way), write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
+   The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-setup` skill starts the same sign-in from inside the agent and shows you the link and code.
+
+### With an agent
+
+Start the agent in a directory where it sees the skills and where no `lookout.yaml` from another team or from the mock is in the way. The skills write the team's monitors to `lookout.yaml` in that directory.
+
+- Claude Code: a plugin installed at user scope, the default, is available wherever you start Claude Code, so any such directory works, including a new, empty one. If you installed it at project scope, start Claude Code in that project.
+- Codex or opencode: the agent reads skills from `.agents/skills/` of the directory it starts in, so start it in the repository you copied them into in step 2. If that repository already has a `lookout.yaml`, use a separate project for this walkthrough instead, such as a new directory with its own `.agents/skills/` copy, so the existing file is neither overwritten nor mixed with the staging team.
+
+Then tell it what you want in plain words. For example:
+
+```text
+Monitor USDC transfers of 1,000,000,000 USDC or more on ethereum mainnet and
+alert the e2e-discord channel. Use severity INFO and start the monitor's name
+with "alice".
+```
+
+The `lookout-monitor` skill handles the rest:
+
+- It runs `lookout pull` to fetch the team's monitors into `lookout.yaml`, and `lookout schema` for the fields, networks and checks the server accepts.
+- It takes the USDC address from the issuer's published contract addresses for that network, or asks you for it, never from memory or from a token's name alone. The proposal shows the address and where it came from, so you can check it.
+- It reads USDC's decimals from `decimals()` on the contract or from its verified source, or asks you, and shows the conversion: 1,000,000,000 USDC with 6 decimals is `value >= 1000000000000000`.
+- It adds your monitor as one more entry in `lookout.yaml` and leaves every other monitor as pulled.
+- It runs `lookout plan`, shows you the plan output unchanged and asks `Apply this plan?`. **Read the plan before you answer.** It should list exactly one change, `+ create <your monitor>`. The skill applies only after you say yes, plans again just before applying, and confirms with `lookout status` that the monitor is `active`. It reports the monitor's exact name; use that name in later requests.
+
+`lookout-monitor` only adds monitors and updates the ones you ask about. It never deletes a monitor and never runs `lookout apply --prune`.
+
+To change or remove a monitor, ask again, naming it:
+
+```text
+Raise the threshold on "alice USDC transfer >= 1B" to 3,000,000,000 USDC.
+Remove my monitor "alice USDC transfer >= 1B" and confirm it is gone.
+```
+
+Both go through the `lookout-tune` skill, the only skill that removes or renames monitors. It identifies the monitor by name and asks when more than one could match. For a removal or rename it pulls the team into a private file that no other session uses, deletes or renames only that entry, and names each monitor the prune deletes when it asks you to approve the plan. It runs `lookout apply --prune` only when the plan deletes nothing beyond the monitors you named. Afterwards it checks that `lookout plan` says `nothing to apply` and that `lookout status` no longer lists the removed monitor.
+
+To see whether your monitor has fired, run `lookout alerts --team e2e --since 1h --monitor "<name>"`; step 4 of the CLI track below shows what an alert looks like.
+
+### With the CLI
+
+Do the [Setup](#setup) steps above (skip the skills in step 2), then:
+
+1. In a new, empty directory (so no `lookout.yaml` from the mock walkthrough is in the way), write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
 
    ```sh
    mkdir lookout-staging && cd lookout-staging
@@ -70,7 +133,7 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    monitors: []
    ```
 
-5. Add your monitor as one more entry in the `monitors` list, and leave every other monitor in the file as it is. Start the name with your own name so others can tell it is yours. This entry fires on a single USDC transfer of 1,000,000,000 USDC or more, which almost never happens:
+2. Add your monitor as one more entry in the `monitors` list, and leave every other monitor in the file as it is. Start the name with your own name. This entry fires on a single USDC transfer of 1,000,000,000 USDC or more, which almost never happens:
 
    ```yaml
      - name: alice USDC transfer >= 1B
@@ -84,11 +147,11 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
        enabled: true
    ```
 
-   If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it, indented as above. Pasting the entry below `monitors: []` does not make a list. Keep a copy of your entry somewhere outside `lookout.yaml`; you may need to add it again (see step 6).
+   If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it, indented as above. Pasting the entry below `monitors: []` does not make a list. Keep a copy of your entry somewhere outside `lookout.yaml`; you may need to add it again (see step 3).
 
    `expression` refers to the event's parameter names and compares raw on-chain integers: USDC has 6 decimals, so 1,000,000,000 USDC is `1000000000000000`. `lookout schema` lists every field, network and check.
 
-6. Preview:
+3. Preview:
 
    ```sh
    lookout plan        # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
@@ -106,9 +169,9 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    lookout pull
    ```
 
-   Because your file has an edit the server does not have, `pull` lists the differences, leaves the file alone and exits 15 (`local_changes`). Discard your copy of the file with `lookout pull --force`, add only your saved entry again as in step 5, and run `lookout plan` again.
+   Because your file has an edit the server does not have, `pull` lists the differences, leaves the file alone and exits 15 (`local_changes`). Discard your copy of the file with `lookout pull --force`, add only your saved entry again as in step 2, and run `lookout plan` again.
 
-7. Check it is running and look for alerts:
+4. Check it is running and look for alerts:
 
    ```sh
    lookout status                     # NAME  STATE  ALERTS 24H  LAST ALERT; yours should be active
@@ -123,7 +186,7 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
 
    `alerts` lists the team's alerts from every monitor, including other testers' and ones already removed; add `--monitor "<name>"` to see only yours.
 
-8. Remove your monitor when you are done. There is no remove command: you delete the entry from the file and apply with `--prune`. `--prune` deletes every monitor missing from your file, including other testers', so work from a fresh pull and check the plan before you prune.
+5. Remove your monitor when you are done. There is no remove command: you delete the entry from the file and apply with `--prune`. `--prune` deletes every monitor missing from your file, including other testers', so work from a fresh pull and check the plan before you prune.
 
    ```sh
    lookout pull
@@ -141,13 +204,6 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    lookout apply --prune
    lookout status          # your monitor is gone
    ```
-
-**Sharing the `e2e` team:**
-
-- The team holds 10 monitors in total. Keep one or two at a time, and remove them when you finish.
-- Every alert lands in the shared Discord channel. Keep thresholds quiet, such as the 1,000,000,000 USDC example above; do not monitor every transfer of a busy token.
-- Use severity `INFO` unless you are testing severity routing.
-- Never change or remove another tester's monitor. If `plan` shows a change you did not make, refresh with `lookout pull` (or `lookout pull --force` when it exits 15), add back only your own edit, and plan again.
 
 ## Run against the mock
 
@@ -211,11 +267,13 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 ## Agent skills
 
-Three skills under `skills/` let a coding agent drive the `lookout` command:
+Three skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
 
-- `lookout-setup`: first use in a repository: check the `lookout` command is installed and sign in.
-- `lookout-monitor`: set up monitors and alert channels for a smart contract.
-- `lookout-tune`: change existing monitors: thresholds, severity, channels, silencing or removal.
+- `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. It never writes or applies monitors.
+- `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
+- `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
+
+Every change goes through `lookout plan`: the agent shows you the plan output and asks `Apply this plan?`, and applies only after you say yes. Nobody at Manifest reviews a monitor before it goes live, so that plan is the only review.
 
 Claude Code:
 
@@ -224,16 +282,20 @@ Claude Code:
 /plugin install lookout@manifest-lookout
 ```
 
-Codex and opencode: copy the three directories into `.agents/skills/` in the repository where the agent runs. From a clone of this repository:
+Codex and opencode: copy the three directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
 
 ```sh
-mkdir -p /path/to/your/repo/.agents/skills
-cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune /path/to/your/repo/.agents/skills/
+REPO="/path/to/your/repo"
+mkdir -p "$REPO/.agents/skills"
+rm -rf "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune"
+cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune "$REPO/.agents/skills/"
 ```
 
-Every agent needs the `lookout` command installed (see Install) and `LOOKOUT_API_URL` set.
+This touches only the three `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these three, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
-The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
+Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
+
+The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill.
 
 This version is distributed from GitHub only, runs against the staging API or the mock, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 
