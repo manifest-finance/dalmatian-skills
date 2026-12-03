@@ -94,13 +94,13 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    lookout plan        # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
    ```
 
-   **Stop and read the plan.** Continue only if it shows exactly one line, `+ create <your monitor>`, and no `- delete` or `~ update`. Then apply:
+   **Stop and read the plan.** Continue only if `plan` succeeded, lists exactly one change, `+ create <your monitor>` (no `- delete` or `~ update`), and ends with `ready; run: lookout apply`. If it ends with `does not fit the team's monitor limit`, the team is full: do not apply. When the plan is ready:
 
    ```sh
    lookout apply
    ```
 
-   If the plan shows a change you did not make, or `apply` fails with `stale_revision` (exit 12), someone else changed the team since your pull. Refresh the file and add your entry again:
+   If the plan shows a change you did not make, or `plan` or `apply` fails with `stale_revision` (exit 12), someone else changed the team since your pull. Refresh the file and add your entry again:
 
    ```sh
    lookout pull
@@ -135,7 +135,7 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    lookout plan            # - delete alice USDC transfer >= 1B ... ready; run: lookout apply --prune
    ```
 
-   **Stop and read the plan.** Never run `apply --prune` unless the plan you ran just before it shows exactly one line, `- delete <your monitor>`, and no other `- delete`, `+ create` or `~ update`. If it shows anything else, do not prune: run `lookout pull --force` and start this step again. When the plan is right:
+   **Stop and read the plan.** Never run `apply --prune` unless the `plan` you ran just before it succeeded, lists exactly one change, `- delete <your monitor>` (no other `- delete`, `+ create` or `~ update`), and ends with `ready; run: lookout apply --prune`. If `plan` fails, including with `stale_revision` (exit 12), or lists anything else, do not prune: run `lookout pull --force` and start this step again. When the plan is right:
 
    ```sh
    lookout apply --prune
