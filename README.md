@@ -4,7 +4,7 @@ Manifest Lookout is managed on-chain monitoring. You choose which contract event
 
 This repository holds the tooling for it: a TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
 
-The Lookout API is not live yet. This version runs against the bundled mock server only, and `LOOKOUT_API_URL` has no default: you must set it.
+The Lookout API runs on a staging deployment for internal testers (see [Staging quick start](#staging-quick-start)) and on the bundled mock server for local development. There is no production API yet, and `LOOKOUT_API_URL` has no default: you must set it.
 
 ## Install
 
@@ -26,6 +26,100 @@ When you change the sources under `cli/src`, run `npm run compile` and commit th
 | `LOOKOUT_CLIENT_ID` | The OAuth client id `lookout login` sends to the identity provider. Required for `login`; there is no default, because the provider issues it and the discovery document at `$LOOKOUT_API_URL/.well-known/oauth-authorization-server` names the provider but not the id. The local mock accepts `lookout-cli`. A session keeps the id it was issued to for refreshes. |
 | `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
 | `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
+
+## Staging quick start
+
+Internal testers share one staging team, `e2e`. It holds at most 10 monitors across everyone, and every alert goes to one shared Discord channel.
+
+**Before you start:** ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds.
+
+1. Install the command (Node 20 or later, and read access to this repository):
+
+   ```sh
+   npm install -g github:manifest-finance/lookout-skills
+   lookout --help
+   ```
+
+2. Point it at staging:
+
+   ```sh
+   export LOOKOUT_API_URL=https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com
+   export LOOKOUT_CLIENT_ID=client_01M8TQRS80TAVHGXAX0HHF3M8D
+   ```
+
+3. Sign in. `lookout login` prints a link and a code: open the link, sign in with the emailed code, and confirm the code the command printed. Then check you are in team `e2e`:
+
+   ```sh
+   lookout login
+   lookout whoami      # e2e  staging-e2e  <n> of 10 monitors
+   ```
+
+4. Write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
+
+   ```sh
+   lookout pull --team e2e
+   lookout channel list    # e2e-discord  discord
+   ```
+
+5. Add your monitor under `monitors:`, and leave every other monitor in the file as it is. Start the name with your own name so others can tell it is yours. This example fires on a single USDC transfer of 1,000,000,000 USDC or more, which almost never happens:
+
+   ```yaml
+   team: e2e
+   revision: 2          # as written by lookout pull; do not edit
+   monitors:
+     - name: alice USDC transfer >= 1B
+       network: ethereum_mainnet
+       address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+       events:
+         - event Transfer(address indexed from, address indexed to, uint256 value)
+       expression: value >= 1000000000000000
+       severity: INFO
+       channels: [e2e-discord]
+       enabled: true
+   ```
+
+   `expression` refers to the event's parameter names and compares raw on-chain integers: USDC has 6 decimals, so 1,000,000,000 USDC is `1000000000000000`. `lookout schema` lists every field, network and check.
+
+6. Preview, then apply:
+
+   ```sh
+   lookout plan        # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
+   lookout apply
+   ```
+
+   `plan` must list only your own monitor. If it shows a `- delete` or `~ update` for anyone else's, your file is stale: run `lookout pull` and add your monitor again.
+
+7. Check it is running and look for alerts:
+
+   ```sh
+   lookout status                     # NAME  STATE  ALERTS 24H  LAST ALERT; yours should be active
+   lookout alerts --team e2e --since 1h
+   ```
+
+   With a quiet threshold, `alerts` usually prints `no alerts`. A hit is one line per matching event, with the time, severity, monitor, event and transaction hash, and the same alert is posted to the shared Discord channel:
+
+   ```text
+   2026-12-03T04:33:18.000Z  INFO  e2e USDC transfer 10M  Transfer(address,address,uint256) on 0xa0b8...eb48  0x5ebf...6c0f
+   ```
+
+   `alerts` lists the team's alerts from every monitor, including other testers' and ones already removed; add `--monitor "<name>"` to see only yours.
+
+8. Remove your monitor when you are done. There is no remove command: delete it from the file and apply with `--prune`. Pull first, because `--prune` deletes every monitor missing from your file, including other testers':
+
+   ```sh
+   lookout pull
+   # delete your monitor's entry from lookout.yaml, nothing else
+   lookout plan            # must show only: - delete <your monitor>
+   lookout apply --prune
+   lookout status          # your monitor is gone
+   ```
+
+**Sharing the `e2e` team:**
+
+- The team holds 10 monitors in total. Keep one or two at a time, and remove them when you finish.
+- Every alert lands in the shared Discord channel. Keep thresholds quiet, such as the 1,000,000,000 USDC example above; do not monitor every transfer of a busy token.
+- Use severity `INFO` unless you are testing severity routing.
+- Never change or remove another tester's monitor. If `plan` shows a change you did not make, run `lookout pull` and start again.
 
 ## Run against the mock
 
@@ -113,7 +207,7 @@ Every agent needs the `lookout` command installed (see Install) and `LOOKOUT_API
 
 The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
 
-This version is distributed from GitHub only, runs against the mock only, and is not on npm. `npx` distribution follows once the package name and licence are decided.
+This version is distributed from GitHub only, runs against the staging API or the mock, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 
 ## Scenarios
 
