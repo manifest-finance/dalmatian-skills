@@ -293,13 +293,27 @@ async function failingApply(c: Ctx, opts: { store: boolean }) {
   return { stub, s };
 }
 
+/** Run the command on the last line of `lookout plan`'s output, as the recovery tells the user to. */
+const planned = (c: Ctx) => {
+  const m = /ready; run: lookout (.+)\n$/.exec(c.out());
+  assert.ok(m, `plan did not end with a command:\n${c.out()}`);
+  return c.lookout(...m[1].split(" "));
+};
+
+/** Step 1's conflict path: keep a copy, pull --force, redo the edits (here: write `edited` at the pulled revision). */
+async function forceAndRedo(c: Ctx, name: string, edited: (revision: number) => string, ...fileArgs: string[]) {
+  assert.equal(await c.lookout("pull", ...fileArgs), EXIT.local_changes);
+  assert.equal(await c.lookout("pull", "--force", ...fileArgs), 0);
+  write(c, edited(readFile(join(c.cwd, name))!.revision), name);
+}
+
 test("an apply 500 with a stored revision prints the recovery, and following it re-queues the compile", async () => {
   const { stub, s } = await failingApply(ctx, { store: true });
   try {
     write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
     assert.equal(await ctx.lookout("apply"), EXIT.internal);
     assert.match(ctx.err(), /^error\[internal\]: the compile trigger was not confirmed; revision 1 is stored, but its compile was not confirmed queued/);
-    assert.match(ctx.err(), /\nrecover: run lookout pull .*then lookout plan and lookout apply; an apply that changes nothing re-queues the compile\. Running lookout apply again on its own is not a reliable recovery\.\n$/);
+    assert.match(ctx.err(), /\nrecover:\n  1\. run: lookout pull\n {5}If it exits 15 .* run lookout pull --force to get the current monitors and revision, then redo your edits from the copy\.\n  2\. run: lookout plan\n {5}If it lists changes, .*the command on its last line .* If it says nothing to apply, run lookout apply anyway: an apply that changes nothing re-queues the compile\.\nRunning the failed apply again on its own is not a reliable recovery\.\n$/);
     assert.equal(readFile(path())!.revision, 0);            // the file is not marked applied
     s.failing = false;
     assert.equal(await ctx.lookout("pull"), 0); assert.match(ctx.out(), /up to date/);
@@ -310,17 +324,71 @@ test("an apply 500 with a stored revision prints the recovery, and following it 
   } finally { await stub.close(); }
 });
 
-test("an apply 500 without details says the change may not be stored, and the recovery keeps the edit", async () => {
+test("an apply 500 without details says the change may not be stored, and the recovery lands the edit", async () => {
   const { stub, s } = await failingApply(ctx, { store: false });
   try {
     write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
     assert.equal(await ctx.lookout("apply"), EXIT.internal);
-    assert.match(ctx.err(), /; the apply was not confirmed, and the server may or may not have stored it\nrecover: run lookout pull \(if it reports local changes, keep your file: the server does not have them\)/);
+    assert.match(ctx.err(), /; the apply was not confirmed, and the server may or may not have stored it\nrecover:\n/);
     s.failing = false;
-    assert.equal(await ctx.lookout("pull"), EXIT.local_changes);
+    await forceAndRedo(ctx, "lookout.yaml", (rev) => FILE(rev, M("A")));
     assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /\+ create A/);
-    assert.equal(await ctx.lookout("apply"), 0); assert.match(ctx.out(), /applied; revision 1/);
+    assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 1/);
     assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+  } finally { await stub.close(); }
+});
+
+test("after an unstored apply 500, a concurrent write is reconciled at the new revision instead of stalling at stale_revision", async () => {
+  const { stub, s } = await failingApply(ctx, { store: false });
+  try {
+    write(ctx, FILE(0, M("A"))); assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await ctx.lookout("apply"), EXIT.internal);
+    s.failing = false;
+    seed(ctx, [M("B")]);                                    // another writer: revision 0 -> 1
+    assert.equal(await ctx.lookout("plan"), EXIT.stale_revision);   // planning the kept file would stall here
+    await forceAndRedo(ctx, "lookout.yaml", (rev) => FILE(rev, M("B"), M("A")));
+    assert.equal(readFile(path())!.revision, 1);
+    assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /\+ create A/);
+    assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 2/);
+    assert.deepEqual(server().monitors.map((m) => m.name).sort(), ["A", "B"]);
+  } finally { await stub.close(); }
+});
+
+test("after an unstored apply --prune 500, following the plan's command keeps the deletion confirmed", async () => {
+  seed(ctx, [M("A"), M("B")]);
+  const { stub, s } = await failingApply(ctx, { store: false });
+  try {
+    assert.equal(await ctx.lookout("pull"), 0);
+    write(ctx, FILE(1, M("A")));                            // delete B
+    assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await ctx.lookout("apply", "--prune"), EXIT.internal);
+    assert.match(ctx.err(), /it adds --prune when the plan deletes/);
+    s.failing = false;
+    await forceAndRedo(ctx, "lookout.yaml", (rev) => FILE(rev, M("A")));
+    assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /- delete B\n[\s\S]*ready; run: lookout apply --prune\n$/);
+    assert.equal(await ctx.lookout("apply"), EXIT.prune_required);  // a bare apply, as the old hint said, stalls
+    assert.equal(await ctx.lookout("plan"), 0);
+    assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 2/);
+    assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+  } finally { await stub.close(); }
+});
+
+test("the recovery for apply --file names that file in every command, and following it works", async () => {
+  const { stub, s } = await failingApply(ctx, { store: false });
+  try {
+    write(ctx, FILE(0, M("A")), "other.yaml");
+    assert.equal(await ctx.lookout("plan", "--file", "other.yaml"), 0);
+    assert.equal(await ctx.lookout("apply", "--file", "other.yaml"), EXIT.internal);
+    const err = ctx.err();
+    for (const cmd of ["run: lookout pull --file other.yaml\n", "run lookout pull --force --file other.yaml ", "run: lookout plan --file other.yaml\n", "run lookout apply --file other.yaml anyway"]) {
+      assert.ok(err.includes(cmd), `missing "${cmd}" in:\n${err}`);
+    }
+    assert.doesNotMatch(err, /lookout (pull|plan|apply)(\n| anyway| to)/);   // no command without the file
+    s.failing = false;
+    await forceAndRedo(ctx, "other.yaml", (rev) => FILE(rev, M("A")), "--file", "other.yaml");
+    assert.equal(await ctx.lookout("plan", "--file", "other.yaml"), 0); assert.match(ctx.out(), /ready; run: lookout apply --file other.yaml\n$/);
+    assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 1/);
+    assert.equal(readFile(join(ctx.cwd, "other.yaml"))!.revision, 1);
   } finally { await stub.close(); }
 });
 
