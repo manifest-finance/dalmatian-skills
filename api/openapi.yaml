@@ -257,6 +257,24 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: >-
+            internal. The apply did not confirm that the change is live, and the response alone
+            does not say whether anything was stored. With details.current_revision, that
+            revision is stored but its compile trigger was not confirmed queued: the engine may
+            still run earlier rules, though the trigger may also have been queued, or another
+            apply's trigger may compile the stored set anyway. Without details, the server
+            could not confirm either the write or the trigger (for example, it has no compile
+            queue configured, or the store's response was lost). Recover by reading
+            GET /v1/teams/{team}/monitors for the current revision and monitors, then planning
+            and applying the intended set at that revision; an apply that changes nothing
+            re-queues the compile trigger without a new revision. Replaying the original
+            request is not a reliable recovery: if the revision has advanced since it was
+            planned, its If-Match is stale and it returns 412; if the revision has not advanced,
+            it may succeed or fail again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/plan:
     parameters:
       - $ref: "#/components/parameters/team"
@@ -513,7 +531,7 @@ components:
                       monitor: { type: string }
                       field: { type: string }
                       message: { type: string }
-                current_revision: { description: stale_revision, type: integer, minimum: 0 }
+                current_revision: { description: "stale_revision; and internal from monitor apply, the stored revision whose compile trigger was not confirmed queued", type: integer, minimum: 0 }
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
     OAuthMetadata:
       type: object
