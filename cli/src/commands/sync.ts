@@ -16,6 +16,9 @@ interface PlanResult {
   usage: { monitors: { current: number; after: number; limit: number | null } }; fits: boolean;
 }
 
+/** Quote `s` for a POSIX shell when it holds anything beyond safe characters, so a printed command runs as shown. */
+export const shellArg = (s: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+
 const line = (c: Change) => c.action === "create" ? `+ create ${c.name}` : c.action === "delete" ? `- delete ${c.name}`
   : `~ update ${c.name} (${(c.fields ?? []).join(", ")})`;
 
@@ -27,7 +30,7 @@ const line = (c: Change) => c.action === "create" ? `+ create ${c.name}` : c.act
  */
 function unconfirmedHint(details: Record<string, unknown> | undefined, file: string | undefined): string {
   const rev = details?.current_revision;
-  const f = file ? ` --file ${file}` : "";
+  const f = file ? ` --file ${shellArg(file)}` : "";
   const state = Number.isInteger(rev)
     ? `; revision ${rev} is stored, but its compile was not confirmed queued, so the engine may still run earlier rules`
     : "; the apply was not confirmed, and the server may or may not have stored it";
@@ -111,7 +114,7 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
   const next = () => {
     if (!r.changes.length) return "nothing to apply";
     if (!r.fits) return "does not fit the team's monitor limit";
-    const file = values.file ? ` --file ${values.file}` : "";
+    const file = values.file ? ` --file ${shellArg(values.file)}` : "";
     const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
     return `ready; run: lookout apply${file}${prune}`;
   };

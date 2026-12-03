@@ -2,7 +2,9 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { EXIT } from "../src/errors.js";
+import { shellArg } from "../src/commands/sync.js";
 import { readFile, normalise, diff } from "../src/file.js";
 import { normalise as serverNormalise, diff as serverDiff } from "../../mock/monitors.js";
 import { setup, signIn, seed, write, startStub, FILE, M, type Ctx } from "./helpers.js";
@@ -293,11 +295,22 @@ async function failingApply(c: Ctx, opts: { store: boolean }) {
   return { stub, s };
 }
 
+/** The arguments a POSIX shell gives a printed command line, so tests run commands exactly as a user pasting them would. */
+const shellWords = (cmd: string): string[] =>
+  execFileSync("sh", ["-c", `printf '%s\\0' ${cmd}`], { encoding: "utf8" }).split("\0").slice(0, -1);
+
+/** Run a printed `lookout ...` command line through the shell's word splitting. */
+const runPrinted = (c: Ctx, cmd: string) => {
+  const [bin, ...argv] = shellWords(cmd);
+  assert.equal(bin, "lookout", cmd);
+  return c.lookout(...argv);
+};
+
 /** Run the command on the last line of `lookout plan`'s output, as the recovery tells the user to. */
 const planned = (c: Ctx) => {
-  const m = /ready; run: lookout (.+)\n$/.exec(c.out());
+  const m = /ready; run: (lookout .+)\n$/.exec(c.out());
   assert.ok(m, `plan did not end with a command:\n${c.out()}`);
-  return c.lookout(...m[1].split(" "));
+  return runPrinted(c, m[1]);
 };
 
 /** Step 1's conflict path: keep a copy, pull --force, redo the edits (here: write `edited` at the pulled revision). */
@@ -389,6 +402,31 @@ test("the recovery for apply --file names that file in every command, and follow
     assert.equal(await ctx.lookout("plan", "--file", "other.yaml"), 0); assert.match(ctx.out(), /ready; run: lookout apply --file other.yaml\n$/);
     assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 1/);
     assert.equal(readFile(join(ctx.cwd, "other.yaml"))!.revision, 1);
+  } finally { await stub.close(); }
+});
+
+test("the recovery quotes a --file with spaces, and every printed command runs as shown", async () => {
+  const name = "team config.yaml";
+  const { stub, s } = await failingApply(ctx, { store: false });
+  try {
+    write(ctx, FILE(0, M("A")), name);
+    assert.equal(await ctx.lookout("plan", "--file", name), 0);
+    assert.match(ctx.out(), /ready; run: lookout apply --file 'team config\.yaml'\n$/);
+    assert.equal(await ctx.lookout("apply", "--file", name), EXIT.internal);
+    const err = ctx.err();
+    const pull = /1\. run: (lookout pull .+)\n/.exec(err)![1];
+    const force = /run (lookout pull --force .+?) to get/.exec(err)![1];
+    const plan = /2\. run: (lookout plan .+)\n/.exec(err)![1];
+    const anyway = /run (lookout apply .+?) anyway/.exec(err)![1];
+    for (const cmd of [pull, force, plan, anyway]) assert.ok(cmd.endsWith("--file 'team config.yaml'"), cmd);
+    s.failing = false;
+    assert.equal(await runPrinted(ctx, pull), EXIT.local_changes);
+    assert.equal(await runPrinted(ctx, force), 0);
+    write(ctx, FILE(readFile(join(ctx.cwd, name))!.revision, M("A")), name);   // redo the edit
+    assert.equal(await runPrinted(ctx, plan), 0); assert.match(ctx.out(), /\+ create A/);
+    assert.equal(await planned(ctx), 0); assert.match(ctx.out(), /applied; revision 1/);
+    assert.equal(readFile(join(ctx.cwd, name))!.revision, 1);
+    assert.deepEqual(shellWords(`lookout apply --file ${shellArg("it's here.yaml")}`), ["lookout", "apply", "--file", "it's here.yaml"]);
   } finally { await stub.close(); }
 });
 
