@@ -482,7 +482,9 @@ components:
             properties:
               name: { type: string }
               enabled: { type: boolean }
-              state: { enum: [active, paused] }
+              # not_running: enabled, but the compiler left it out of the engine's rules; `reason` says why.
+              state: { enum: [active, paused, not_running] }
+              reason: { type: string }
               last_alert_at: { type: [string, "null"] }
               alerts_24h: { type: integer, minimum: 0 }
     Alerts:

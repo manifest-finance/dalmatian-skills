@@ -29,7 +29,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
    ````
 
    Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Immediately before `lookout apply`, run `lookout plan` again with the same `--file`, if any: another session sharing this file and login can replace the pending plan. If it fails or any line differs from the plan the user approved, do not apply; show the new plan and ask again. Never pass `--prune`; if `apply` exits 14 (`prune_required`), the plan deletes a monitor, so stop and plan again.
-10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied, each monitor's exact name, and what is not covered. Later requests find a monitor by that name.
+10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied, each monitor's exact name, and what is not covered. Later requests find a monitor by that name. A monitor in state `not_running` is enabled but the control plane rejected it or could not compile it into the engine's rules, so it does not alert; `lookout status` prints a line `<name> is not running: <reason>` under the table. Read the reason and fix that monitor in `lookout.yaml`, then plan and ask again as above. Never apply the same definition again or wait in the hope that it starts: it stays `not_running` until what the reason names is fixed. If the reason names another team's declaration, report it to the user rather than renaming parameters to get around it.
 
 ## Rules
 
