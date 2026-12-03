@@ -11,10 +11,17 @@ const table = (rows: string[][]) => {
 
 export async function status(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
-  const r = await api<{ revision: number; monitors: { name: string; state: string; alerts_24h: number; last_alert_at: string | null }[] }>(
+  const r = await api<{ revision: number; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
     io, "GET", `${await teamPath(io, values)}/status`);
-  emit(io, json, r, () => !r.monitors.length ? "no monitors" : table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
-    ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]));
+  emit(io, json, r, () => {
+    if (!r.monitors.length) return "no monitors";
+    const rows = table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
+      ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]);
+    // not_running: enabled, but the control plane left it out of the engine's rules; the reason says what to fix.
+    const down = r.monitors.filter((m) => m.state === "not_running")
+      .map((m) => `${m.name} is not running: ${m.reason?.trim() || "no reason given"}`);
+    return down.length ? [rows, "", ...down].join("\n") : rows;
+  });
 }
 
 export async function alerts(io: Io, args: string[], json: boolean): Promise<void> {

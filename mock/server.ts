@@ -27,6 +27,8 @@ export interface MockTeam {
   slug: string; name: string; plan: string; members: string[];
   revision: number; monitors: Monitor[]; channels: MockChannel[];
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
+  /** Compile errors by monitor name at the current revision, as the compiler Lambda records them; an apply that changes the set clears them. */
+  notRunning: Record<string, string>;
 }
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
@@ -118,11 +120,11 @@ function seedState(): MockState {
       acme: {
         slug: "acme", name: "Acme Corp", plan: "starter", members: ["dev@example.com", "ops@example.com"],
         revision: 0, monitors: [], channels: [{ name: "security", type: "discord", secret: "https://hooks.example/security" }],
-        limit: 10, alerts: [], backtest: {},
+        limit: 10, alerts: [], backtest: {}, notRunning: {},
       },
       globex: {
         slug: "globex", name: "Globex", plan: "enterprise", members: [],
-        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: {},
+        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: {}, notRunning: {},
       },
     },
   };
@@ -317,6 +319,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     if (changes.length) {
       t.monitors = next;
       t.revision += 1;
+      t.notRunning = {};
       for (const [id, p] of plans) if (p.team === t.slug) plans.delete(id);
     }
     return { status: 200, body: { team: t.slug, revision: t.revision, monitors: t.monitors } };
@@ -327,7 +330,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 200, body: { revision: t.revision, monitors: t.monitors.map((m) => {
       const mine = t.alerts.filter((a) => a.monitor === m.name);
       const last = mine.map((a) => a.at).sort().at(-1) ?? null;
-      return { name: m.name, enabled: m.enabled, state: m.enabled ? "active" : "paused", last_alert_at: last,
+      const reason = m.enabled && Object.hasOwn(t.notRunning, m.name) ? t.notRunning[m.name] : undefined;
+      return { name: m.name, enabled: m.enabled, state: !m.enabled ? "paused" : reason !== undefined ? "not_running" : "active",
+        ...(reason !== undefined ? { reason } : {}), last_alert_at: last,
         alerts_24h: mine.filter((a) => Date.parse(a.at) >= day).length };
     }) } };
   });

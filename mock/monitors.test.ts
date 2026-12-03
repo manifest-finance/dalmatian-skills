@@ -271,6 +271,20 @@ test("status reflects enabled as active or paused", async () => {
   ]);
 });
 
+test("status reports a monitor with a compile error as not_running with its reason, until an apply changes the set", async () => {
+  await seed([M("A"), M("B"), M("C", { enabled: false })]);
+  acme().notRunning = { B: "left out: conflicting declaration", C: "paused monitors never show this" };
+  const s = (await call("GET", "/v1/teams/acme/status", `${T}/status`)).body;
+  assert.deepEqual(s.monitors, [
+    { name: "A", enabled: true, state: "active", last_alert_at: null, alerts_24h: 0 },
+    { name: "B", enabled: true, state: "not_running", reason: "left out: conflicting declaration", last_alert_at: null, alerts_24h: 0 },
+    { name: "C", enabled: false, state: "paused", last_alert_at: null, alerts_24h: 0 },
+  ]);
+  await seed([M("A"), M("B", { severity: "INFO" }), M("C", { enabled: false })]);
+  const after = (await call("GET", "/v1/teams/acme/status", `${T}/status`)).body;
+  assert.equal(after.monitors[1].state, "active");
+});
+
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const H = 3600_000;
 const alert = (id: string, monitor: string, at: string): MockAlert =>

@@ -20,6 +20,32 @@ test("status lists monitors with active or paused state", async () => {
   assert.match(ctx.out(), /B\s+paused\s+0\s+-/);
 });
 
+test("status prints the reason of a monitor that is not running", async () => {
+  seed(ctx, [M("A"), M("B"), M("C", { enabled: false })]);
+  team().notRunning = { B: "event Swept(uint256) conflicts with another declaration", C: "ignored while paused" };
+  assert.equal(await ctx.lookout("status"), 0, ctx.err());
+  assert.match(ctx.out(), /A\s+active\s+0\s+-/);
+  assert.match(ctx.out(), /B\s+not_running\s+0\s+-/);
+  assert.match(ctx.out(), /C\s+paused\s+0\s+-/);
+  assert.match(ctx.out(), /^B is not running: event Swept\(uint256\) conflicts with another declaration$/m);
+  assert.ok(!ctx.out().includes("ignored while paused"));
+  assert.equal(await ctx.lookout("status", "--json"), 0);
+  const b = JSON.parse(ctx.out()).monitors.find((m: { name: string }) => m.name === "B");
+  assert.deepEqual([b.state, b.reason], ["not_running", "event Swept(uint256) conflicts with another declaration"]);
+});
+
+test("status without a reason still flags the monitor as not running", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ revision: 1, monitors: [{ name: "X", enabled: true, state: "not_running", last_alert_at: null, alerts_24h: 0 }] }));
+  });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url; ctx.io.env.LOOKOUT_TOKEN = "t";
+    assert.equal(await ctx.lookout("status", "--team", "acme"), 0, ctx.err());
+    assert.match(ctx.out(), /^X is not running: no reason given$/m);
+  } finally { await stub.close(); }
+});
+
 test("status --json prints the server response", async () => {
   seed(ctx, [M("A")]);
   assert.equal(await ctx.lookout("status", "--json"), 0);
