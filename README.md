@@ -59,7 +59,7 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
    /plugin install lookout@manifest-lookout
    ```
 
-   For Codex or opencode, copy the skill directories into the repository where the agent runs, as described in [Agent skills](#agent-skills).
+   For Codex or opencode, copy the skill directories into `.agents/skills/` of the repository you will start the agent in, as described in [Agent skills](#agent-skills). Start the agent there in the next section.
 
 3. Point the command at staging. Set these in the shell you start the agent from, so the agent's `lookout` commands see them too:
 
@@ -79,7 +79,12 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
 
 ### With an agent
 
-Start the agent in a new, empty directory, so no `lookout.yaml` from another team or from the mock is in the way, and tell it what you want in plain words. For example:
+Start the agent in a directory where it sees the skills and where no `lookout.yaml` from another team or from the mock is in the way. The skills write the team's monitors to `lookout.yaml` in that directory.
+
+- Claude Code: a plugin installed at user scope, the default, is available wherever you start Claude Code, so any such directory works, including a new, empty one. If you installed it at project scope, start Claude Code in that project.
+- Codex or opencode: the agent reads skills from `.agents/skills/` of the directory it starts in, so start it in the repository you copied them into in step 2. If that repository already has a `lookout.yaml`, use a separate project for this walkthrough instead, such as a new directory with its own `.agents/skills/` copy, so the existing file is neither overwritten nor mixed with the staging team.
+
+Then tell it what you want in plain words. For example:
 
 ```text
 Monitor USDC transfers of 1,000,000,000 USDC or more on ethereum mainnet and
@@ -265,7 +270,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 Three skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
 
 - `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. It never writes or applies monitors.
-- `lookout-monitor`: adds monitors and alert channels for a smart contract, and updates monitors you ask about. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
+- `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
 - `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
 
 Every change goes through `lookout plan`: the agent shows you the plan output and asks `Apply this plan?`, and applies only after you say yes. Nobody at Manifest reviews a monitor before it goes live, so that plan is the only review.
@@ -277,16 +282,19 @@ Claude Code:
 /plugin install lookout@manifest-lookout
 ```
 
-Codex and opencode: copy the three directories into `.agents/skills/` in the repository where the agent runs. From a clone of this repository:
+Codex and opencode: copy the three directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path:
 
 ```sh
 mkdir -p /path/to/your/repo/.agents/skills
+rm -rf /path/to/your/repo/.agents/skills/lookout-setup /path/to/your/repo/.agents/skills/lookout-monitor /path/to/your/repo/.agents/skills/lookout-tune
 cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune /path/to/your/repo/.agents/skills/
 ```
 
+This touches only the three `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these three, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in `/path/to/your/repo`, not in the clone of this repository.
+
 Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
 
-The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
+The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill.
 
 This version is distributed from GitHub only, runs against the staging API or the mock, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 
