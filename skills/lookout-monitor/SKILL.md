@@ -11,9 +11,9 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 
 1. **Reconcile.** If `lookout.yaml` is absent, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found, any command exits 10 (`unauthorized`), or a command exits 2 with a message naming `LOOKOUT_API_URL`, stop and hand over to the `lookout-setup` skill.
 2. **Schema.** Run `lookout schema`. It is the authority on fields, networks and checks; use nothing it does not list.
-3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/`. Never invent an address; ask for any you cannot find. For a bare address with no source in the repository, fetch its verified ABI from Sourcify; if it is a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) with the RPC access already configured and fetch the implementation's ABI, keeping the proxy's address. If that fails, ask for an ABI file or, for a proxy, the implementation address. Never ask for an RPC URL or any API key.
-4. **Patterns.** For each contract, walk every row of `patterns.md` beside this file against the source and ABI.
-5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity. Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, and that monitors only see emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
+3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/`. Never invent an address; ask for any you cannot find. For a bare address with no source in the repository, fetch its verified ABI from Sourcify; if it is a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) with the RPC access already configured and fetch the implementation's ABI, keeping the proxy's address. If that fails, ask for an ABI file or, for a proxy, the implementation address. Never ask for an RPC URL or any API key. When the user names a well-known contract, such as a token, and nothing in the repository gives its address, use the address you know only after its verified source confirms it is that contract, and show the address in the proposal so the user can check it.
+4. **Patterns.** If the user asked for one specific monitor, such as an alert on transfers above an amount, write exactly that monitor and skip the walk; list the catalog patterns that apply under what is not covered in step 5, as an offer. Otherwise walk every row of `patterns.md` beside this file against the source and ABI for each contract.
+5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity, or the severity the user named (informational is `INFO`). Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, and that monitors only see emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
 6. **Channels.** Run `lookout channel list`. If the user named one channel for all alerts and it is listed, use it; otherwise ask which channel each severity goes to. The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
 7. **Write** the new monitors into `lookout.yaml` (shape below).
 8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. If the output says `does not fit the team's monitor limit`, report the limit and stop.
@@ -27,11 +27,13 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
    ````
 
    Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Pass `--prune` only after naming each monitor it deletes and getting a yes for those.
-10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied and what is not covered.
+10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied, each monitor's exact name, and what is not covered. Later requests find a monitor by that name.
 
 ## Rules
 
-- `lookout.yaml` is the whole team's monitor set. Keep every monitor already in it exactly as pulled unless the user asked to change that one. A monitor for a contract outside this repository is not stale.
+- `lookout.yaml` is the whole team's monitor set, and other people may share the team. Keep every monitor already in it exactly as pulled unless the user asked to change that one. A monitor for a contract outside this repository is not stale.
+- Add a monitor as one more entry under `monitors:`, editing the file in place; never rewrite the whole file. If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it.
+- Names are unique within the team and identify the monitor in later changes. Make the name say what the monitor is for; if the user gave an owner or prefix for names, start with it.
 - Never edit `team` or `revision`.
 - Take event fragments from the repository's ABI, written as `event Name(type indexed name, ...)` with the ABI's parameter names, because conditions refer to them. Use `patterns.md` only to know what to look for.
 - Never claim the contract is safe or fully covered, or that Lookout responds automatically.
@@ -39,7 +41,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 
 ## Monitor shape
 
-`expression` is a condition over the event's parameter names, or `null` to match every event.
+`expression` is a condition over the event's parameter names, or `null` to match every event. It compares raw on-chain integers, so an amount the user gives in whole tokens is multiplied by 10 to the token's decimals: 2,000,000,000 of a 6-decimal token such as USDC is `value >= 2000000000000000`. Read the decimals from the contract's `decimals()` value or the repository's source; if you cannot read them, ask the user. Show the conversion in the proposal.
 
 ```yaml
   - name: Token mint
