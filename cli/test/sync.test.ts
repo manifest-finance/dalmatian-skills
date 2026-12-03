@@ -165,6 +165,26 @@ test("a file removing a monitor needs --prune and names it", async () => {
   assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
 });
 
+// The lookout-tune skill relies on these two: a removal planned in a private --file keeps its own pending plan,
+// and re-planning a shared file just before apply shows when another session replaced the approved plan.
+test("a prune planned in a private --file is not replaced when another session re-plans lookout.yaml", async () => {
+  await seed(ctx, [M("A"), M("B")]);
+  const mine = write(ctx, FILE(1, M("A")), "lookout.private.yaml");
+  assert.equal(await ctx.lookout("plan", "--file", mine), 0); assert.match(ctx.out(), /- delete B\n/);
+  write(ctx, FILE(1, M("B"))); assert.equal(await ctx.lookout("plan"), 0); assert.match(ctx.out(), /- delete A\n/);
+  assert.equal(await ctx.lookout("apply", "--prune", "--file", mine), 0);
+  assert.deepEqual(server().monitors.map((m) => m.name), ["A"]);
+});
+
+test("re-planning a shared file after another session changed it shows a different plan", async () => {
+  await seed(ctx, [M("A"), M("B")]);
+  write(ctx, FILE(1, M("A"))); await ctx.lookout("plan"); const approved = ctx.out();
+  write(ctx, FILE(1, M("B"))); await ctx.lookout("plan");      // another session sharing the file and login
+  assert.equal(await ctx.lookout("plan"), 0);
+  assert.notEqual(ctx.out(), approved); assert.match(ctx.out(), /- delete A\n/);
+  assert.deepEqual(server().monitors.map((m) => m.name), ["A", "B"]);
+});
+
 test("over the limit: plan says it does not fit and apply is quota_exceeded", async () => {
   server().limit = 1; write(ctx, FILE(0, M("A"), M("B")));
   assert.equal(await ctx.lookout("plan"), 0);
