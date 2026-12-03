@@ -54,19 +54,25 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
    lookout whoami      # e2e  staging-e2e  <n> of 10 monitors
    ```
 
-4. Write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
+4. In a new, empty directory (so no `lookout.yaml` from the mock walkthrough is in the way), write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
 
    ```sh
+   mkdir lookout-staging && cd lookout-staging
    lookout pull --team e2e
    lookout channel list    # e2e-discord  discord
    ```
 
-5. Add your monitor under `monitors:`, and leave every other monitor in the file as it is. Start the name with your own name so others can tell it is yours. This example fires on a single USDC transfer of 1,000,000,000 USDC or more, which almost never happens:
+   When the team has no monitors, the file ends with an empty list:
 
    ```yaml
    team: e2e
-   revision: 2          # as written by lookout pull; do not edit
-   monitors:
+   revision: 4          # as written by lookout pull; never edit team or revision
+   monitors: []
+   ```
+
+5. Add your monitor as one more entry in the `monitors` list, and leave every other monitor in the file as it is. Start the name with your own name so others can tell it is yours. This entry fires on a single USDC transfer of 1,000,000,000 USDC or more, which almost never happens:
+
+   ```yaml
      - name: alice USDC transfer >= 1B
        network: ethereum_mainnet
        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
@@ -78,16 +84,29 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
        enabled: true
    ```
 
+   If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it, indented as above. Pasting the entry below `monitors: []` does not make a list. Keep a copy of your entry somewhere outside `lookout.yaml`; you may need to add it again (see step 6).
+
    `expression` refers to the event's parameter names and compares raw on-chain integers: USDC has 6 decimals, so 1,000,000,000 USDC is `1000000000000000`. `lookout schema` lists every field, network and check.
 
-6. Preview, then apply:
+6. Preview:
 
    ```sh
    lookout plan        # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
+   ```
+
+   **Stop and read the plan.** Continue only if it shows exactly one line, `+ create <your monitor>`, and no `- delete` or `~ update`. Then apply:
+
+   ```sh
    lookout apply
    ```
 
-   `plan` must list only your own monitor. If it shows a `- delete` or `~ update` for anyone else's, your file is stale: run `lookout pull` and add your monitor again.
+   If the plan shows a change you did not make, or `apply` fails with `stale_revision` (exit 12), someone else changed the team since your pull. Refresh the file and add your entry again:
+
+   ```sh
+   lookout pull
+   ```
+
+   Because your file has an edit the server does not have, `pull` lists the differences, leaves the file alone and exits 15 (`local_changes`). Discard your copy of the file with `lookout pull --force`, add only your saved entry again as in step 5, and run `lookout plan` again.
 
 7. Check it is running and look for alerts:
 
@@ -104,12 +123,21 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
 
    `alerts` lists the team's alerts from every monitor, including other testers' and ones already removed; add `--monitor "<name>"` to see only yours.
 
-8. Remove your monitor when you are done. There is no remove command: delete it from the file and apply with `--prune`. Pull first, because `--prune` deletes every monitor missing from your file, including other testers':
+8. Remove your monitor when you are done. There is no remove command: you delete the entry from the file and apply with `--prune`. `--prune` deletes every monitor missing from your file, including other testers', so work from a fresh pull and check the plan before you prune.
 
    ```sh
    lookout pull
-   # delete your monitor's entry from lookout.yaml, nothing else
-   lookout plan            # must show only: - delete <your monitor>
+   ```
+
+   Continue only if `pull` succeeded. If it exits 15 (`local_changes`), run `lookout pull --force`. Then delete your monitor's entry from `lookout.yaml` and nothing else. If yours was the only entry, change the remaining `monitors:` line back to `monitors: []`; a bare `monitors:` is not a list, and `plan` rejects the file. Preview:
+
+   ```sh
+   lookout plan            # - delete alice USDC transfer >= 1B ... ready; run: lookout apply --prune
+   ```
+
+   **Stop and read the plan.** Never run `apply --prune` unless the plan you ran just before it shows exactly one line, `- delete <your monitor>`, and no other `- delete`, `+ create` or `~ update`. If it shows anything else, do not prune: run `lookout pull --force` and start this step again. When the plan is right:
+
+   ```sh
    lookout apply --prune
    lookout status          # your monitor is gone
    ```
@@ -119,7 +147,7 @@ Internal testers share one staging team, `e2e`. It holds at most 10 monitors acr
 - The team holds 10 monitors in total. Keep one or two at a time, and remove them when you finish.
 - Every alert lands in the shared Discord channel. Keep thresholds quiet, such as the 1,000,000,000 USDC example above; do not monitor every transfer of a busy token.
 - Use severity `INFO` unless you are testing severity routing.
-- Never change or remove another tester's monitor. If `plan` shows a change you did not make, run `lookout pull` and start again.
+- Never change or remove another tester's monitor. If `plan` shows a change you did not make, refresh with `lookout pull` (or `lookout pull --force` when it exits 15), add back only your own edit, and plan again.
 
 ## Run against the mock
 
