@@ -668,15 +668,36 @@ components:
               prefixItems: [{ type: string }, { type: string }]
               minItems: 2
               maxItems: 2
+        - type: object
+          required: [type]
+          additionalProperties: false
+          properties:
+            type: { const: eoa_approval }
     Monitor:
       type: object
-      required: [name, network, address, events, expression, severity, channels, enabled]
+      description: >-
+        Fires when the transaction condition holds and any listed event or function matches. At least one of
+        events, functions and transaction is set. functions match only a transaction sent straight to the
+        contract; a call made through another contract is not seen.
+      required: [name, network, expression, severity, channels, enabled]
+      oneOf:
+        - required: [address]
+        - required: [addresses]
       additionalProperties: false
       properties:
         name: { type: string }
         network: { type: string }
         address: { type: string }
-        events: { type: array, items: { type: string } }
+        addresses: { type: array, items: { type: string }, minItems: 2, maxItems: 20, uniqueItems: true }
+        events: { type: array, items: { type: string }, minItems: 1 }
+        functions: { type: array, items: { type: string }, minItems: 1 }
+        transaction:
+          type: object
+          required: [status, expression]
+          additionalProperties: false
+          properties:
+            status: { enum: [any, success, failure] }
+            expression: { type: [string, "null"] }
         expression: { type: [string, "null"] }
         check: { $ref: "#/components/schemas/Check" }
         severity: { enum: [INFO, HIGH, CRITICAL] }

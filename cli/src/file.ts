@@ -6,10 +6,11 @@ import { LookoutError } from "./errors.js";
 import type { Io } from "./main.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
-/** One of five tagged shapes; the CLI passes it through unchanged. */
+/** One of six tagged shapes; the CLI passes it through unchanged. */
 export type Check = { type: string; [k: string]: unknown };
 export interface Monitor {
-  name: string; network: string; address: string; events: string[];
+  name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
+  transaction?: { status?: string; expression?: string | null };
   expression: string | null; check?: Check; severity: Severity;
   channels: string[]; enabled: boolean;
 }
@@ -57,14 +58,18 @@ const sortedKeys = (v: unknown): unknown =>
     : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedKeys(v[k])])) : v;
 const canon = (v: unknown) => JSON.stringify(sortedKeys(v));
 const sortSet = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
+const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 /** Same rules as the server's normal form; a test keeps the two equal. Unknown keys survive for the server to reject. */
 export function normalise(m: Monitor): Monitor {
   if (!isObj(m)) return m;
   return {
     ...m,
-    address: typeof m.address === "string" ? m.address.toLowerCase() : m.address,
-    events: sortSet(m.events) as string[],
+    ...(typeof m.address === "string" ? { address: m.address.toLowerCase() } : {}),
+    ...(Array.isArray(m.addresses) ? { addresses: sortSet(m.addresses.map(lower)) as string[] } : {}),
+    ...(m.events === undefined ? {} : { events: sortSet(m.events) as string[] }),
+    ...(m.functions === undefined ? {} : { functions: sortSet(m.functions) as string[] }),
+    ...(isObj(m.transaction) ? { transaction: { ...m.transaction, status: m.transaction.status ?? "any", expression: m.transaction.expression ?? null } } : {}),
     channels: sortSet(m.channels) as string[],
     expression: m.expression === undefined ? null : m.expression,
     enabled: m.enabled === undefined ? true : m.enabled,

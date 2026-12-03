@@ -171,9 +171,9 @@ test("autoApprove issues tokens on the first poll", async () => {
   } finally { await auto.close(); }
 });
 
-test("schema lists the five checks with their parameters", async () => {
+test("schema lists the checks with their parameters", async () => {
   const s = await get("/v1/schema");
-  assert.deepEqual(Object.keys(s.checks).sort(), ["depeg", "frequency", "oracle_change", "rate_limit", "supply_change"]);
+  assert.deepEqual(Object.keys(s.checks).sort(), ["depeg", "eoa_approval", "frequency", "oracle_change", "rate_limit", "supply_change"]);
   assert.deepEqual(Object.keys(s.checks.depeg).sort(),
     ["critical_band", "feeds", "pool", "token0_decimals", "token1_decimals", "warn_band"]);
 });

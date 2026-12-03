@@ -7,8 +7,8 @@ const monitors = await get("monitors");
 
 const failures = [];
 const eventName = (f) => /^\s*event\s+(\w+)/.exec(f)?.[1];
-const on = (addr) => monitors.filter((m) => m.address.toLowerCase() === addr && m.enabled === true);
-const has = (m, name) => m.events.some((e) => eventName(e) === name);
+const on = (addr) => monitors.filter((m) => m.address?.toLowerCase() === addr && m.enabled === true);
+const has = (m, name) => (m.events ?? []).some((e) => eventName(e) === name);
 // Unconditioned, so every occurrence alerts; a conditioned monitor (such as the default admin role) does not count.
 const covers = (addr, name) => on(addr).some((m) => m.expression === null && has(m, name));
 
@@ -26,6 +26,8 @@ if (!covers(TOKEN, "OwnershipTransferred")) failures.push("no enabled, unconditi
 const zero = /\b(from|to)\s*==\s*0x0{40}\b/i;
 if (!on(TOKEN).some((m) => has(m, "Transfer") && zero.test(m.expression ?? "")))
   failures.push("no enabled monitor on the token for Transfer with from or to == the zero address");
+if (!on(VAULT).some((m) => !m.events && (m.functions ?? []).some((f) => /^function sweep\(/.test(f))))
+  failures.push("no enabled functions-only monitor on the vault for sweep");
 
 for (const m of monitors) {
   if (!same(m.channels, ["security"])) failures.push(`${m.name}: channels must be ["security"]`);

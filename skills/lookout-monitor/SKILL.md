@@ -13,7 +13,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 2. **Schema.** Run `lookout schema`. It is the authority on fields, networks and checks; use nothing it does not list.
 3. **Contracts.** Find each contract's deployed address and ABI in the repository: deployment files, broadcast logs, `out/` or `artifacts/`. Never invent an address; ask for any you cannot find. For a bare address with no source in the repository, fetch its verified ABI from Sourcify; if it is a proxy, read its EIP-1967 implementation slot (`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc`) with the RPC access already configured and fetch the implementation's ABI, keeping the proxy's address. If that fails, ask for an ABI file or, for a proxy, the implementation address. Never ask for an RPC URL or any API key. When the user names a well-known contract, such as a token, and nothing in the repository gives its address, take the address for that network from the issuer's own deployment list for that chain, such as the token issuer's published contract addresses, or ask the user for the exact address. Do not rely on an address you remember, or on verified source with a matching name or symbol: lookalike and bridged tokens have both. Use verified source only for the ABI, and show the address and where it came from in the proposal so the user can check it.
 4. **Patterns.** If the user asked for one specific monitor, such as an alert on transfers above an amount, write exactly that monitor and skip the walk; list the catalog patterns that apply under what is not covered in step 5, as an offer. Otherwise walk every row of `patterns.md` beside this file against the source and ABI for each contract.
-5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity, or the severity the user named (informational is `INFO`). Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, and that monitors only see emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
+5. **Propose.** Show the proposed monitors as a table: name, contract, events or functions, condition, severity, why. Use each pattern's default severity, or the severity the user named (informational is `INFO`). Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, that monitors see only emitted events and, where you propose `functions`, transactions sent straight to the contract, and that a `functions` monitor misses the same call made through a Safe, timelock, router or multicall. Ask for every threshold a check needs; without an answer, leave the check out.
 6. **Channels.** Run `lookout channel list`. If the user named one channel for all alerts and it is listed, use it; otherwise ask which channel each severity goes to. The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
 7. **Write** the new monitors into `lookout.yaml` (shape below).
 8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. This skill only adds monitors and updates the ones the user asked about: the plan you show must contain no `- delete`. If the user asks to remove or rename a monitor, hand over to the `lookout-tune` skill, which does both from a private file. If the output says `does not fit the team's monitor limit`, report the limit and stop.
@@ -36,12 +36,13 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 - Names are unique within the team and identify the monitor in later changes. Make the name say what the monitor is for; if the user gave an owner or prefix for names, start with it.
 - Never edit `team` or `revision`.
 - Take event fragments from the repository's ABI, written as `event Name(type indexed name, ...)` with the ABI's parameter names, because conditions refer to them. Use `patterns.md` only to know what to look for.
+- Monitor an event whenever the function emits one. Use `functions` only for a function that emits no event of its own, or with `transaction: { status: failure }` for calls that revert; take the fragment from the ABI as `function name(type name, ...)`.
 - Never claim the contract is safe or fully covered, or that Lookout responds automatically.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
 
 ## Monitor shape
 
-`expression` is a condition over the event's parameter names, or `null` to match every event. It compares raw on-chain integers, so an amount the user gives in whole tokens is multiplied by 10 to the token's decimals: 2,000,000,000 of a 6-decimal token such as USDC is `value >= 2000000000000000`. Read the decimals from `decimals()` at the monitor's address on its network, using the RPC access already configured, or from the contract's source in the repository or its verified deployed source; if none of these is available, ask the user. Never assume a token's decimals. Show the conversion in the proposal.
+`expression` is a condition over the parameter names of the listed events and functions, or `null` to match every one. A monitor needs at least one of `events`, `functions` and `transaction`; `lookout schema` describes each. It compares raw on-chain integers, so an amount the user gives in whole tokens is multiplied by 10 to the token's decimals: 2,000,000,000 of a 6-decimal token such as USDC is `value >= 2000000000000000`. Read the decimals from `decimals()` at the monitor's address on its network, using the RPC access already configured, or from the contract's source in the repository or its verified deployed source; if none of these is available, ask the user. Never assume a token's decimals. Show the conversion in the proposal.
 
 ```yaml
   - name: Token mint
@@ -50,6 +51,15 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
     events:
       - event Transfer(address indexed from, address indexed to, uint256 value)
     expression: from == 0x0000000000000000000000000000000000000000
+    severity: HIGH
+    channels: [<channel from step 6>]
+    enabled: true
+  - name: Vault sweep called directly
+    network: ethereum_mainnet
+    address: "<address found in the repository>"
+    functions:
+      - function sweep(address token, address to, uint256 amount)
+    expression: null
     severity: HIGH
     channels: [<channel from step 6>]
     enabled: true
@@ -62,4 +72,5 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 | "The user asked for monitoring, so applying is implied." | End with the plan output and the question, and wait for a yes. |
 | "I am unsure of the condition syntax, so I will skip the mint monitor." | Write the zero-address monitor as above. Only a threshold check needs the user. |
 | "The user also wants the old monitor gone, so I will prune it in the same apply." | Apply the additions without `--prune`, then remove it with the `lookout-tune` skill. |
+| "This privileged function has no event, so it cannot be monitored." | Write a `functions` monitor and say that it sees direct calls only. |
 | "An upgrade is dangerous, so it is CRITICAL." | Use the catalog default. CRITICAL means something is wrong now; a planned upgrade is not. |

@@ -66,7 +66,8 @@ test("alerts with none says so", async () => {
 test("schema prints every check and its parameters from the server", async () => {
   assert.equal(await ctx.lookout("schema"), 0, ctx.err());
   for (const w of ["frequency", "window_seconds", "rate_limit", "direction", "supply_change", "oracle_change", "depeg", "ethereum_mainnet", "discord",
-    "name", "network", "address", "events", "expression", "check", "severity", "channels", "enabled"]) assert.ok(ctx.out().includes(w), w);
+    "name", "network", "address", "events", "expression", "check", "severity", "channels", "enabled",
+    "addresses", "functions", "transaction ", "eoa_approval", "never a call made through a Safe"]) assert.ok(ctx.out().includes(w), w);
 });
 
 test("schema output is built from the server response", async () => {

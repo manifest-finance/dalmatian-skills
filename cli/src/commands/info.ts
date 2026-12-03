@@ -29,7 +29,7 @@ export async function alerts(io: Io, args: string[], json: boolean): Promise<voi
 export async function schema(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
   const s = await api<{ version: number; fields: Record<string, string>; networks: string[]; severities: string[]; channel_types: string[]; checks: Record<string, Record<string, string>> }>(io, "GET", "/v1/schema");
-  emit(io, json, s, () => ["lookout.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(11)}${v}`),
+  emit(io, json, s, () => ["lookout.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(12)}${v}`),
     "", `networks: ${s.networks.join(", ")}`, `severities: ${s.severities.join(", ")}`, `channel types: ${s.channel_types.join(", ")}`,
     "", "checks (set as check: { type: <name>, ... }):",
     ...Object.entries(s.checks).flatMap(([name, params]) => [`  ${name}`, ...Object.entries(params).map(([p, d]) => `    ${p.padEnd(16)}${d}`)])].join("\n"));

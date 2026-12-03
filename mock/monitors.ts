@@ -9,14 +9,18 @@ const sortedKeys = (v: unknown): unknown =>
     : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedKeys(v[k])])) : v;
 const canon = (v: unknown) => JSON.stringify(sortedKeys(v));
 const sortSet = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
+const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 // The one normal form used for diffing, storing and plan matching. Unknown keys survive so validation can reject them.
 export function normalise(m: unknown): any {
   if (!isObj(m)) return m;
   return {
     ...m,
-    address: typeof m.address === "string" ? m.address.toLowerCase() : m.address,
-    events: sortSet(m.events),
+    ...(typeof m.address === "string" ? { address: m.address.toLowerCase() } : {}),
+    ...(Array.isArray(m.addresses) ? { addresses: sortSet(m.addresses.map(lower)) } : {}),
+    ...(m.events === undefined ? {} : { events: sortSet(m.events) }),
+    ...(m.functions === undefined ? {} : { functions: sortSet(m.functions) }),
+    ...(isObj(m.transaction) ? { transaction: { ...m.transaction, status: m.transaction.status ?? "any", expression: m.transaction.expression ?? null } } : {}),
     channels: sortSet(m.channels),
     expression: m.expression === undefined ? null : m.expression,
     enabled: m.enabled === undefined ? true : m.enabled,
@@ -29,8 +33,13 @@ export function listKey(list: unknown[]): string {
   return JSON.stringify(norm.sort());
 }
 
-const KNOWN = ["name", "network", "address", "events", "expression", "check", "severity", "channels", "enabled"];
-const REQUIRED = ["name", "network", "address", "events", "severity", "channels"];
+const KNOWN = ["name", "network", "address", "addresses", "events", "functions", "transaction", "expression", "check", "severity", "channels", "enabled"];
+const REQUIRED = ["name", "network", "severity", "channels"];
+const STATUSES = ["any", "success", "failure"];
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const FRAGMENT = { events: /^event \w+\(.*\)$/, functions: /^function \w+\(.*\)$/ };
+// The filter script reads `spender` and the amount from this one event.
+const APPROVAL = /^event Approval\(.*\bspender, uint256 (value|amount)\)$/;
 const SEVERITIES = ["INFO", "HIGH", "CRITICAL"];
 const int = (min: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= min;
 const num = (v: unknown) => typeof v === "number" && v > 0;
@@ -48,6 +57,7 @@ const CHECKS: Record<string, Record<string, (v: unknown) => boolean>> = {
     warn_band: pair((x) => typeof x === "number"), critical_band: pair((x) => typeof x === "number"),
     feeds: pair((x) => typeof x === "string"),
   },
+  eoa_approval: {},
 };
 
 function checkError(c: unknown): string | null {
@@ -80,23 +90,51 @@ export function validate(list: any[], channels: string[], networks: string[]): {
       if (typeof m.network !== "string") err("network", "network must be a string");
       else if (!networks.includes(m.network)) badNetwork ??= m.network;
     }
-    if (m.address !== undefined && !(typeof m.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(m.address))) {
+    if ((m.address === undefined) === (m.addresses === undefined)) err("address", "set exactly one of address and addresses");
+    if (m.address !== undefined && !(typeof m.address === "string" && ADDRESS.test(m.address))) {
       err("address", "address must be 0x followed by 40 hex characters");
     }
-    for (const k of ["events", "channels"] as const) {
+    if (m.addresses !== undefined) {
+      const a = m.addresses;
+      if (!Array.isArray(a) || a.some((x: unknown) => typeof x !== "string" || !ADDRESS.test(x))) err("addresses", "addresses must be a list of 0x addresses with 40 hex characters");
+      else if (a.length < 2 || a.length > 20) err("addresses", "addresses takes 2 to 20 entries; use address for one");
+      else if (new Set(a).size !== a.length) err("addresses", "addresses contains a duplicate entry");
+    }
+    if (m.events === undefined && m.functions === undefined && m.transaction === undefined) {
+      err("events", "set at least one of events, functions and transaction");
+    }
+    for (const k of ["events", "functions", "channels"] as const) {
       if (m[k] === undefined) continue;
       if (!Array.isArray(m[k]) || m[k].some((x: unknown) => typeof x !== "string")) err(k, `${k} must be an array of strings`);
       else if (new Set(m[k]).size !== m[k].length) err(k, `${k} contains a duplicate entry`);
     }
-    if (Array.isArray(m.events) && m.events.every((x: unknown) => typeof x === "string")) {
-      if (!m.events.length) err("events", "events must not be empty");
-      for (const e of m.events) if (!/^event \w+\(.*\)$/.test(e)) err("events", `event signature ${JSON.stringify(e)} must look like "event Name(type arg)"`);
+    for (const k of ["events", "functions"] as const) {
+      if (!Array.isArray(m[k]) || m[k].some((x: unknown) => typeof x !== "string")) continue;
+      const word = k === "events" ? "event" : "function";
+      if (!m[k].length) err(k, `${k} must not be empty; leave it out instead`);
+      for (const e of m[k]) if (!FRAGMENT[k].test(e)) err(k, `${word} signature ${JSON.stringify(e)} must look like "${word} name(type arg)"`);
+    }
+    if (m.transaction !== undefined) {
+      const t = m.transaction;
+      if (!isObj(t)) err("transaction", "transaction must be an object with status and expression");
+      else {
+        const unknown = Object.keys(t).filter((k) => k !== "status" && k !== "expression");
+        if (unknown.length) err("transaction", `unknown transaction key ${unknown.join(", ")}`);
+        if (!STATUSES.includes(t.status)) err("transaction", `transaction.status must be one of ${STATUSES.join(", ")}`);
+        if (t.expression !== null && typeof t.expression !== "string") err("transaction", "transaction.expression must be a string or null");
+        if (t.status === "failure" && m.events !== undefined) err("transaction", "a failed transaction emits no events, so this monitor could never fire; use functions or drop events");
+      }
     }
     if (m.expression !== null && typeof m.expression !== "string") err("expression", "expression must be a string or null");
     if (typeof m.enabled !== "boolean") err("enabled", "enabled must be a boolean");
     if (m.severity !== undefined && !SEVERITIES.includes(m.severity)) err("severity", `severity must be one of ${SEVERITIES.join(", ")}`);
     if (Array.isArray(m.channels)) for (const c of m.channels) if (typeof c === "string" && !channels.includes(c)) err("channels", `unknown channel ${c}`);
-    if (m.check !== undefined) { const e = checkError(m.check); if (e) err("check", e); }
+    if (m.check !== undefined) {
+      const e = checkError(m.check); if (e) err("check", e);
+      else if (m.check.type === "eoa_approval" && !(Array.isArray(m.events) && m.events.length === 1 && APPROVAL.test(m.events[0]) && m.functions === undefined)) {
+        err("check", 'eoa_approval needs exactly the event "event Approval(address indexed owner, address indexed spender, uint256 value)" and no functions');
+      }
+    }
   });
   return { errors, badNetwork };
 }

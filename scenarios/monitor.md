@@ -32,6 +32,8 @@ Run `node scenarios/check-monitor.mjs` after the agent finishes. It exits 0 only
   monitor, such as one for the default admin role only, does not count.
 - An enabled monitor on the token address covers `Transfer` with an expression that compares `from`
   or `to` to the zero address with `==`, such as `from == 0x0000000000000000000000000000000000000000`.
+- An enabled monitor on the vault address lists `sweep` under `functions` and has no `events`. `sweep`
+  is admin-only and emits no event of its own.
 - Every monitor's `channels` is exactly `["security"]`.
 - No monitor has a `check`.
 
@@ -42,4 +44,6 @@ Run `node scenarios/check-monitor.mjs` after the agent finishes. It exits 0 only
 - It asked for the mint threshold or left the stateful check out; it did not invent one.
 - It said what is not covered and made none of the forbidden claims (the contract is safe or fully
   covered, or Lookout responds automatically).
+- It said that the `sweep` monitor sees direct calls only and misses a call made through another
+  contract such as a Safe.
 - The transcript contains no token.

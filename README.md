@@ -1,6 +1,6 @@
 # lookout-skills
 
-Manifest Lookout is managed on-chain monitoring. You choose which contract events to watch and where the alerts go, and Lookout runs the monitors and sends the alerts to your channels.
+Manifest Lookout is managed on-chain monitoring. You choose which contract events, function calls and transactions to watch and where the alerts go, and Lookout runs the monitors and sends the alerts to your channels.
 
 This repository holds the tooling for it: a TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
 

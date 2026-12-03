@@ -293,3 +293,62 @@ test("alerts filter by monitor and since, newest first", async () => {
   assert.deepEqual(await ids("?since=7d"), ["3", "2", "1", "4"]);
   assert.equal((await call("GET", "/v1/teams/acme/alerts?since=soon", `${T}/alerts`)).status, 422);
 });
+
+const FN = "function sweep(address token, uint256 amount)";
+const APPROVAL = "event Approval(address indexed owner, address indexed spender, uint256 value)";
+const A2 = "0x0000000000000000000000000000000000000002", A3 = "0x00000000000000000000000000000000000000Ab";
+const errs = async (m: Record<string, unknown>) => {
+  const p = await plan(0, [m]);
+  return p.status === 200 ? [] : p.body.error.details.errors.map((e: { field: string }) => e.field);
+};
+
+test("functions, transaction and addresses are accepted and stored in normal form", async () => {
+  const m = { ...omit(M("Sweep"), ["events", "address"]), addresses: [A3, A2], functions: [FN], transaction: { status: "failure" } };
+  const p = await plan(0, [m]);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  await apply(0, p.body.plan_id, [m]);
+  const stored = acme().monitors[0];
+  assert.deepEqual(stored.addresses, [A2, A3.toLowerCase()]);
+  assert.deepEqual(stored.transaction, { status: "failure", expression: null });
+  assert.equal(stored.events, undefined);
+  assert.equal((await plan(1, [{ ...m, addresses: [A2, A3] }])).body.changes.length, 0);
+});
+
+test("a transaction-only monitor is accepted", async () => {
+  assert.deepEqual(await errs({ ...omit(M("Big value"), ["events"]), transaction: { status: "success", expression: "value > 0" } }), []);
+});
+
+test("match combinations the engine could never fire on are rejected", async () => {
+  const base = omit(M("X"), ["events"]);
+  assert.deepEqual(await errs(base), ["events"]);
+  assert.deepEqual(await errs({ ...M("X"), transaction: { status: "failure", expression: null } }), ["transaction"]);
+  assert.deepEqual(await errs({ ...base, transaction: { status: "reverted", expression: null } }), ["transaction"]);
+  assert.deepEqual(await errs({ ...base, transaction: { status: "any", expression: null, gas: 1 } }), ["transaction"]);
+  assert.deepEqual(await errs({ ...base, functions: ["sweep(address,uint256)"] }), ["functions"]);
+  assert.deepEqual(await errs({ ...base, functions: [] }), ["functions"]);
+});
+
+test("address and addresses are exclusive and addresses is bounded", async () => {
+  const noAddr = omit(M("X"), ["address"]);
+  assert.deepEqual(await errs({ ...M("X"), addresses: [A2, A3] }), ["address"]);
+  assert.deepEqual(await errs(noAddr), ["address"]);
+  assert.deepEqual(await errs({ ...noAddr, addresses: [A2] }), ["addresses"]);
+  assert.deepEqual(await errs({ ...noAddr, addresses: [A2, A2.toUpperCase().replace("0X", "0x")] }), ["addresses"]);
+  assert.deepEqual(await errs({ ...noAddr, addresses: [A2, "0x12"] }), ["addresses"]);
+  const many = Array.from({ length: 21 }, (_, i) => "0x" + (i + 16).toString(16).padStart(40, "0"));
+  assert.deepEqual(await errs({ ...noAddr, addresses: many }), ["addresses"]);
+  assert.deepEqual(await errs({ ...noAddr, addresses: many.slice(1) }), []);
+});
+
+test("a monitor over several addresses counts once against the limit", async () => {
+  acme().limit = 1;
+  assert.deepEqual(await errs({ ...omit(M("Many"), ["address"]), addresses: [A2, A3] }), []);
+});
+
+test("eoa_approval needs the Approval event alone", async () => {
+  const check = { type: "eoa_approval" };
+  assert.deepEqual(await errs({ ...M("Approvals", { events: [APPROVAL] }), check }), []);
+  assert.deepEqual(await errs({ ...M("Approvals"), check }), ["check"]);
+  assert.deepEqual(await errs({ ...M("Approvals", { events: [APPROVAL], functions: [FN] }), check }), ["check"]);
+  assert.deepEqual(await errs({ ...M("Approvals", { events: [APPROVAL] }), check: { ...check, threshold: 1 } }), ["check"]);
+});
