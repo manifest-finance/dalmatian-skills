@@ -36,7 +36,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 - Names are unique within the team and identify the monitor in later changes. Make the name say what the monitor is for; if the user gave an owner or prefix for names, start with it.
 - Never edit `team` or `revision`.
 - Take event fragments from the repository's ABI, written as `event Name(type indexed name, ...)` with the ABI's parameter names, because conditions refer to them. Use `patterns.md` only to know what to look for.
-- Monitor an event whenever the function emits one. Use `functions` only for a function that emits no event of its own, or with `transaction: { status: failure }` for calls that revert; take the fragment from the ABI as `function name(type name, ...)`.
+- Monitor an event whenever the function emits one. Use `functions` only for a function that emits no event of its own; take the fragment from the ABI as `function name(type name, ...)`. Set `transaction.status` only to a value `lookout schema` offers for that kind of monitor. Where it does not offer `failure`, do not propose a monitor for reverted calls; list it under what is not covered.
 - Never claim the contract is safe or fully covered, or that Lookout responds automatically.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
 
