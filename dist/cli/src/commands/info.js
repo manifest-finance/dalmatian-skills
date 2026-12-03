@@ -1,0 +1,30 @@
+import { parseArgs } from "node:util";
+import { api } from "../api.js";
+import { emit } from "../output.js";
+import { TEAM_OPTS, teamPath } from "../team.js";
+const table = (rows) => {
+    const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    return rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");
+};
+export async function status(io, args, json) {
+    const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
+    const r = await api(io, "GET", `${await teamPath(io, values)}/status`);
+    emit(io, json, r, () => !r.monitors.length ? "no monitors" : table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
+        ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]));
+}
+export async function alerts(io, args, json) {
+    const { values } = parseArgs({ args, options: { ...TEAM_OPTS, monitor: { type: "string" }, since: { type: "string" } }, allowPositionals: false });
+    const q = new URLSearchParams({ since: values.since ?? "24h" });
+    if (values.monitor)
+        q.set("monitor", values.monitor);
+    const r = await api(io, "GET", `${await teamPath(io, values)}/alerts?${q}`);
+    emit(io, json, r, () => !r.alerts.length ? "no alerts" : table(r.alerts.map((a) => [a.at, a.severity, a.monitor, a.summary, a.tx_hash])));
+}
+export async function schema(io, args, json) {
+    parseArgs({ args, options: {}, allowPositionals: false });
+    const s = await api(io, "GET", "/v1/schema");
+    emit(io, json, s, () => ["lookout.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(11)}${v}`),
+        "", `networks: ${s.networks.join(", ")}`, `severities: ${s.severities.join(", ")}`, `channel types: ${s.channel_types.join(", ")}`,
+        "", "checks (set as check: { type: <name>, ... }):",
+        ...Object.entries(s.checks).flatMap(([name, params]) => [`  ${name}`, ...Object.entries(params).map(([p, d]) => `    ${p.padEnd(16)}${d}`)])].join("\n"));
+}

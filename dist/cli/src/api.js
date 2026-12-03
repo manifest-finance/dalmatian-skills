@@ -1,0 +1,176 @@
+import { EXIT, LookoutError } from "./errors.js";
+import { clearCredentials, readCredentials, writeCredentials } from "./config.js";
+export const baseUrl = (io) => {
+    const u = io.env.LOOKOUT_API_URL;
+    if (!u)
+        throw new LookoutError("usage", "LOOKOUT_API_URL is not set");
+    // The bearer token and channel secrets go to this URL, so the identity-provider rule applies.
+    if (!endpointOk(u))
+        throw new LookoutError("usage", "LOOKOUT_API_URL must be https, or plain http only on a loopback address such as 127.0.0.1");
+    return u.replace(/\/+$/, "");
+};
+/**
+ * The OAuth client id the device flow and refresh send. The identity provider
+ * issues it, and RFC 8414 discovery has no field for it, so it is configured.
+ */
+export const clientId = (io) => {
+    const id = io.env.LOOKOUT_CLIENT_ID;
+    if (!id) {
+        throw new LookoutError("usage", "LOOKOUT_CLIENT_ID is not set; use the client id of the identity provider named by "
+            + `${io.env.LOOKOUT_API_URL ? io.env.LOOKOUT_API_URL.replace(/\/+$/, "") : "the API"}/.well-known/oauth-authorization-server (the local mock accepts lookout-cli)`);
+    }
+    return id;
+};
+/** For people and for agents, whose shell cannot show the code while plain `lookout login` waits. */
+export const LOGIN_HINT = "run: lookout login (agents: lookout login --start, then lookout login --wait)";
+/** Was this stored URL recorded for the API the environment points at? Compares origins. */
+export const sameApi = (io, stored) => {
+    const base = baseUrl(io);
+    try {
+        return new URL(stored).origin === new URL(base).origin;
+    }
+    catch {
+        return false;
+    }
+};
+async function send(io, url, init) {
+    try {
+        // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
+        const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(io.timeoutMs ?? 30000) });
+        return { status: res.status, text: await res.text() };
+    }
+    catch (e) {
+        throw new LookoutError("unavailable", `cannot reach the API: ${e.name === "TimeoutError" ? "request timed out" : "network error"}`);
+    }
+}
+const parse = (text) => {
+    try {
+        return JSON.parse(text);
+    }
+    catch {
+        return undefined;
+    }
+};
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]", "::1"];
+/** An identity-provider endpoint must be https, or plain http only on loopback (local mock). */
+export function endpointOk(u) {
+    if (typeof u !== "string")
+        return false;
+    try {
+        const x = new URL(u);
+        return x.protocol === "https:" || (x.protocol === "http:" && LOOPBACK.includes(x.hostname));
+    }
+    catch {
+        return false;
+    }
+}
+/** Read the identity provider's endpoints from the API's discovery document. */
+export async function discover(io) {
+    const r = await send(io, baseUrl(io) + "/.well-known/oauth-authorization-server", { method: "GET" });
+    const d = parse(r.text);
+    if (r.status !== 200 || !d || typeof d !== "object")
+        throw new LookoutError("unavailable", `the API returned HTTP ${r.status} for its discovery document`);
+    if (!endpointOk(d.device_authorization_endpoint) || !endpointOk(d.token_endpoint)) {
+        throw new LookoutError("unavailable", "the discovery document has a missing or insecure endpoint");
+    }
+    return { device_authorization_endpoint: d.device_authorization_endpoint, token_endpoint: d.token_endpoint };
+}
+/** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
+export async function oauthPost(io, endpoint, form) {
+    if (!endpointOk(endpoint))
+        throw new LookoutError("unavailable", "refusing an insecure or malformed identity-provider endpoint");
+    const r = await send(io, endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(form),
+    });
+    const body = parse(r.text);
+    if (body === null || typeof body !== "object")
+        throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with an unreadable body`);
+    return { status: r.status, body };
+}
+async function request(io, method, path, token, opts) {
+    const r = await send(io, baseUrl(io) + path, {
+        method,
+        headers: {
+            ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+            ...opts.headers,
+            authorization: `Bearer ${token}`,
+        },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    if (r.status >= 200 && r.status < 300) {
+        if (r.status === 204 || r.text.trim() === "")
+            return undefined;
+        const ok = parse(r.text);
+        if (ok === undefined)
+            throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+        return ok;
+    }
+    const body = parse(r.text);
+    if (body === undefined)
+        throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+    const e = body?.error;
+    if (!e || typeof e.code !== "string" || !Object.hasOwn(EXIT, e.code)) {
+        throw new LookoutError("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
+    }
+    throw new LookoutError(e.code, typeof e.message === "string" ? e.message : "", e.details);
+}
+/** Credentials written before the client id was configurable were issued to this id. */
+const LEGACY_CLIENT_ID = "lookout-cli";
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
+export async function api(io, method, path, opts = {}) {
+    baseUrl(io); // fail early on a missing or insecure LOOKOUT_API_URL
+    const envToken = io.env.LOOKOUT_TOKEN;
+    if (envToken) {
+        try {
+            return await request(io, method, path, envToken, opts);
+        }
+        catch (e) {
+            // The variable wins over stored credentials, so `lookout login` cannot repair this.
+            if (e instanceof LookoutError && e.code === "unauthorized")
+                throw new LookoutError("unauthorized", "the API rejected LOOKOUT_TOKEN; replace it, or unset it to use lookout login");
+            throw e;
+        }
+    }
+    const creds = readCredentials(io);
+    if (!creds)
+        throw new LookoutError("unauthorized", NOT_SIGNED_IN);
+    if (!sameApi(io, creds.api_url))
+        throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
+    try {
+        return await request(io, method, path, creds.access_token, opts);
+    }
+    catch (e) {
+        if (!(e instanceof LookoutError) || e.code !== "unauthorized")
+            throw e;
+    }
+    const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
+    if (!creds.refresh_token)
+        throw fail(); // the provider issued none at login
+    // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
+    const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID });
+    const t = r.body;
+    if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) {
+        // Another lookout process may have spent this refresh token first; its session is used, not cleared.
+        const now = readCredentials(io);
+        if (!now || now.refresh_token === creds.refresh_token || !sameApi(io, now.api_url))
+            throw fail();
+        return request(io, method, path, now.access_token, opts);
+    }
+    if (r.status !== 200 || typeof t.access_token !== "string") {
+        throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
+    }
+    // A provider that does not rotate refresh tokens sends no new one; the current one stays valid (RFC 6749, section 6).
+    const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, client_id: creds.client_id, access_token: t.access_token,
+        refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : creds.refresh_token };
+    writeCredentials(io, fresh);
+    try {
+        return await request(io, method, path, fresh.access_token, opts);
+    }
+    catch (e) {
+        if (e instanceof LookoutError && e.code === "unauthorized")
+            throw fail();
+        throw e;
+    }
+}

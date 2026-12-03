@@ -17,8 +17,8 @@
     "lookout": "dist/cli/src/bin.js"
   },
   "scripts": {
-    "prepare": "npm run build",
     "build": "tsc -p tsconfig.json",
+    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run build && git status --porcelain -- dist/cli/src | (! grep .)",
     "test": "npm run build && node --test \"dist/**/*.test.js\"",
     "mock": "npm run build && node dist/mock/bin.js"
   },

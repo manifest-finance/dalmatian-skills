@@ -1,2 +1,7 @@
 node_modules
-dist
+# dist/cli/src is committed so `npm install -g github:...` needs no build step.
+# Everything else under dist (tests, the mock) is build output only.
+dist/*
+!dist/cli/
+dist/cli/*
+!dist/cli/src/

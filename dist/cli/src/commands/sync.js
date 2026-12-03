@@ -1,0 +1,103 @@
+import { parseArgs } from "node:util";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { LookoutError } from "../errors.js";
+import { api, baseUrl, sameApi } from "../api.js";
+import { readPrivate, removePrivate, writePrivate } from "../config.js";
+import { diff, digest, filePath, readFile, writeFile } from "../file.js";
+import { emit } from "../output.js";
+import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
+const line = (c) => c.action === "create" ? `+ create ${c.name}` : c.action === "delete" ? `- delete ${c.name}`
+    : `~ update ${c.name} (${(c.fields ?? []).join(", ")})`;
+/** Human-mode rewrites of server errors; `--json` keeps the server's message unchanged. */
+async function guarded(json, fn) {
+    try {
+        return await fn();
+    }
+    catch (e) {
+        if (json || !(e instanceof LookoutError))
+            throw e;
+        if (e.code === "stale_revision")
+            throw new LookoutError(e.code, `${e.message}; run: lookout pull`, e.details);
+        const errs = e.details?.errors;
+        if (e.code === "validation_failed" && Array.isArray(errs) && errs.length) {
+            throw new LookoutError(e.code, errs.map((x) => [x.monitor, x.field, x.message].filter((s) => s).join(": ")).join("\n"), e.details);
+        }
+        throw e;
+    }
+}
+/** Per-file state in the config directory, keyed by the file's real path so a symlink shares it. */
+function stateName(kind, path) {
+    return `${kind}/${createHash("sha256").update(realpathSync(path)).digest("hex")}.json`;
+}
+/** Records what pull or apply wrote, so a later pull can tell a stale file from one with local edits. */
+const recordSynced = (io, path, monitors) => writePrivate(io, stateName("synced", path), JSON.stringify({ monitors: digest(monitors) }));
+const unedited = (io, path, f) => readPrivate(io, stateName("synced", path))?.monitors === digest(f.monitors);
+function needFile(path) {
+    const f = readFile(path);
+    if (!f)
+        throw new LookoutError("usage", `${path} does not exist; run: lookout pull`);
+    // plan and apply send the revision as the base of the change; pull does not need it and rewrites it.
+    if (!Number.isInteger(f.revision) || f.revision < 0)
+        throw new LookoutError("validation_failed", `${path}: revision must be the integer written by lookout pull`);
+    return f;
+}
+export async function pull(io, args, json) {
+    const { values } = parseArgs({ args, options: { ...TEAM_OPTS, force: { type: "boolean" } }, allowPositionals: false });
+    const path = filePath(io, values.file);
+    const local = readFile(path);
+    const slug = await resolveTeam(io, values.team, local?.team);
+    const remote = await api(io, "GET", `${teamBase(slug)}/monitors`);
+    const changes = local ? diff(local.monitors, remote.monitors) : [];
+    // A file unchanged since the last pull or apply is only stale: refresh it. Without a record, assume local edits.
+    if (changes.length && !values.force && !unedited(io, path, local)) {
+        throw new LookoutError("local_changes", `${path} differs from the server; use --force to overwrite it:\n${changes.map(line).join("\n")}`, { changes });
+    }
+    writeFile(path, { team: remote.team, revision: remote.revision, monitors: remote.monitors });
+    recordSynced(io, path, remote.monitors);
+    const updated = local ? diff(remote.monitors, local.monitors) : []; // what this pull changed in the file
+    const summary = { team: remote.team, revision: remote.revision, monitors: remote.monitors.length, up_to_date: !!local && !updated.length, changes: updated };
+    const message = () => {
+        if (!local)
+            return `wrote ${path} (revision ${remote.revision}, ${remote.monitors.length} monitors)`;
+        if (!updated.length)
+            return "up to date";
+        return `updated ${path} to revision ${remote.revision}:\n${updated.map(line).join("\n")}`;
+    };
+    emit(io, json, summary, message);
+}
+export async function plan(io, args, json) {
+    const { values } = parseArgs({ args, options: { lookback: { type: "string" }, file: { type: "string" } }, allowPositionals: false });
+    const path = filePath(io, values.file);
+    const f = needFile(path);
+    const lookback = values.lookback ?? "30d";
+    const r = await guarded(json, () => api(io, "POST", `${teamBase(f.team)}/plan`, { body: { base_revision: f.revision, monitors: f.monitors, lookback } }));
+    writePrivate(io, stateName("plans", path), JSON.stringify({ plan_id: r.plan_id, api_url: baseUrl(io) }));
+    const next = () => {
+        if (!r.changes.length)
+            return "nothing to apply";
+        if (!r.fits)
+            return "does not fit the team's monitor limit";
+        const file = values.file ? ` --file ${values.file}` : "";
+        const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
+        return `ready; run: lookout apply${file}${prune}`;
+    };
+    emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
+        ...r.backtest.map((b) => b.supported && b.matches !== null ? `${b.name}: would have fired ${b.matches} times in ${lookback}` : `${b.name}: backtest not available`),
+        `monitors: ${r.usage.monitors.current} -> ${r.usage.monitors.after} of ${r.usage.monitors.limit ?? "unlimited"}`,
+        next()].join("\n"));
+}
+export async function apply(io, args, json) {
+    const { values } = parseArgs({ args, options: { prune: { type: "boolean" }, file: { type: "string" } }, allowPositionals: false });
+    const path = filePath(io, values.file);
+    const f = needFile(path);
+    const saved = readPrivate(io, stateName("plans", path));
+    if (!saved || typeof saved.plan_id !== "string" || typeof saved.api_url !== "string" || !sameApi(io, saved.api_url)) {
+        throw new LookoutError("plan_required", "no plan for this file against this API; run: lookout plan");
+    }
+    const r = await guarded(json, () => api(io, "PUT", `${teamBase(f.team)}/monitors`, { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }));
+    writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
+    recordSynced(io, path, f.monitors);
+    removePrivate(io, stateName("plans", path));
+    emit(io, json, { applied: true, revision: r.revision }, `applied; revision ${r.revision}`);
+}
