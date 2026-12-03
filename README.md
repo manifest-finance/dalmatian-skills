@@ -282,15 +282,16 @@ Claude Code:
 /plugin install lookout@manifest-lookout
 ```
 
-Codex and opencode: copy the three directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path:
+Codex and opencode: copy the three directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
 
 ```sh
-mkdir -p /path/to/your/repo/.agents/skills
-rm -rf /path/to/your/repo/.agents/skills/lookout-setup /path/to/your/repo/.agents/skills/lookout-monitor /path/to/your/repo/.agents/skills/lookout-tune
-cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune /path/to/your/repo/.agents/skills/
+REPO="/path/to/your/repo"
+mkdir -p "$REPO/.agents/skills"
+rm -rf "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune"
+cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune "$REPO/.agents/skills/"
 ```
 
-This touches only the three `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these three, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in `/path/to/your/repo`, not in the clone of this repository.
+This touches only the three `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these three, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
 Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
 
