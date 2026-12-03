@@ -233,7 +233,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `pull` | Write the server's monitors to `lookout.yaml` (`--team`, `--force`, `--file`). |
 | `plan` | Preview the changes in `lookout.yaml` and a backtest (`--lookback`, `--file`). |
 | `apply` | Apply the planned changes (`--prune` allows deletions, `--file`). |
-| `status` | Show each monitor's state (`active`, `paused` or `not_running`), alerts in the last 24 hours and last alert. A `not_running` monitor is enabled but the control plane rejected it or could not compile it; status prints `<name> is not running: <reason>` under the table. Fix what the reason names; applying the same definition again does not help. |
+| `status` | Show each monitor's state (`active`, `paused` or `not_running`), alerts in the last 24 hours and last alert. A `not_running` monitor is enabled but the control plane rejected it or could not compile it; status prints `<name> is not running: <reason>` under the table. Fix what the reason names; applying the same definition again does not help. The compile runs after `apply` returns, so `active` right after an apply means the server accepted the change, not that the engine runs it. |
 | `alerts` | List alerts, newest first (`--monitor <name>`, `--since <duration>`, default `24h`; durations look like `12h` or `7d`). |
 | `schema` | Show the `lookout.yaml` fields, networks, channel types and checks, as the server reports them. |
 | `channel list` | List the team's alert channels. |
