@@ -4,6 +4,8 @@ Walk every row for every contract. A row applies when the source or ABI shows wh
 
 Put a pattern's events on one contract into one monitor. Split only where the severity differs or the Notes ask for a second monitor. A privileged setter whose event an earlier row already monitors needs no second monitor. Treasury outflow and Burst of activity get their own monitors whenever they apply.
 
+When the same contract is deployed at several addresses, write one monitor with `addresses` (a list of 2 to 20, each in quotes as `address` is) in place of `address`; it counts as one monitor.
+
 | Pattern | Look for in source | Events | Default | Notes |
 | --- | --- | --- | --- | --- |
 | Proxy upgrade (UUPS, transparent, beacon) | `UUPSUpgradeable`, `_authorizeUpgrade`, `ERC1967Proxy`, `TransparentUpgradeableProxy`, `ProxyAdmin`, `UpgradeableBeacon`, `BeaconProxy` | `Upgraded`, `AdminChanged`, `BeaconUpgraded` | HIGH | |
@@ -15,6 +17,9 @@ Put a pattern's events on one contract into one monitor. Split only where the se
 | Timelock | `TimelockController`, `schedule`, `execute`, a timelock address in the deployments | `CallScheduled`, `CallExecuted`, `Cancelled`, `MinDelayChange` | INFO, HIGH for `MinDelayChange` | |
 | Price feed dependency | `AggregatorV3Interface`, `latestRoundData`, feed addresses in config | `AnswerUpdated` on the feed | HIGH | With `oracle_change`; ask for the percent and window. |
 | Treasury outflow | A treasury or multisig address in config or deployments | `Transfer` with `from` a named treasury | HIGH | Ask for the address and threshold. |
+| Privileged function with no event | A function behind `onlyOwner`, `onlyRole` or a `msg.sender` check whose body has no `emit` and that calls no internal function that emits | none; `functions` with the function's fragment | HIGH | Sees direct calls only; say so. Skip view functions and functions an earlier row covers by their event. |
+| Keeper or bot calls | Functions meant for a bot: `onlyKeeper`, `onlyBot`, `rebalance`, `harvest`, `poke` | none; `functions` with `transaction: { status: failure, expression: null }` | HIGH | Alerts when the bot's call reverts. Never add `events` to it. Only where `lookout schema` offers `failure` with `functions`; otherwise leave it out and say reverted calls are not covered. |
+| Approval to a plain account | An ERC-20 token of the project | `Approval` | HIGH | With `check: { type: eoa_approval }`; the monitor carries that one event and nothing else. Offer it; add it only if the user wants it. |
 | Burst of activity | Deposit, withdraw or bridge functions and their events | Deposit, withdraw or bridge events | INFO | With `frequency`; ask for window and threshold. |
 
 ## Conditions

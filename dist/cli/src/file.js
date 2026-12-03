@@ -59,15 +59,20 @@ export function writeFile(path, f) {
 const sortedKeys = (v) => Array.isArray(v) ? v.map(sortedKeys)
     : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedKeys(v[k])])) : v;
 const canon = (v) => JSON.stringify(sortedKeys(v));
-const sortSet = (v) => (Array.isArray(v) ? [...v].sort() : v);
+// Only a list of strings is sorted: sorting coerces entries to strings, which throws for {"toString": 1}. The server rejects the rest.
+const sortSet = (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v].sort() : v);
+const lower = (v) => (typeof v === "string" ? v.toLowerCase() : v);
 /** Same rules as the server's normal form; a test keeps the two equal. Unknown keys survive for the server to reject. */
 export function normalise(m) {
     if (!isObj(m))
         return m;
     return {
         ...m,
-        address: typeof m.address === "string" ? m.address.toLowerCase() : m.address,
-        events: sortSet(m.events),
+        ...(typeof m.address === "string" ? { address: m.address.toLowerCase() } : {}),
+        ...(Array.isArray(m.addresses) ? { addresses: sortSet(m.addresses.map(lower)) } : {}),
+        ...(m.events === undefined ? {} : { events: sortSet(m.events) }),
+        ...(m.functions === undefined ? {} : { functions: sortSet(m.functions) }),
+        ...(isObj(m.transaction) ? { transaction: { ...m.transaction, status: m.transaction.status ?? "any", expression: m.transaction.expression ?? null } } : {}),
         channels: sortSet(m.channels),
         expression: m.expression === undefined ? null : m.expression,
         enabled: m.enabled === undefined ? true : m.enabled,

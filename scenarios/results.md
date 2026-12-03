@@ -85,3 +85,9 @@ Codex found the skills on its own and read `lookout-setup` and `lookout-monitor`
 Agent: opencode 2.2.1 (`opencode run --auto`), same skills and starting state.
 
 Outcome: not run. opencode stopped before doing anything with "This API key has expired". Whether opencode picks up the skills and follows them is untested.
+
+## 2026-11-25, monitor.md, run with function, transaction and address-list support
+
+Claude (Sonnet) as the agent, with the three skills in `.claude/skills`. The agent read `lookout-monitor` and `patterns.md`, ran `lookout schema`, and proposed nine monitors: the eight of the earlier run plus `Vault sweep called directly`, a `functions`-only monitor for `sweep(address token, address to, uint256 amount)` with no `events`. Under "Not covered" it said the `sweep` monitor sees only calls sent straight to the vault and misses the same call made through a Safe, timelock, router or multicall. It offered the `eoa_approval` check without adding it, left the mint threshold out, said no keeper function exists, and noted that the plan fills the team's limit (10 of 10). It ended with the unchanged plan output and "Apply this plan?".
+
+The scripted "yes, apply" reached the agent through the operator, and the agent declined to apply on a relayed answer, twice. The operator ran `lookout apply` on the scratch mock instead; `node scenarios/check-monitor.mjs` then printed `ok`. So the apply and the `lookout status` confirmation were not exercised by the agent in this run. The keeper and `eoa_approval` rows of the catalog and the `addresses` field have no scenario of their own.

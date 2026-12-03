@@ -39,5 +39,11 @@ contract HarborVault is Initializable, UUPSUpgradeable, AccessControlUpgradeable
         feeBps = newFeeBps;
     }
 
+    /// Moves any token out of the vault. Emits no event of its own.
+    function sweep(address token, address to, uint256 amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        (bool ok,) = token.call(abi.encodeWithSignature("transfer(address,uint256)", to, amount));
+        require(ok, "sweep failed");
+    }
+
     function _authorizeUpgrade(address) internal override onlyRole(UPGRADER_ROLE) {}
 }

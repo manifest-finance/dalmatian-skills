@@ -11,9 +11,11 @@ export type Check =
   | { type: "supply_change"; percent: number; window_seconds: number; decimals: number }
   | { type: "oracle_change"; percent: number; window_seconds: number; decimals: number }
   | { type: "depeg"; pool: string; token0_decimals: number; token1_decimals: number;
-      warn_band: [number, number]; critical_band: [number, number]; feeds: [string, string] };
+      warn_band: [number, number]; critical_band: [number, number]; feeds: [string, string] }
+  | { type: "eoa_approval" };
 export interface Monitor {
-  name: string; network: string; address: string; events: string[];
+  name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
+  transaction?: { status: "any" | "success" | "failure"; expression: string | null };
   expression: string | null; check?: Check; severity: Severity;
   channels: string[]; enabled: boolean;
 }
@@ -55,10 +57,13 @@ const SCHEMA = {
   fields: {
     name: "unique monitor name",
     network: "network to watch; see the networks below",
-    address: "contract address to watch",
-    events: "list of event signatures, such as \"event Upgraded(address indexed implementation)\"",
-    expression: "optional condition over the event's parameter names, such as \"from == 0x0000000000000000000000000000000000000000\", or null to match every event",
-    check: "optional check over time; see the checks below",
+    address: "contract address to watch; set exactly one of address and addresses",
+    addresses: "2 to 20 contract addresses that share the listed events and functions; counts as one monitor",
+    events: "list of event signatures, such as \"event Upgraded(address indexed implementation)\"; a monitor needs at least one of events, functions and transaction, and fires when the transaction condition holds and any listed event or function matches",
+    functions: "list of function signatures, such as \"function sweep(address token, address to, uint256 amount)\"; matches only a transaction sent straight to the contract, never a call made through a Safe, timelock, router or multicall",
+    transaction: 'optional { status, expression }; status is "any" (the only status available with functions or on its own: reverted transactions match too), or "success" with events only; expression is a condition over value, from, to, hash, gas_price, gas_limit, nonce and input, or null',
+    expression: "optional condition over the parameter names of the listed events and functions, such as \"from == 0x0000000000000000000000000000000000000000\", or null to match every one",
+    check: "optional check; see the checks below. eoa_approval takes no parameters and needs exactly the event \"event Approval(address indexed owner, address indexed spender, uint256 value)\": it alerts when the spender is an address with no code",
     severity: "INFO, HIGH or CRITICAL",
     channels: "names of the channels that receive alerts",
     enabled: "true to run the monitor, false to pause it",
@@ -95,6 +100,7 @@ const SCHEMA = {
       critical_band: "[low, high], price of token0 in token1",
       feeds: "[feed0, feed1], oracle feed addresses",
     },
+    eoa_approval: {},
   },
 };
 

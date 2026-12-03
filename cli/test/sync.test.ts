@@ -266,6 +266,10 @@ test("the CLI's normalise matches the server's", () => {
   const samples = [
     M("A"), M("B", { address: "0xABCDEFabcdef0123456789ABCDEFabcdef012345", events: ["event Z()", "event A()"], channels: ["b", "a"] }),
     (({ expression, enabled, ...r }) => r)(M("C")), M("D", { check: { type: "frequency", threshold: 1, window_seconds: 5 }, extra: 1 }),
+    (({ address, events, ...r }) => r)(M("E", { addresses: ["0xBB00000000000000000000000000000000000002", "0xaa00000000000000000000000000000000000001"],
+      functions: ["function z()", "function a()"], transaction: { status: "failure" } })),
+    M("F", { transaction: { expression: "value > 0" } }),
+    M("G", { functions: ["function b()", { toString: 1 }], addresses: ["0xBB", 1] }),   // unsortable entries must not throw
   ];
   for (const m of samples) assert.deepEqual(normalise(m as any), serverNormalise(m));
 });
