@@ -100,6 +100,15 @@ test("stale revision is rejected on plan and apply with the current revision", a
   assert.equal(acme().monitors.length, 1); assert.equal(acme().revision, 1);
 });
 
+// The mock has no compile queue, so it never answers an unconfirmed trigger; the contract still documents one for clients.
+test("the contract documents apply's 500 internal, with or without the stored revision", () => {
+  const internal = (details?: object) => ({ error: { code: "internal", message: "trigger not confirmed", ...(details ? { details } : {}) } });
+  assert.doesNotThrow(() => assertMatchesContract("PUT", `${T}/monitors`, 500, internal()));
+  assert.doesNotThrow(() => assertMatchesContract("PUT", `${T}/monitors`, 500, internal({ current_revision: 3 })));
+  assert.throws(() => assertMatchesContract("PUT", `${T}/monitors`, 500, internal({ current_revision: -1 })));
+  assert.throws(() => assertMatchesContract("POST", `${T}/plan`, 500, internal()));
+});
+
 test("the stale check comes before plan_required, plan_required before validation", async () => {
   const stale = await apply(5, "made-up", [{ junk: true }]);
   assert.equal(stale.body.error.code, "stale_revision");
