@@ -186,6 +186,23 @@ test("the contract rejects undocumented shapes, statuses and routes", () => {
   assert.ok(documentedOperations().some((o) => o.method === "DELETE" && o.statuses.includes(204)));
 });
 
+// lookout-api sends status with an engine object (its ADR-0008); the mock sends none. Both must conform.
+test("the contract accepts status with or without engine health, and rejects a malformed engine", () => {
+  const S = "/v1/teams/{team}/status";
+  const monitors = [{ name: "A", enabled: true, state: "not_running", reason: "network ethereum_mainnet is not running", last_alert_at: null, alerts_24h: 0 }];
+  const network = { name: "ethereum_mainnet", state: "watching", last_block: 21345678, last_block_at: "2026-12-03T18:42:47Z", written_at: "2026-12-03T18:42:53Z", rules_version: "v7" };
+  const engine = { state: "live", stale_after_seconds: 180, networks: [network] };
+  assertMatchesContract("GET", S, 200, { revision: 1, monitors });
+  assertMatchesContract("GET", S, 200, { revision: 1, engine, monitors });
+  assertMatchesContract("GET", S, 200, {
+    revision: 1, monitors,
+    engine: { state: "unknown", stale_after_seconds: 180, networks: [{ ...network, state: "unknown", reason: "the engine has not reported its status", last_block: null, last_block_at: null, written_at: null, rules_version: null }] },
+  });
+  assert.throws(() => assertMatchesContract("GET", S, 200, { revision: 1, monitors, engine: { ...engine, state: "up" } }));
+  assert.throws(() => assertMatchesContract("GET", S, 200, { revision: 1, monitors, engine: { ...engine, extra: 1 } }));
+  assert.throws(() => assertMatchesContract("GET", S, 200, { revision: 1, monitors, engine: { state: "live", networks: [] } }));
+});
+
 test("seen records each response by method, template and status", async () => {
   await raw("GET", "/v1/teams/acme/channels"); await raw("GET", "/v1/me", { token: null });
   assert.ok(mock.seen.has("GET /v1/teams/{team}/channels 200"));
