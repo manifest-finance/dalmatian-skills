@@ -16,7 +16,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 5. **Propose.** Show the proposed monitors as a table: name, contract, events, condition, severity, why. Use each pattern's default severity, or the severity the user named (informational is `INFO`). Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, and that monitors only see emitted events. Ask for every threshold a check needs; without an answer, leave the check out.
 6. **Channels.** Run `lookout channel list`. If the user named one channel for all alerts and it is listed, use it; otherwise ask which channel each severity goes to. The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
 7. **Write** the new monitors into `lookout.yaml` (shape below).
-8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. If the output says `does not fit the team's monitor limit`, report the limit and stop.
+8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. This skill only adds monitors and updates the ones the user asked about: the plan you show must contain no `- delete`. If the user asks to remove or rename a monitor, hand over to the `lookout-tune` skill, which does both from a private file. If the output says `does not fit the team's monitor limit`, report the limit and stop.
 9. **Ask, then apply.** End your turn with a message that ends like this, every line of the plan output copied unchanged:
 
    ````text
@@ -26,7 +26,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
    Apply this plan?
    ````
 
-   Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Immediately before `lookout apply`, run `lookout plan` again with the same `--file`, if any: another session sharing this file and login can replace the pending plan. If it fails or any line differs from the plan the user approved, do not apply; show the new plan and ask again. Pass `--prune` only after naming each monitor it deletes and getting a yes for those.
+   Run `lookout apply` only after the user says yes to this plan in this conversation; the original request is not that yes. If you change the file after the plan, plan and ask again. Immediately before `lookout apply`, run `lookout plan` again with the same `--file`, if any: another session sharing this file and login can replace the pending plan. If it fails or any line differs from the plan the user approved, do not apply; show the new plan and ask again. Never pass `--prune`; if `apply` exits 14 (`prune_required`), the plan deletes a monitor, so stop and plan again.
 10. **Confirm** with `lookout status` that each new monitor is `active`, and report what was applied, each monitor's exact name, and what is not covered. Later requests find a monitor by that name.
 
 ## Rules
@@ -61,4 +61,5 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 | --- | --- |
 | "The user asked for monitoring, so applying is implied." | End with the plan output and the question, and wait for a yes. |
 | "I am unsure of the condition syntax, so I will skip the mint monitor." | Write the zero-address monitor as above. Only a threshold check needs the user. |
+| "The user also wants the old monitor gone, so I will prune it in the same apply." | Apply the additions without `--prune`, then remove it with the `lookout-tune` skill. |
 | "An upgrade is dangerous, so it is CRITICAL." | Use the catalog default. CRITICAL means something is wrong now; a planned upgrade is not. |
