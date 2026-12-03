@@ -17,10 +17,10 @@
     "lookout": "dist/cli/src/bin.js"
   },
   "scripts": {
-    "prepare": "npm run build",
-    "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test \"dist/**/*.test.js\"",
-    "mock": "npm run build && node dist/mock/bin.js"
+    "compile": "tsc -p tsconfig.json",
+    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run compile && git status --porcelain -- dist/cli/src | (! grep .)",
+    "test": "npm run compile && node --test \"dist/**/*.test.js\"",
+    "mock": "npm run compile && node dist/mock/bin.js"
   },
   "dependencies": {
     "yaml": "^2.9.1"

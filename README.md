@@ -14,7 +14,9 @@ This version is distributed from GitHub only and is not on npm.
 npm install -g github:manifest-finance/lookout-skills
 ```
 
-Node 20 or later is required. While the repository is private, the install needs read access to it, through an SSH key or a GitHub token that git can use. npm builds the command from its TypeScript sources during the install.
+Node 20 or later is required. While the repository is private, the install needs read access to it, through an SSH key or a GitHub token that git can use. The compiled command is committed under `dist/cli/src`, so the install runs no build step and needs no TypeScript toolchain.
+
+When you change the sources under `cli/src`, run `npm run compile` and commit the regenerated `dist/cli/src` with them: that directory is what `npm install -g` installs. `npm run check:dist` rebuilds from scratch and fails if the committed copy differs from the sources. Do not add a `prepare`, `prepack`, `build`, `preinstall`, `install` or `postinstall` script: any of them makes npm run a nested install in its temporary clone, and under `npm install -g` that install breaks the global install.
 
 ## Configuration
 

@@ -1,0 +1,18 @@
+export const EXIT = {
+    internal: 1, usage: 2, unauthorized: 10, not_found: 11, stale_revision: 12,
+    plan_required: 13, prune_required: 14, local_changes: 15, validation_failed: 16,
+    unsupported_network: 17, quota_exceeded: 18, unavailable: 19,
+};
+export class LookoutError extends Error {
+    code;
+    details;
+    constructor(code, message, details) {
+        super(message);
+        this.code = code;
+        this.details = details;
+        this.name = "LookoutError";
+    }
+    toJSON() {
+        return { error: { code: this.code, message: this.message, ...(this.details && { details: this.details }) } };
+    }
+}

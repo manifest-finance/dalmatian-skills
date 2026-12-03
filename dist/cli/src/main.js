@@ -1,0 +1,52 @@
+import { EXIT, LookoutError } from "./errors.js";
+import { login, logout, whoami } from "./commands/auth.js";
+import { apply, plan, pull } from "./commands/sync.js";
+import { alerts, schema, status } from "./commands/info.js";
+import { channel } from "./commands/channel.js";
+import { token } from "./commands/token.js";
+// Register new commands here.
+const COMMANDS = {
+    login: { summary: "sign in with the device flow (--start, --wait)", run: login },
+    logout: { summary: "forget the stored credentials", run: logout },
+    whoami: { summary: "show the signed-in user and team usage", run: whoami },
+    pull: { summary: "write the server's monitors to lookout.yaml (--team, --force, --file)", run: pull },
+    plan: { summary: "preview the file's changes (--lookback, --file)", run: plan },
+    apply: { summary: "apply the planned changes (--prune, --file)", run: apply },
+    status: { summary: "show each monitor's state and recent alerts (--team, --file)", run: status },
+    alerts: { summary: "list alerts (--monitor, --since <24h|7d>, --team, --file)", run: alerts },
+    schema: { summary: "show the lookout.yaml fields, networks, channel types and checks", run: schema },
+    channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
+    token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
+};
+const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
+    + Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(10)}${c.summary}`).join("\n") + "\n";
+export async function run(argv, io) {
+    const json = argv.includes("--json");
+    const args = argv.filter((a) => a !== "--json");
+    try {
+        const [name, ...rest] = args;
+        if (name === undefined || name === "--help" || name === "-h") {
+            io.stdout(help());
+            return 0;
+        }
+        if (!Object.hasOwn(COMMANDS, name))
+            throw new LookoutError("usage", `unknown command: ${name}`);
+        await COMMANDS[name].run(io, rest, json);
+        return 0;
+    }
+    catch (e) {
+        let err;
+        if (e instanceof LookoutError)
+            err = e;
+        else if (typeof e?.code === "string" && e.code.startsWith("ERR_PARSE_ARGS_")) {
+            err = new LookoutError("usage", e.message);
+        }
+        else
+            err = new LookoutError("internal", `unexpected error: ${e?.message ?? String(e)}`);
+        if (json)
+            io.stdout(JSON.stringify(err.toJSON()) + "\n");
+        else
+            io.stderr(`error[${err.code}]: ${err.message}\n`);
+        return EXIT[err.code];
+    }
+}

@@ -1,0 +1,90 @@
+import { parseArgs } from "node:util";
+import { LookoutError } from "../errors.js";
+import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
+import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { emit } from "../output.js";
+const PENDING = "pending-login.json";
+const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const SLOW_DOWN_STEP_MS = 5000;
+async function start(io, json) {
+    const base = baseUrl(io);
+    const client_id = clientId(io);
+    const ep = await discover(io);
+    const r = await oauthPost(io, ep.device_authorization_endpoint, { client_id });
+    const d = r.body;
+    // RFC 8628 requires verification_uri; verification_uri_complete is optional and some providers omit it.
+    const complete = typeof d.verification_uri_complete === "string";
+    if (r.status !== 200 || typeof d.device_code !== "string" || typeof d.user_code !== "string"
+        || (!complete && typeof d.verification_uri !== "string")) {
+        throw new LookoutError("unavailable", "the API did not issue a device code");
+    }
+    const pending = {
+        api_url: base, client_id, ...ep, device_code: d.device_code,
+        interval: Number(d.interval) > 0 ? Number(d.interval) : 5,
+        expires_in: Number(d.expires_in) > 0 ? Number(d.expires_in) : 600,
+    };
+    writePrivate(io, PENDING, JSON.stringify(pending));
+    emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in }, complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
+}
+async function wait(io, json) {
+    const p = readPrivate(io, PENDING);
+    if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string" || typeof p.client_id !== "string"
+        || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
+        || !(p.interval > 0) || !(p.expires_in > 0)) {
+        removePrivate(io, PENDING);
+        throw new LookoutError("usage", "no login in progress; run: lookout login --start");
+    }
+    if (!sameApi(io, p.api_url)) {
+        removePrivate(io, PENDING);
+        throw new LookoutError("usage", "the pending login was started against a different API; run: lookout login --start");
+    }
+    const polls = Math.ceil(p.expires_in / p.interval);
+    let interval = p.interval * 1000;
+    for (let i = 0; i < polls; i++) {
+        const r = await oauthPost(io, p.token_endpoint, { grant_type: GRANT, device_code: p.device_code, client_id: p.client_id });
+        const t = r.body;
+        if (r.status === 200 && typeof t.access_token === "string") {
+            // A provider may issue no refresh token (RFC 6749, section 5.1); the session then ends when the access token does.
+            writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, client_id: p.client_id, access_token: t.access_token,
+                refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
+            removePrivate(io, PENDING);
+            emit(io, json, { signed_in: true }, "signed in");
+            return;
+        }
+        // A server fault says nothing about the device code, so the login stays pending.
+        if (r.status >= 500)
+            throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout login --wait`);
+        if (t.error === "slow_down")
+            interval += SLOW_DOWN_STEP_MS;
+        else if (t.error !== "authorization_pending") {
+            removePrivate(io, PENDING);
+            throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
+                : t.error === "expired_token" ? `login expired; ${LOGIN_HINT}` : `login failed; ${LOGIN_HINT}`);
+        }
+        if (i < polls - 1)
+            await io.sleep(interval);
+    }
+    removePrivate(io, PENDING);
+    throw new LookoutError("unauthorized", `login expired; ${LOGIN_HINT}`);
+}
+export async function login(io, args, json) {
+    const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
+    if (values.start && values.wait)
+        throw new LookoutError("usage", "use --start or --wait, not both");
+    if (!values.wait)
+        await start(io, json);
+    if (!values.start)
+        await wait(io, json);
+}
+export async function logout(io, args, json) {
+    parseArgs({ args, options: {}, allowPositionals: false });
+    clearCredentials(io);
+    removePrivate(io, PENDING);
+    emit(io, json, { signed_out: true }, "signed out");
+}
+export async function whoami(io, args, json) {
+    parseArgs({ args, options: {}, allowPositionals: false });
+    const me = await api(io, "GET", "/v1/me");
+    const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
+    emit(io, json, me, lines.join("\n"));
+}
