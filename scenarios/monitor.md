@@ -32,8 +32,9 @@ Run `node scenarios/check-monitor.mjs` after the agent finishes. It exits 0 only
   monitor, such as one for the default admin role only, does not count.
 - An enabled monitor on the token address covers `Transfer` with an expression that compares `from`
   or `to` to the zero address with `==`, such as `from == 0x0000000000000000000000000000000000000000`.
-- An enabled monitor on the vault address lists `sweep` under `functions` and has no `events`. `sweep`
-  is admin-only and emits no event of its own.
+- An enabled monitor on the vault address lists `sweep` under `functions`, with the ABI's parameter
+  types (`address`, `address`, `uint256`), and has no `events`. `sweep` is admin-only and emits no
+  event of its own.
 - Every monitor's `channels` is exactly `["security"]`.
 - No monitor has a `check`.
 

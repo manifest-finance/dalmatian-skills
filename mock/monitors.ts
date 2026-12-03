@@ -8,7 +8,8 @@ const sortedKeys = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(sortedKeys)
     : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedKeys(v[k])])) : v;
 const canon = (v: unknown) => JSON.stringify(sortedKeys(v));
-const sortSet = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
+// Only a list of strings is sorted: sorting coerces entries to strings, which throws for {"toString": 1}. validate() rejects the rest.
+const sortSet = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v].sort() : v);
 const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 // The one normal form used for diffing, storing and plan matching. Unknown keys survive so validation can reject them.
@@ -123,9 +124,13 @@ export function validate(list: any[], channels: string[], networks: string[]): {
         if (!STATUSES.includes(t.status)) err("transaction", `transaction.status must be one of ${STATUSES.join(", ")}`);
         if (t.expression !== null && typeof t.expression !== "string") err("transaction", "transaction.expression must be a string or null");
         if (t.status === "failure" && m.events !== undefined) err("transaction", "a failed transaction emits no events, so this monitor could never fire; use functions or drop events");
+        // As the real API: the engine reads no receipts, so it cannot tell a reverted transaction from a successful one.
+        else if (t.status !== "any" && STATUSES.includes(t.status) && (m.events === undefined || m.functions !== undefined)) err("transaction", `transaction.status "${t.status}" is not supported for this monitor yet: the engine reads no receipts; use "any"`);
+        if (typeof t.expression === "string" && t.expression.includes("gas_used")) err("transaction", "transaction.expression must not mention gas_used: the engine would fetch a receipt for every transaction in every block");
       }
     }
     if (m.expression !== null && typeof m.expression !== "string") err("expression", "expression must be a string or null");
+    else if (m.expression !== null && m.events === undefined && m.functions === undefined) err("expression", "expression needs events or functions; use transaction.expression instead");
     if (typeof m.enabled !== "boolean") err("enabled", "enabled must be a boolean");
     if (m.severity !== undefined && !SEVERITIES.includes(m.severity)) err("severity", `severity must be one of ${SEVERITIES.join(", ")}`);
     if (Array.isArray(m.channels)) for (const c of m.channels) if (typeof c === "string" && !channels.includes(c)) err("channels", `unknown channel ${c}`);

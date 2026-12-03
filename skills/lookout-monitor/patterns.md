@@ -4,7 +4,7 @@ Walk every row for every contract. A row applies when the source or ABI shows wh
 
 Put a pattern's events on one contract into one monitor. Split only where the severity differs or the Notes ask for a second monitor. A privileged setter whose event an earlier row already monitors needs no second monitor. Treasury outflow and Burst of activity get their own monitors whenever they apply.
 
-When the same contract is deployed at several addresses, write one monitor with `addresses` (2 to 20) in place of `address`; it counts as one monitor.
+When the same contract is deployed at several addresses, write one monitor with `addresses` (a list of 2 to 20, each in quotes as `address` is) in place of `address`; it counts as one monitor.
 
 | Pattern | Look for in source | Events | Default | Notes |
 | --- | --- | --- | --- | --- |

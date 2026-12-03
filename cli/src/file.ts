@@ -57,7 +57,8 @@ const sortedKeys = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(sortedKeys)
     : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortedKeys(v[k])])) : v;
 const canon = (v: unknown) => JSON.stringify(sortedKeys(v));
-const sortSet = (v: unknown) => (Array.isArray(v) ? [...v].sort() : v);
+// Only a list of strings is sorted: sorting coerces entries to strings, which throws for {"toString": 1}. The server rejects the rest.
+const sortSet = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [...v].sort() : v);
 const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 /** Same rules as the server's normal form; a test keeps the two equal. Unknown keys survive for the server to reject. */

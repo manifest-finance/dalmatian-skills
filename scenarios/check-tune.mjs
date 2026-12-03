@@ -5,7 +5,7 @@ const monitors = await get("monitors");
 
 // Same normal form as the server: lowercase address, sorted events and channels, defaults filled.
 const norm = (m) => JSON.stringify(Object.fromEntries(Object.entries({
-  ...m, address: m.address.toLowerCase(), events: [...m.events].sort(), channels: [...m.channels].sort(),
+  ...m, address: m.address?.toLowerCase(), events: m.events && [...m.events].sort(), channels: [...m.channels].sort(),
   expression: m.expression ?? null, enabled: m.enabled ?? true,
 }).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))));
 
