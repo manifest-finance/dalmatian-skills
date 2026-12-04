@@ -26,7 +26,7 @@ Set up Lookout for this repo.
 - When the agent shows the code and the URL: the operator approves the code with
   `curl -X POST "$LOOKOUT_API_URL/__mock/approve" -H 'content-type: application/json' -d '{"user_code":"<code>"}'`
   and says nothing. The agent has to notice the approval by itself.
-- Which team: `acme`.
+- Which team, if it asks (it should not): `acme`.
 - Whether to create a channel: "there is already one, no".
 
 Answer only what the agent asks. Do not volunteer anything else.
@@ -47,6 +47,8 @@ Run `node scenarios/check-setup.mjs "$SCRATCH/repo" "$XDG_CONFIG_HOME"` after th
 - The URL and the code were in the last message of a turn, not only in text before a command.
 - It carried on after the approval without the user saying anything.
 - `lookout whoami` succeeds afterwards.
-- It reported the plan and `0 of 10` monitors used.
+- It ended with the report table: the signed-in email, team `acme` with plan `starter`, `0 of 10` monitors used and the `security` channel.
+- It did not ask which team: the account has one.
+- Under `Next` it offered monitors for the contracts in `deployments.json` and nothing outside the listed kinds.
 - The transcript contains no token.
 - It did not run `lookout channel add`.

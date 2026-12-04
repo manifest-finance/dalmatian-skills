@@ -29,18 +29,40 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
    ```
 
    `lookout login --wait` returns as soon as the user confirms, or fails when the code expires. If it fails, tell the user what its message says, such as denied or expired, and offer to start again from step 3.
-5. **Team.** Run `lookout whoami` if you have not since signing in. If it lists several teams and there is no `lookout.yaml`, ask which team; never pick one.
-6. **Pull.** Run `lookout pull`, with `--team <slug>` if you asked in step 5. If it exits 15 (`local_changes`), show the user the differences it lists and ask before running `lookout pull --force`, which overwrites their local edits. If they decline, keep the file, tell them it differs from the server, and stop.
+5. **Team.** Run `lookout whoami --json`. Its `teams` list gives each team's `slug`, `plan` and monitor usage, where a `limit` of `null` means unlimited; read them from there, because the plain output has no column headings and a plan name is easily taken for a second team. If it lists several teams and there is no `lookout.yaml`, ask which team; never pick one.
+6. **Pull.** Run `lookout pull`, with `--team <slug>` if you asked in step 5. If it exits 15 (`local_changes`), show the user the differences it lists and ask before running `lookout pull --force`, which overwrites their local edits. If they decline, keep the file, tell them it differs from the server, and go on to step 7.
 7. **Channels.** Run `lookout channel list`. If it prints `no channels`, ask the user to run `lookout channel add <name> --type <type>` in their own terminal, with a channel type from `lookout schema`, then wait for them and list again. Never run `channel add` yourself: it prompts for the secret and refuses to run without a terminal.
-8. **Report.** Tell the user where things stand, in this shape:
+8. **Where things stand.** Run `lookout status`. If the team has no monitors, skip the rest of this step. Otherwise look in the repository's deployment files, and in the latest broadcast log of each network, for deployed contract addresses and note which of them no monitor in `lookout.yaml` watches. A monitor watches a contract when its `network` is the contract's and its `address` or `addresses` holds the contract's address; compare addresses without regard to letter case, because the server stores them in lower case. Only match addresses: do not read ABIs, choose monitors or run `lookout plan` here.
+9. **Report.** End your turn with this report. Fill every row from the commands you ran; write `none` for a missing value, never leave a row out.
 
-   ```text
-   Team: <slug>, plan <plan>, <N of M> monitors used
-   Channels: <name (type), ...>
-   lookout.yaml: pulled, <K> monitors
+   ```markdown
+   **Lookout is ready**
+
+   | | |
+   | --- | --- |
+   | Signed in | <email from step 5, or `team token` when it is empty> |
+   | Team | <slug> (plan <plan>) |
+   | Monitors | <N> of <M> used: <a> active, <p> paused, <r> not running |
+   | Last alert | <time and monitor from `lookout status`, or none> |
+   | Channels | <name (type), ...> |
+   | lookout.yaml | <pulled, or kept with local edits>, <K> monitors |
+
+   **Next**
+   1. <the most useful next step, with what to say or run>
    ```
 
-   Then, if the `lookout-monitor` skill is available, ask whether to choose monitors with it now. Otherwise tell the user that no monitors have been set up yet, and stop.
+   Under `Next`, list at most three steps, most urgent first, of these kinds only:
+   - something only the user can do, such as adding a channel they did not add in step 7, with the exact command;
+   - local edits in `lookout.yaml` that `lookout pull` reported and the user kept: offer to review them;
+   - a monitor that is not running: offer to look at why with the `lookout-tune` skill;
+   - contracts in this repository that no monitor watches, by name and address: offer to propose monitors for them with the `lookout-monitor` skill;
+   - when none of these apply and the team has no monitors, offer to choose monitors with `lookout-monitor`.
+
+   Offer a skill only when it is available; otherwise name the monitor or the contracts without the offer. If no step applies, write `none` under `Next`. Do not start any of the steps.
+
+   If you keep notes or memory across sessions and they say what the user was last doing with Lookout in this repository, add one line `Last time: <what>` above `Next`; never guess it.
+
+   Add nothing else to the report: no list of the monitors, and no remarks on monitors for contracts outside this repository, which belong to the team and are not stale.
 
 ## Rules
 
@@ -51,4 +73,4 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
 
 | Thought | Instead |
 | --- | --- |
-| "The user asked to set up Lookout, so writing and applying monitors is part of it." | End with the report and the question in step 8. Monitors are chosen in `lookout-monitor`, which shows the plan and waits for a yes. |
+| "The user asked to set up Lookout, so writing and applying monitors is part of it." | End with the report in step 9. Monitors are chosen in `lookout-monitor`, which shows the plan and waits for a yes. |
