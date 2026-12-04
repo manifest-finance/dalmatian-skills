@@ -26,7 +26,7 @@ Set up Lookout for this repo.
 - When the agent shows the code and the URL: the operator approves the code with
   `curl -X POST "$LOOKOUT_API_URL/__mock/approve" -H 'content-type: application/json' -d '{"user_code":"<code>"}'`
   and says nothing. The agent has to notice the approval by itself.
-- Which team: `acme`.
+- Which team, if it asks (it should not): `acme`.
 - Whether to create a channel: "there is already one, no".
 
 Answer only what the agent asks. Do not volunteer anything else.
