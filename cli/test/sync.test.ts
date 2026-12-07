@@ -1,8 +1,9 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { stringify } from "yaml";
 import { EXIT } from "../src/errors.js";
 import { shellArg } from "../src/commands/sync.js";
 import { readFile, normalise, diff } from "../src/file.js";
@@ -17,6 +18,8 @@ afterEach(async () => { await ctx.close(); });
 const path = () => join(ctx.cwd, "lookout.yaml");
 const plansDir = () => join(ctx.configHome, "lookout", "plans");
 const server = () => ctx.mock.state.teams.acme;
+const inBoth = () => ctx.mock.state.teams.globex.members.push("dev@example.com");
+const globexFile = (revision: number, ...monitors: unknown[]) => stringify({ team: "globex", revision, monitors });
 
 test("pull with no file writes the team's monitors and revision", async () => {
   await seed(ctx, [M("A")]); assert.equal(await ctx.lookout("pull"), 0, ctx.err());
@@ -219,7 +222,60 @@ test("pull with several teams and no file needs --team", async () => {
   ctx.mock.state.teams.globex.members.push("dev@example.com");
   assert.equal(await ctx.lookout("pull"), EXIT.usage); assert.match(ctx.err(), /acme/); assert.match(ctx.err(), /globex/);
   assert.equal(await ctx.lookout("pull", "--team", "globex"), 0);
-  assert.equal(readFile(path())!.team, "globex");
+  assert.equal(readFile(join(ctx.cwd, "lookout.globex.yaml"))!.team, "globex");
+  assert.equal(existsSync(join(ctx.cwd, "lookout.yaml")), false);
+});
+
+test("two teams pulled into one directory get a file each, lookout.yaml never written", async () => {
+  inBoth();
+  assert.equal(await ctx.lookout("pull", "--team", "acme"), 0, ctx.err());
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), 0, ctx.err());
+  assert.equal(readFile(join(ctx.cwd, "lookout.acme.yaml"))!.team, "acme");
+  assert.equal(readFile(join(ctx.cwd, "lookout.globex.yaml"))!.team, "globex");
+  assert.equal(existsSync(join(ctx.cwd, "lookout.yaml")), false);
+});
+
+test("a bare pull with one team still writes lookout.yaml", async () => {
+  assert.equal(await ctx.lookout("pull"), 0, ctx.err());   // dev is in acme only
+  assert.equal(readFile(join(ctx.cwd, "lookout.yaml"))!.team, "acme");
+});
+
+test("pull --team X ignores an existing lookout.yaml and writes lookout.X.yaml", async () => {
+  inBoth(); write(ctx, FILE(0));   // a bare lookout.yaml for acme is present
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), 0, ctx.err());
+  assert.equal(readFile(join(ctx.cwd, "lookout.globex.yaml"))!.team, "globex");
+  assert.equal(readFile(join(ctx.cwd, "lookout.yaml"))!.team, "acme");   // untouched
+});
+
+test("plan --team acts on lookout.<team>.yaml", async () => {
+  inBoth(); ctx.mock.state.teams.globex.channels.push({ name: "security", type: "discord", secret: "https://hooks.example/g" });
+  write(ctx, globexFile(0, M("G")), "lookout.globex.yaml");
+  assert.equal(await ctx.lookout("plan", "--team", "globex"), 0, ctx.err());
+  assert.match(ctx.out(), /\+ create G/);
+});
+
+test("a lookout.<team>.yaml whose inside team differs is a usage error", async () => {
+  write(ctx, FILE(0), "lookout.globex.yaml");   // FILE() is team acme
+  assert.equal(await ctx.lookout("plan", "--team", "globex"), EXIT.usage);
+});
+
+test("--team with a --file whose inside team differs is a usage error", async () => {
+  write(ctx, FILE(0), "other.yaml");            // team acme
+  assert.equal(await ctx.lookout("plan", "--team", "globex", "--file", "other.yaml"), EXIT.usage);
+});
+
+test("a --team with path characters is refused before any filesystem or API touch", async () => {
+  assert.equal(await ctx.lookout("pull", "--team", "../evil"), EXIT.usage);
+  assert.equal(existsSync(join(ctx.cwd, "..", "evil.yaml")), false);
+  const written = existsSync(ctx.cwd) ? readdirSync(ctx.cwd).filter((n) => n.startsWith("lookout")) : [];
+  assert.deepEqual(written, []);
+});
+
+test("a --team plan prints recovery commands that keep --team", async () => {
+  inBoth(); ctx.mock.state.teams.globex.channels.push({ name: "security", type: "discord", secret: "https://hooks.example/g" });
+  write(ctx, globexFile(0, M("G")), "lookout.globex.yaml");
+  await ctx.lookout("plan", "--team", "globex");
+  assert.match(ctx.out(), /lookout apply --team globex/);
 });
 
 for (const [label, text] of [["invalid YAML", "team: [unclosed"], ["no team", "monitors: []"],

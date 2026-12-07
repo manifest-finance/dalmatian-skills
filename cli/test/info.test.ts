@@ -1,6 +1,8 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
+import { readFile } from "../src/file.js";
 import { setup, signIn, seed, startStub, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -73,10 +75,10 @@ test("channel list --team uses the slug directly", async () => {
   assert.match(ctx.out(), /no channels/);               // globex has none; acme has "security"
 });
 
-test("pull with a --team that differs from the file's team is a usage error", async () => {
-  write(ctx, FILE(0));
-  assert.equal(await ctx.lookout("pull", "--team", "globex"), EXIT.usage);
-  assert.match(ctx.err(), /globex.*acme/);
+test("pull --team resolves a per-team file, not the plain lookout.yaml", async () => {
+  write(ctx, FILE(0));   // lookout.yaml for team acme
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), EXIT.not_found);
+  assert.equal(readFile(join(ctx.cwd, "lookout.yaml"))!.team, "acme");   // untouched
 });
 
 test("status without a file uses --team", async () => {

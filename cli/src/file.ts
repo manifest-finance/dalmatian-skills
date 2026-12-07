@@ -25,6 +25,22 @@ export function assertTeamSlug(slug: string): void {
   if (!TEAM_SLUG.test(slug)) throw new LookoutError("usage", `not a team slug: ${JSON.stringify(slug)}`);
 }
 
+/** The file for team `slug` when no `--file` is given: always `lookout.<slug>.yaml`, never a bare `lookout.yaml`. */
+export function teamFile(io: Io, slug: string): string {
+  assertTeamSlug(slug);
+  const path = filePath(io, `lookout.${slug}.yaml`);
+  const existing = readFile(path);
+  if (existing && existing.team !== slug) throw new LookoutError("usage", `${path} is team ${existing.team}, not ${slug}`);
+  return path;
+}
+
+/** The monitor file a command acts on: an explicit `--file`, else the `--team`'s file, else `lookout.yaml`. */
+export function monitorFilePath(io: Io, values: { team?: string; file?: string }): string {
+  if (values.file !== undefined) return filePath(io, values.file);
+  if (values.team !== undefined) return teamFile(io, values.team);
+  return filePath(io);
+}
+
 const bad = (msg: string) => new LookoutError("validation_failed", msg);
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 

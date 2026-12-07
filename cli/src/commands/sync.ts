@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl, sameApi } from "../api.js";
 import { readPrivate, removePrivate, writePrivate } from "../config.js";
-import { diff, digest, filePath, readFile, writeFile, type Change, type LookoutFile, type Monitor } from "../file.js";
+import { diff, digest, monitorFilePath, readFile, writeFile, type Change, type LookoutFile, type Monitor } from "../file.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
 import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
@@ -19,6 +19,10 @@ interface PlanResult {
 /** Quote `s` for a POSIX shell when it holds anything beyond safe characters, so a printed command runs as shown. */
 export const shellArg = (s: string): string => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
 
+/** The `--file`/`--team` suffix to echo in a printed recovery command, so a copied line targets the same file. */
+export const teamTarget = (values: { team?: string; file?: string }): string =>
+  values.file ? ` --file ${shellArg(values.file)}` : values.team ? ` --team ${values.team}` : "";
+
 const line = (c: Change) => c.action === "create" ? `+ create ${c.name}` : c.action === "delete" ? `- delete ${c.name}`
   : `~ update ${c.name} (${(c.fields ?? []).join(", ")})`;
 
@@ -26,11 +30,11 @@ const line = (c: Change) => c.action === "create" ? `+ create ${c.name}` : c.act
  * An internal error from apply leaves the change unconfirmed (the contract's monitor-apply 500): the server may have
  * stored it without queueing the compile, or stored nothing. The contract's recovery is to read the current set and
  * revision, then plan and apply the intended set at that revision; replaying the same apply is not reliable.
- * `file` is the apply's --file, carried into every printed command.
+ * `target` is the apply's `--team`/`--file` suffix, carried into every printed command.
  */
-function unconfirmedHint(details: Record<string, unknown> | undefined, file: string | undefined): string {
+function unconfirmedHint(details: Record<string, unknown> | undefined, target: string): string {
   const rev = details?.current_revision;
-  const f = file ? ` --file ${shellArg(file)}` : "";
+  const f = target;
   const state = Number.isInteger(rev)
     ? `; revision ${rev} is stored, but its compile was not confirmed queued, so the engine may still run earlier rules`
     : "; the apply was not confirmed, and the server may or may not have stored it";
@@ -48,11 +52,11 @@ function unconfirmedHint(details: Record<string, unknown> | undefined, file: str
 }
 
 /** Human-mode rewrites of server errors; `--json` keeps the server's message unchanged. `unconfirmed` marks apply. */
-async function guarded<T>(json: boolean, fn: () => Promise<T>, unconfirmed?: { file?: string }): Promise<T> {
+async function guarded<T>(json: boolean, fn: () => Promise<T>, target = "", unconfirmed = false): Promise<T> {
   try { return await fn(); } catch (e) {
     if (json || !(e instanceof LookoutError)) throw e;
-    if (e.code === "stale_revision") throw new LookoutError(e.code, `${e.message}; run: lookout pull`, e.details);
-    if (e.code === "internal" && unconfirmed) throw new LookoutError(e.code, `${e.message}${unconfirmedHint(e.details, unconfirmed.file)}`, e.details);
+    if (e.code === "stale_revision") throw new LookoutError(e.code, `${e.message}; run: lookout pull${target}`, e.details);
+    if (e.code === "internal" && unconfirmed) throw new LookoutError(e.code, `${e.message}${unconfirmedHint(e.details, target)}`, e.details);
     const errs = e.details?.errors;
     if (e.code === "validation_failed" && Array.isArray(errs) && errs.length) {
       throw new LookoutError(e.code, errs.map((x: any) => [x.monitor, x.field, x.message].filter((s) => s).join(": ")).join("\n"), e.details);
@@ -72,9 +76,9 @@ const recordSynced = (io: Io, path: string, monitors: Monitor[]) =>
 const unedited = (io: Io, path: string, f: LookoutFile) =>
   (readPrivate(io, stateName("synced", path)) as { monitors?: unknown } | null)?.monitors === digest(f.monitors);
 
-function needFile(path: string): LookoutFile {
+function needFile(path: string, target: string): LookoutFile {
   const f = readFile(path);
-  if (!f) throw new LookoutError("usage", `${path} does not exist; run: lookout pull`);
+  if (!f) throw new LookoutError("usage", `${path} does not exist; run: lookout pull${target}`);
   // plan and apply send the revision as the base of the change; pull does not need it and rewrites it.
   if (!Number.isInteger(f.revision) || f.revision < 0) throw new LookoutError("validation_failed", `${path}: revision must be the integer written by lookout pull`);
   return f;
@@ -82,7 +86,7 @@ function needFile(path: string): LookoutFile {
 
 export async function pull(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: { ...TEAM_OPTS, force: { type: "boolean" } }, allowPositionals: false });
-  const path = filePath(io, values.file);
+  const path = monitorFilePath(io, values);
   const local = readFile(path);
   const slug = await resolveTeam(io, values.team, local?.team);
   const remote = await api<Listing>(io, "GET", `${teamBase(slug)}/monitors`);
@@ -104,19 +108,20 @@ export async function pull(io: Io, args: string[], json: boolean): Promise<void>
 }
 
 export async function plan(io: Io, args: string[], json: boolean): Promise<void> {
-  const { values } = parseArgs({ args, options: { lookback: { type: "string" }, file: { type: "string" } }, allowPositionals: false });
-  const path = filePath(io, values.file);
-  const f = needFile(path);
+  const { values } = parseArgs({ args, options: { lookback: { type: "string" }, ...TEAM_OPTS }, allowPositionals: false });
+  const target = teamTarget(values);
+  const path = monitorFilePath(io, values);
+  const f = needFile(path, target);
+  if (values.team && f.team !== values.team) throw new LookoutError("usage", `${path} is team ${f.team}, not ${values.team}`);
   const lookback = values.lookback ?? "30d";
   const r = await guarded(json, () => api<PlanResult>(io, "POST", `${teamBase(f.team)}/plan`,
-    { body: { base_revision: f.revision, monitors: f.monitors, lookback } }));
+    { body: { base_revision: f.revision, monitors: f.monitors, lookback } }), target);
   writePrivate(io, stateName("plans", path), JSON.stringify({ plan_id: r.plan_id, api_url: baseUrl(io) }));
   const next = () => {
     if (!r.changes.length) return "nothing to apply";
     if (!r.fits) return "does not fit the team's monitor limit";
-    const file = values.file ? ` --file ${shellArg(values.file)}` : "";
     const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
-    return `ready; run: lookout apply${file}${prune}`;
+    return `ready; run: lookout apply${target}${prune}`;
   };
   emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
     ...r.backtest.map((b) => b.supported && b.matches !== null ? `${b.name}: would have fired ${b.matches} times in ${lookback}` : `${b.name}: backtest not available`),
@@ -125,15 +130,17 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
 }
 
 export async function apply(io: Io, args: string[], json: boolean): Promise<void> {
-  const { values } = parseArgs({ args, options: { prune: { type: "boolean" }, file: { type: "string" } }, allowPositionals: false });
-  const path = filePath(io, values.file);
-  const f = needFile(path);
+  const { values } = parseArgs({ args, options: { prune: { type: "boolean" }, ...TEAM_OPTS }, allowPositionals: false });
+  const target = teamTarget(values);
+  const path = monitorFilePath(io, values);
+  const f = needFile(path, target);
+  if (values.team && f.team !== values.team) throw new LookoutError("usage", `${path} is team ${f.team}, not ${values.team}`);
   const saved = readPrivate(io, stateName("plans", path)) as { plan_id?: unknown; api_url?: unknown } | null;
   if (!saved || typeof saved.plan_id !== "string" || typeof saved.api_url !== "string" || !sameApi(io, saved.api_url)) {
-    throw new LookoutError("plan_required", "no plan for this file against this API; run: lookout plan");
+    throw new LookoutError("plan_required", `no plan for this file against this API; run: lookout plan${target}`);
   }
   const r = await guarded(json, () => api<Listing>(io, "PUT", `${teamBase(f.team)}/monitors`,
-    { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }), { file: values.file });
+    { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }), target, true);
   writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
   recordSynced(io, path, f.monitors);
   removePrivate(io, stateName("plans", path));
