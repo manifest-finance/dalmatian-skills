@@ -560,3 +560,20 @@ test("the contract's upgrade 409 names an attempt fully or not at all, and admit
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { state: "reserving" } } }));
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "quota_exceeded", message: "m" } }));
 });
+
+test("the contract rejects a malformed checkout URL or an impossible expiry, and accepts real ones", () => {
+  const upgrade = { upgrade_id: UPG, plan: "pro", url: "https://checkout.stripe.com/c/pay/cs_test_a1#fid=abc", expires_at: "2026-12-07T19:00:00Z", state: "pending" };
+  assertMatchesContract("POST", UPGRADE, 201, upgrade);
+  for (const expires_at of ["2026-12-07T19:00:00.000Z", "2026-01-31T23:59:59Z", "2026-04-30T00:00:00Z", "2028-02-29T12:00:00Z"]) {
+    assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at });
+  }
+  for (const url of ["x", "", "checkout.stripe.com/c/pay/cs_1", "http://checkout.stripe.com/c/pay/cs_1", "https://", "https://localhost/x", "https://checkout.stripe.com/c/pay/cs 1", "javascript:alert(1)"]) {
+    assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, url }), url);
+  }
+  for (const expires_at of ["2026-99-99T99:99:99Z", "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "2026-04-31T00:00:00Z",
+    "2026-02-30T00:00:00Z", "2026-12-07T24:00:00Z", "2026-12-07T19:60:00Z", "2026-12-07T19:00:60Z", "2026-12-07T19:00:00+01:00", "2026-12-07"]) {
+    assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at }), expires_at);
+  }
+  // The same rules apply when the attempt is past pending and the fields are set.
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100 }));
+});
