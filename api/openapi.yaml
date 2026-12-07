@@ -395,15 +395,17 @@ paths:
         "409":
           description: >-
             already_subscribed: the team's subscription is live (active, trialing or past_due); changing plan is
-            the Billing Portal's job. upgrade_in_progress: an attempt is reserving or processing, or its link was
-            paid while this request tried to replace it; details carries that attempt's upgrade_id and state.
+            the Billing Portal's job. upgrade_in_progress: an attempt is reserving (60 seconds old or less) or
+            processing, its link was paid while this request tried to replace it, or a concurrent request won the
+            reservation twice. details names the attempt, with upgrade_id and state together, whenever there is
+            one; the reservation-contention case names none.
           headers:
             Retry-After:
-              description: Seconds to wait; sent with upgrade_in_progress while an attempt is still reserving
-              schema: { type: integer, minimum: 0 }
+              description: Sent as 2 with upgrade_in_progress while the attempt is still reserving
+              schema: { type: integer, const: 2 }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema: { $ref: "#/components/schemas/UpgradeConflict" }
         "422":
           description: validation_failed; plan is not a paid plan in the catalogue, or the body is malformed
           content:
@@ -462,7 +464,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: The caller is a team token
+          description: >-
+            validation_failed. The caller is a team token, or the team has no Stripe Customer yet: the Customer is
+            created by the team's first upgrade, so before that there is nothing to manage.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -523,22 +527,43 @@ components:
     UpgradeState:
       description: >-
         reserving: the attempt is recorded and its Checkout Session may or may not exist. pending: the session is
-        open and its URL has been returned. processing: the session is complete but its subscription is not yet
-        live. complete: the attempt's subscription took ownership of the team's plan. failed: the subscription
+        open and its URL has been returned. processing: the session is complete and its subscription has not taken
+        ownership: it is incomplete, or live but its session unpaid, or not yet synced. complete: the attempt's subscription took ownership of the team's plan. failed: the subscription
         ended without becoming live. expired: Stripe expired the session. abandoned: a stale reservation for
         which Stripe holds no session. duplicate: the subscription became live while another live subscription
         owned the team; it is canceled and its payment refunded. The last five are terminal.
       enum: [reserving, pending, processing, complete, failed, expired, abandoned, duplicate]
     Upgrade:
       type: object
+      description: >-
+        url and expires_at are null only while the session is not known, which a webhook can cause by moving the
+        attempt before the route stores its Checkout response. A pending attempt always has both.
       required: [upgrade_id, plan, url, expires_at, state]
       additionalProperties: false
       properties:
-        upgrade_id: { type: string, pattern: "^upg_" }
+        upgrade_id: { type: string, pattern: "^upg_[A-Za-z0-9]{16,64}$" }
         plan: { type: string, description: The plan this attempt buys }
-        url: { type: [string, "null"], description: "The Stripe Checkout URL; null until the session is known" }
-        expires_at: { type: [string, "null"], description: "ISO 8601 UTC; when the Checkout link stops working, null until the session is known" }
+        url: { type: [string, "null"], minLength: 1, description: "The Stripe Checkout URL" }
+        expires_at:
+          type: [string, "null"]
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+          description: "ISO 8601 UTC; when the Checkout link stops working"
         state: { $ref: "#/components/schemas/UpgradeState" }
+      if: { properties: { state: { const: pending } } }
+      then: { properties: { url: { type: string }, expires_at: { type: string } } }
+    UpgradeConflict:
+      description: The upgrade route's 409; an Error whose code is one of the two upgrade conflicts.
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          properties:
+            error:
+              type: object
+              properties:
+                code: { enum: [already_subscribed, upgrade_in_progress] }
+                details:
+                  type: object
+                  dependentRequired: { upgrade_id: [state], state: [upgrade_id] }
     UpgradeStatus:
       type: object
       required: [upgrade, plan, limit]

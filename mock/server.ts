@@ -51,6 +51,8 @@ export interface MockHandle {
   stripe: FakeStripe;
   /** The signing secret POST /webhooks/stripe verifies Stripe-Signature with. */
   webhookSecret: string;
+  /** Delivers a webhook in-process, for a test that must land one inside a route call (FakeStripe.onCreate). Returns the status. */
+  stripeWebhook(raw: string | Buffer, signature: string): number;
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
@@ -106,7 +108,7 @@ const SCHEMA = {
   },
 };
 
-interface Ctx { params: string[]; body: any; raw: string; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
+interface Ctx { params: string[]; body: any; raw: Buffer; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 /** rawBody: the handler reads the body itself (the Stripe webhook verifies its signature before parsing). */
 interface Route { method: string; template: string; re: RegExp; auth: boolean; rawBody: boolean; handler: (c: Ctx) => Reply }
@@ -131,10 +133,10 @@ function seedState(): MockState {
   };
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
@@ -412,7 +414,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
     try {
-      const raw = await readBody(req);
+      const bytes = await readBody(req);
+      const raw = bytes.toString("utf8");
       // Scenario controls: outside the OpenAPI contract and the bearer check.
       if (path.startsWith("/__mock/")) {
         const b = raw ? JSON.parse(raw) : {};
@@ -450,7 +453,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT")) {
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ params: m!.slice(1), body, raw, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
+          reply = r.handler({ params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
@@ -473,6 +476,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
 
   return {
     url, state, seen, stripe, webhookSecret,
+    stripeWebhook: (raw, signature) => billing.webhook(Buffer.from(raw), signature).status,
     close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
     approve: (uc) => mustSetStatus(uc, "approved"),
     deny: (uc) => mustSetStatus(uc, "denied"),

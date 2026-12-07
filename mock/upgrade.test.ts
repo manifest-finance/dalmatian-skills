@@ -4,6 +4,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";
 import { assertMatchesContract } from "./contract.js";
+import { createHmac } from "node:crypto";
 import { signStripe } from "./billing.js";
 
 let now = Date.parse("2026-12-07T18:00:00Z");
@@ -11,6 +12,7 @@ let mock: MockHandle;
 beforeEach(async () => { now = Date.parse("2026-12-07T18:00:00Z"); mock = await startMock({ now: () => now }); });
 afterEach(async () => { await mock.close(); });
 
+const UPG = "upg_0123456789abcdef01234567";
 const UPGRADE = "/v1/teams/{team}/upgrade", PORTAL = "/v1/teams/{team}/billing-portal", HOOK = "/webhooks/stripe";
 async function call(method: string, path: string, template: string, o: { token?: string | null; body?: unknown } = {}) {
   const token = o.token === undefined ? "test-token" : o.token;
@@ -31,11 +33,12 @@ const sessionOf = (upgradeId: string) => [...mock.stripe.sessions.values()].find
 const attempt = (upgradeId: string) => mock.state.teams.acme.billing!.attempts[upgradeId];
 
 /** Delivers a signed event as Stripe would; `sig` overrides the header. */
-async function deliver(type: string, object: object, o: { sig?: string | null; t?: number; raw?: string } = {}) {
+async function deliver(type: string, object: object, o: { sig?: string | null; t?: number; raw?: string | Buffer } = {}) {
   const raw = o.raw ?? JSON.stringify({ id: "evt_" + Math.random().toString(16).slice(2), type, data: { object } });
   const sig = o.sig === undefined ? signStripe(mock.webhookSecret, raw, o.t ?? Math.floor(now / 1000)) : o.sig;
   const res = await fetch(mock.url + HOOK, {
-    method: "POST", headers: { "content-type": "application/json", ...(sig !== null ? { "stripe-signature": sig } : {}) }, body: raw,
+    method: "POST", headers: { "content-type": "application/json", ...(sig !== null ? { "stripe-signature": sig } : {}) },
+    body: typeof raw === "string" ? raw : new Uint8Array(raw),
   });
   const text = await res.text();
   const body = text ? JSON.parse(text) : undefined;
@@ -52,7 +55,7 @@ async function pay(upgradeId: string, o: { paid?: boolean; status?: string; webh
 const subscriptionEvent = (sub: string, type = "customer.subscription.updated") => deliver(type, { id: sub, metadata: { team: "acme" } });
 
 test("the contract describes the upgrade attempt, its states and both new error codes", () => {
-  const upgrade = { upgrade_id: "upg_1", plan: "pro", url: "https://checkout.stripe.com/c/pay/cs_1", expires_at: "2026-12-07T19:00:00Z", state: "pending" };
+  const upgrade = { upgrade_id: UPG, plan: "pro", url: "https://checkout.stripe.com/c/pay/cs_1", expires_at: "2026-12-07T19:00:00Z", state: "pending" };
   assertMatchesContract("POST", UPGRADE, 201, upgrade);
   for (const state of ["reserving", "processing", "complete", "failed", "expired", "abandoned", "duplicate"]) {
     assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, state, url: null, expires_at: null });
@@ -64,7 +67,7 @@ test("the contract describes the upgrade attempt, its states and both new error 
   assertMatchesContract("GET", UPGRADE, 200, { upgrade: null, plan: "enterprise", limit: null });
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { plan: "personal", limit: 10 }));
   for (const code of ["already_subscribed", "upgrade_in_progress"]) assertMatchesContract("POST", UPGRADE, 409, { error: { code, message: "m" } });
-  assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: "upg_1", state: "processing" } } });
+  assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: UPG, state: "processing" } } });
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { state: "paid" } } }));
   assertMatchesContract("POST", UPGRADE, 503, { error: { code: "internal", message: "could not create the Checkout Session" } });
   assertMatchesContract("POST", PORTAL, 200, { url: "https://billing.stripe.com/p/session/x" });
@@ -339,6 +342,7 @@ test("an event without Lookout's metadata, for an unknown team or of an unhandle
 });
 
 test("the billing portal gives a member a portal URL, and refuses a team token and a non-member", async () => {
+  await start();   // the first upgrade creates the team's Customer
   const r = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
   assert.equal(r.status, 200);
   assert.match(r.body.url, /^https:\/\/billing\.stripe\.com\/p\/session\//);
@@ -348,4 +352,211 @@ test("the billing portal gives a member a portal URL, and refuses a team token a
   assert.equal(refused.body.error.code, "validation_failed");
   assert.equal((await call("POST", "/v1/teams/globex/billing-portal", PORTAL)).status, 404);
   assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL, { token: null })).status, 401);
+});
+
+// --- Regressions from review 6230347934, one per confirmed finding ------------------------------------------------
+
+/** Signs and delivers an event in-process, for a webhook that lands inside a route call. */
+function deliverNow(type: string, object: object): number {
+  const raw = JSON.stringify({ id: "evt_now", type, data: { object } });
+  return mock.stripeWebhook(raw, signStripe(mock.webhookSecret, raw, Math.floor(now / 1000)));
+}
+
+test("a stale reservation recovered as paid answers already_subscribed and creates no second session", async () => {
+  const up = (await start()).body;
+  await pay(up.upgrade_id, { webhook: false });
+  Object.assign(attempt(up.upgrade_id), { state: "reserving", reserved_at: now });
+  now += 61_000;
+  const r = await start();
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, "already_subscribed");
+  assert.equal(mock.stripe.sessions.size, 1);
+  assert.equal(mock.state.teams.acme.billing!.current_attempt_id, up.upgrade_id);
+});
+
+test("a takeover expires a superseded reservation's session even when its id was never stored", async () => {
+  const first = (await start()).body;
+  attempt(first.upgrade_id).state = "expired";   // replaced, but its session is still open in Stripe
+  const second = (await start()).body;
+  // The second request created its session but died before storing it: the row is reserving with no session id.
+  Object.assign(attempt(second.upgrade_id), { state: "reserving", session_id: null, url: null, expires_at: null });
+  await pay(first.upgrade_id);
+  assert.equal((await me()).plan, "pro");
+  assert.equal(sessionOf(second.upgrade_id).status, "expired");
+  assert.equal(attempt(second.upgrade_id).state, "expired");
+  assert.deepEqual(mock.state.teams.acme.billing!.pending_actions, []);
+});
+
+test("a takeover cancels an old owner recorded unpaid, even if Stripe now reports it active", async () => {
+  const first = (await start()).body;
+  const old = await pay(first.upgrade_id);
+  mock.stripe.setStatus(old, "unpaid");
+  await subscriptionEvent(old);   // committed: the owner is unpaid, the team back at its base
+  assert.equal((await me()).plan, "starter");
+  const second = (await start()).body;
+  mock.stripe.setStatus(old, "active");   // revived in Stripe, its event not yet delivered
+  await pay(second.upgrade_id);
+  assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, mock.stripe.sessions.get(sessionOf(second.upgrade_id).id)!.subscription);
+  assert.equal(mock.stripe.subscriptions.get(old)!.status, "canceled");
+});
+
+test("a former owner whose takeover cancellation is still pending never takes ownership back", async () => {
+  const first = (await start()).body;
+  const old = await pay(first.upgrade_id);
+  mock.stripe.setStatus(old, "unpaid");
+  await subscriptionEvent(old);
+  const second = (await start()).body;
+  (mock.stripe as any).refuseCancel?.add(old);   // optional, so the test runs (and fails) on a mock without it
+  const sub2 = await pay(second.upgrade_id);
+  assert.deepEqual(mock.state.teams.acme.billing!.pending_actions, [{ kind: "cancel_subscription", subscription_id: old }]);
+  mock.stripe.setStatus(sub2, "canceled");
+  await subscriptionEvent(sub2, "customer.subscription.deleted");
+  mock.stripe.setStatus(old, "active");
+  await subscriptionEvent(old);
+  assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, sub2);
+  assert.equal((await me()).plan, "starter");
+});
+
+test("a recorded duplicate never takes ownership, even after the owner it duplicated ends", async () => {
+  const first = (await start()).body;
+  attempt(first.upgrade_id).state = "expired";
+  const second = (await start()).body;
+  const owner = await pay(second.upgrade_id);
+  attempt(first.upgrade_id).state = "pending";
+  mock.state.teams.acme.billing!.current_attempt_id = second.upgrade_id;
+  const sessionId = sessionOf(first.upgrade_id).id;
+  const dup = mock.stripe.complete(sessionId);
+  await deliver("checkout.session.completed", { id: sessionId, subscription: dup, metadata: sessionOf(first.upgrade_id).metadata });
+  assert.equal(attempt(first.upgrade_id).state, "duplicate");
+  // Its cancellation is not confirmed: Stripe refuses it and still reports the duplicate live.
+  (mock.stripe as any).refuseCancel?.add(dup);
+  mock.stripe.setStatus(dup, "active");
+  mock.stripe.setStatus(owner, "canceled");
+  await subscriptionEvent(owner, "customer.subscription.deleted");
+  await subscriptionEvent(dup);
+  assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, owner);
+  assert.equal((await me()).plan, "starter");
+  assert.equal(mock.stripe.subscriptions.get(dup)!.status, "active");
+});
+
+test("only the ADR's subscribed event types are dispatched; invoice.created grants nothing", async () => {
+  const up = (await start()).body;
+  const s = sessionOf(up.upgrade_id);
+  const sub = await pay(up.upgrade_id, { webhook: false });
+  for (const type of ["invoice.created", "invoice.finalized", "invoice.upcoming", "checkout.session.updated", "customer.subscription.trial_will_end", "customer.updated"]) {
+    assert.equal((await deliver(type, { id: s.id, subscription: sub, metadata: s.metadata })).status, 200, type);
+    assert.equal((await me()).plan, "starter", type);
+  }
+  assert.equal(attempt(up.upgrade_id).state, "pending");
+  await deliver("invoice.paid", { id: "in_1", subscription: sub });
+  assert.equal((await me()).plan, "pro");
+});
+
+test("a pending attempt is not expired or replaced without Stripe's word on its session", async () => {
+  const up = (await start()).body;
+  mock.stripe.sessions.delete(sessionOf(up.upgrade_id).id);
+  attempt(up.upgrade_id).session_id = null;
+  now += 56 * 60_000;
+  const r = await start();
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, "upgrade_in_progress");
+  assert.equal(attempt(up.upgrade_id).state, "pending");
+});
+
+test("recovery only finds a session of the team's Customer created since the reservation", async () => {
+  const up = (await start()).body;
+  const s = sessionOf(up.upgrade_id);
+  Object.assign(attempt(up.upgrade_id), { state: "reserving", session_id: null, url: null, expires_at: null, reserved_at: now });
+  s.customer = "cus_someone_else";
+  now += 61_000;
+  assert.equal((await poll()).body.upgrade.state, "abandoned");
+  const again = (await start()).body;
+  Object.assign(attempt(again.upgrade_id), { state: "reserving", session_id: null, url: null, expires_at: null, reserved_at: now });
+  sessionOf(again.upgrade_id).created = now - 61_000;   // older than the reservation window
+  now += 61_000;
+  assert.equal((await poll()).body.upgrade.state, "abandoned");
+});
+
+test("the signature binds the raw bytes on the wire, not a re-encoding of them", async () => {
+  const up = (await start()).body;
+  const s = sessionOf(up.upgrade_id);
+  const t = Math.floor(now / 1000);
+  // Insignificant JSON whitespace, signed independently of signStripe.
+  const spaced = `{\n  "id" : "evt_ws",\n  "type" : "checkout.session.expired",\n  "data" : { "object" : { "id" : "${s.id}", "metadata" : { "team" : "acme", "attempt_id" : "${up.upgrade_id}" } } }\n}\n`;
+  const hmac = (body: Buffer) => createHmac("sha256", mock.webhookSecret).update(Buffer.concat([Buffer.from(`${t}.`), body])).digest("hex");
+  assert.equal((await deliver("", {}, { raw: Buffer.from(spaced), sig: `t=${t},v1=${hmac(Buffer.from(spaced))}` })).status, 200);
+  assert.equal(attempt(up.upgrade_id).state, "expired");
+  // A byte that is not valid UTF-8: decoding before the HMAC would change it.
+  const bytes = Buffer.concat([Buffer.from('{"id":"evt_b","type":"charge.succeeded","data":{"object":{"note":"'), Buffer.from([0xff]), Buffer.from('"}}}')]);
+  assert.equal((await deliver("", {}, { raw: bytes, sig: `t=${t},v1=${hmac(bytes)}` })).status, 200);
+});
+
+test("the billing portal refuses a team with no Customer yet, without creating billing state", async () => {
+  const r = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, "validation_failed");
+  assert.equal(mock.state.teams.acme.billing, undefined);
+});
+
+test("the base plan is recorded at takeover, from the team's plan at that moment", async () => {
+  const up = (await start()).body;
+  mock.state.teams.acme.plan = "personal";   // ops changed the plan after the attempt started
+  mock.state.teams.acme.limit = 10;
+  const sub = await pay(up.upgrade_id);
+  mock.stripe.setStatus(sub, "canceled");
+  await subscriptionEvent(sub, "customer.subscription.deleted");
+  assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["personal", 10]);
+});
+
+test("every failed create leaves the attempt reserving and answers 503; a retry is told to wait 2 seconds", async () => {
+  mock.stripe.createFailures = ["fail", "fail", "fail"];
+  const r = await start();
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error.code, "internal");
+  const [a] = Object.values(mock.state.teams.acme.billing!.attempts);
+  assert.equal(a.state, "reserving");
+  assert.equal(mock.stripe.sessions.size, 0);
+  const retry = await start();
+  assert.equal(retry.status, 409);
+  assert.equal(retry.headers.get("retry-after"), "2");
+  assert.deepEqual(retry.body.error.details, { upgrade_id: a.id, state: "reserving" });
+  now += 61_000;
+  assert.equal((await poll()).body.upgrade.state, "abandoned");
+});
+
+test("a lost create response is retried with the same request and returns the one session it created", async () => {
+  mock.stripe.createFailures = ["lost"];
+  const r = await start();
+  assert.equal(r.status, 201);
+  assert.equal(mock.stripe.sessions.size, 1);
+  assert.equal(r.body.url, `https://checkout.stripe.com/c/pay/${[...mock.stripe.sessions.keys()][0]}`);
+});
+
+test("a webhook that moves the attempt before the route stores its response wins, with null link fields", async () => {
+  mock.stripe.onCreate = (s) => {
+    mock.stripe.onCreate = null;
+    const sub = mock.stripe.complete(s.id);
+    assert.equal(deliverNow("checkout.session.completed", { id: s.id, subscription: sub, metadata: s.metadata }), 200);
+  };
+  const r = await start();
+  assert.equal(r.status, 201);
+  assert.deepEqual([r.body.state, r.body.url, r.body.expires_at], ["complete", null, null]);
+  assert.equal((await me()).plan, "pro");
+});
+
+test("the contract requires a pending attempt's link and expiry, and a well-formed expiry", () => {
+  const upgrade = { upgrade_id: UPG, plan: "pro", url: "https://checkout.stripe.com/c/pay/cs_1", expires_at: "2026-12-07T19:00:00Z", state: "pending" };
+  assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at: "2026-12-07T19:00:00.000Z" });
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, url: null }));
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at: null }));
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at: "tomorrow" }));
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, upgrade_id: "upg_1" }));
+  assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, state: "processing", url: null, expires_at: null });
+});
+
+test("the contract's upgrade 409 names an attempt fully or not at all, and admits only the two upgrade codes", () => {
+  assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "contention" } });
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: UPG } } }));
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { state: "reserving" } } }));
+  assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "quota_exceeded", message: "m" } }));
 });
