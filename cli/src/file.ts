@@ -25,13 +25,11 @@ export function assertTeamSlug(slug: string): void {
   if (!TEAM_SLUG.test(slug)) throw new LookoutError("usage", `not a team slug: ${JSON.stringify(slug)}`);
 }
 
-/** The file for team `slug` when no `--file` is given: always `lookout.<slug>.yaml`, never a bare `lookout.yaml`. */
+/** The file for team `slug` when no `--file` is given: always `lookout.<slug>.yaml`, never a bare `lookout.yaml`.
+ *  The caller checks that the file's inside team matches (via `assertFileTeam` once it has read the file). */
 export function teamFile(io: Io, slug: string): string {
   assertTeamSlug(slug);
-  const path = filePath(io, `lookout.${slug}.yaml`);
-  const existing = readFile(path);
-  if (existing && existing.team !== slug) throw new LookoutError("usage", `${path} is team ${existing.team}, not ${slug}`);
-  return path;
+  return filePath(io, `lookout.${slug}.yaml`);
 }
 
 /** The monitor file a command acts on: an explicit `--file`, else the `--team`'s file, else `lookout.yaml`. */

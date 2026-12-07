@@ -21,7 +21,7 @@ export async function resolveTeam(io: Io, flag?: string, fileTeam?: string): Pro
   return me.teams[0].slug;
 }
 
-/** The path prefix for the team named by the `--team` and `--file` values. A `--team` alone names the team directly. */
+/** The path prefix for the team named by the `--team` and `--file` values. */
 export async function teamPath(io: Io, values: { team?: string; file?: string }): Promise<string> {
   if (values.team !== undefined) assertTeamSlug(values.team);
   if (values.team && !values.file) return teamBase(values.team);

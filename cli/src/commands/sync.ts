@@ -34,19 +34,18 @@ const line = (c: Change) => c.action === "create" ? `+ create ${c.name}` : c.act
  */
 function unconfirmedHint(details: Record<string, unknown> | undefined, target: string): string {
   const rev = details?.current_revision;
-  const f = target;
   const state = Number.isInteger(rev)
     ? `; revision ${rev} is stored, but its compile was not confirmed queued, so the engine may still run earlier rules`
     : "; the apply was not confirmed, and the server may or may not have stored it";
   return [
     state,
     "\nrecover:",
-    `\n  1. run: lookout pull${f}`,
+    `\n  1. run: lookout pull${target}`,
     "\n     If it exits 15 (local changes), the server's monitors differ from the file: another change landed, or yours was not stored.",
-    ` Copy the file, run lookout pull --force${f} to get the current monitors and revision, then redo your edits from the copy.`,
-    `\n  2. run: lookout plan${f}`,
+    ` Copy the file, run lookout pull --force${target} to get the current monitors and revision, then redo your edits from the copy.`,
+    `\n  2. run: lookout plan${target}`,
     "\n     If it lists changes, check them and run the command on its last line (it adds --prune when the plan deletes).",
-    ` If it says nothing to apply, run lookout apply${f} anyway: an apply that changes nothing re-queues the compile.`,
+    ` If it says nothing to apply, run lookout apply${target} anyway: an apply that changes nothing re-queues the compile.`,
     "\nRunning the failed apply again on its own is not a reliable recovery.",
   ].join("");
 }
@@ -84,10 +83,16 @@ function needFile(path: string, target: string): LookoutFile {
   return f;
 }
 
+/** The file at a `--team`'s path must hold that team; the file name is a selector, its `team` is the truth. */
+function assertFileTeam(path: string, file: LookoutFile | null, team: string | undefined): void {
+  if (team && file && file.team !== team) throw new LookoutError("usage", `${path} is team ${file.team}, not ${team}`);
+}
+
 export async function pull(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: { ...TEAM_OPTS, force: { type: "boolean" } }, allowPositionals: false });
   const path = monitorFilePath(io, values);
   const local = readFile(path);
+  assertFileTeam(path, local, values.team);
   const slug = await resolveTeam(io, values.team, local?.team);
   const remote = await api<Listing>(io, "GET", `${teamBase(slug)}/monitors`);
   const changes = local ? diff(local.monitors, remote.monitors) : [];
@@ -112,7 +117,7 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
   const target = teamTarget(values);
   const path = monitorFilePath(io, values);
   const f = needFile(path, target);
-  if (values.team && f.team !== values.team) throw new LookoutError("usage", `${path} is team ${f.team}, not ${values.team}`);
+  assertFileTeam(path, f, values.team);
   const lookback = values.lookback ?? "30d";
   const r = await guarded(json, () => api<PlanResult>(io, "POST", `${teamBase(f.team)}/plan`,
     { body: { base_revision: f.revision, monitors: f.monitors, lookback } }), target);
@@ -134,7 +139,7 @@ export async function apply(io: Io, args: string[], json: boolean): Promise<void
   const target = teamTarget(values);
   const path = monitorFilePath(io, values);
   const f = needFile(path, target);
-  if (values.team && f.team !== values.team) throw new LookoutError("usage", `${path} is team ${f.team}, not ${values.team}`);
+  assertFileTeam(path, f, values.team);
   const saved = readPrivate(io, stateName("plans", path)) as { plan_id?: unknown; api_url?: unknown } | null;
   if (!saved || typeof saved.plan_id !== "string" || typeof saved.api_url !== "string" || !sameApi(io, saved.api_url)) {
     throw new LookoutError("plan_required", `no plan for this file against this API; run: lookout plan${target}`);
