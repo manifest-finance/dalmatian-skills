@@ -3,6 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { assertMatchesContract } from "./contract.js";
 import { diff, listKey, normalise, validate } from "./monitors.js";
+import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
+import { ApiError, STATUS } from "./errors.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -29,6 +31,8 @@ export interface MockTeam {
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
   /** Compile errors by monitor name at the current revision, as the compiler Lambda records them; an apply that changes the set clears them. */
   notRunning: Record<string, string>;
+  /** The team's billing item and upgrade attempts (lookout-api ADR-0009), created by its first upgrade or portal request. */
+  billing?: MockBilling;
 }
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
@@ -43,14 +47,12 @@ export interface MockHandle {
   expireDevice(userCode: string): void;
   slowDownNext(): void;
   seen: Set<string>;
-}
-
-const STATUS: Record<string, number> = {
-  internal: 500, unauthorized: 401, not_found: 404, stale_revision: 412, plan_required: 409,
-  prune_required: 409, validation_failed: 422, unsupported_network: 422, quota_exceeded: 403,
-};
-class ApiError extends Error {
-  constructor(public code: string, message: string, public details?: object) { super(message); }
+  /** The in-memory Stripe the upgrade routes use; tests pay or expire its Checkout Sessions. */
+  stripe: FakeStripe;
+  /** The signing secret POST /webhooks/stripe verifies Stripe-Signature with. */
+  webhookSecret: string;
+  /** Delivers a webhook in-process, for a test that must land one inside a route call (FakeStripe.onCreate). Returns the status. */
+  stripeWebhook(raw: string | Buffer, signature: string): number;
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
@@ -106,9 +108,10 @@ const SCHEMA = {
   },
 };
 
-interface Ctx { params: string[]; body: any; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
-type Reply = { status: number; body?: unknown };
-interface Route { method: string; template: string; re: RegExp; auth: boolean; handler: (c: Ctx) => Reply }
+interface Ctx { params: string[]; body: any; raw: Buffer; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
+/** rawBody: the handler reads the body itself (the Stripe webhook verifies its signature before parsing). */
+interface Route { method: string; template: string; re: RegExp; auth: boolean; rawBody: boolean; handler: (c: Ctx) => Reply }
 
 function seedState(): MockState {
   return {
@@ -130,10 +133,10 @@ function seedState(): MockState {
   };
 }
 
-async function readBody(req: IncomingMessage): Promise<string> {
+async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
@@ -176,8 +179,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   };
 
   const routes: Route[] = [];
-  const route = (method: string, template: string, auth: boolean, handler: (c: Ctx) => Reply) =>
-    routes.push({ method, template, auth, handler, re: new RegExp("^" + template.replace(/\{\w+\}/g, "([^/]+)") + "$") });
+  const route = (method: string, template: string, auth: boolean, handler: (c: Ctx) => Reply, rawBody = false) =>
+    routes.push({ method, template, auth, rawBody, handler, re: new RegExp("^" + template.replace(/\{\w+\}/g, "([^/]+)") + "$") });
 
   route("GET", "/.well-known/oauth-authorization-server", false, () => ({
     status: 200,
@@ -351,6 +354,19 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 200, body: { alerts } };
   });
 
+  // Paid-plan upgrades (lookout-api ADR-0009).
+  const stripe = new FakeStripe();
+  const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
+  const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam });
+  route("POST", "/v1/teams/{team}/upgrade", true, (c) => billing.start(teamParam(c), c.body, c.email!));
+  route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
+  route("POST", "/v1/teams/{team}/billing-portal", true, (c) => {
+    const t = teamParam(c);
+    if (c.email!.startsWith("token:")) throw new ApiError("validation_failed", "team tokens cannot open the billing portal; sign in as a person");
+    return billing.portal(t);
+  });
+  route("POST", "/webhooks/stripe", false, (c) => billing.webhook(c.raw, c.headers["stripe-signature"] as string | undefined), true);
+
   const oauth = (status: number, body: unknown): Reply => ({ status, body });
   const oauthErr = (error: string) => oauth(400, { error });
   const oauthRoutes = async (method: string, path: string, form: URLSearchParams): Promise<Reply | null> => {
@@ -392,13 +408,14 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
     const path = new URL(req.url ?? "/", "http://x").pathname;
-    const send = (status: number, body: unknown, template = path) => {
+    const send = (status: number, body: unknown, template = path, headers: Record<string, string> = {}) => {
       seen.add(`${method} ${template} ${status}`);
-      res.writeHead(status, body === undefined ? {} : { "content-type": "application/json" });
+      res.writeHead(status, body === undefined ? headers : { ...headers, "content-type": "application/json" });
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
     try {
-      const raw = await readBody(req);
+      const bytes = await readBody(req);
+      const raw = bytes.toString("utf8");
       // Scenario controls: outside the OpenAPI contract and the bearer check.
       if (path.startsWith("/__mock/")) {
         const b = raw ? JSON.parse(raw) : {};
@@ -433,20 +450,20 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             email = entry.email;
           }
           let body: any;
-          if (raw && (r.method === "POST" || r.method === "PUT")) {
+          if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT")) {
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ params: m!.slice(1), body, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
+          reply = r.handler({ params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
-          reply = { status: STATUS[e.code], body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
+          reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
         }
         try {
           assertMatchesContract(method, r.template, reply.status, reply.body);
         } catch (e) {
           return send(500, { error: { code: "internal", message: (e as Error).message } }, r.template);
         }
-        return send(reply.status, reply.body, r.template);
+        return send(reply.status, reply.body, r.template, reply.headers);
       }
       send(reply.status, reply.body);
     } catch (e) {
@@ -458,7 +475,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   return {
-    url, state, seen,
+    url, state, seen, stripe, webhookSecret,
+    stripeWebhook: (raw, signature) => billing.webhook(Buffer.from(raw), signature).status,
     close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
     approve: (uc) => mustSetStatus(uc, "approved"),
     deny: (uc) => mustSetStatus(uc, "denied"),
