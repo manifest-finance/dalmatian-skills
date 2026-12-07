@@ -1,6 +1,8 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
+import { readFile } from "../src/file.js";
 import { setup, signIn, seed, startStub, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -52,18 +54,31 @@ test("status --json prints the server response", async () => {
   assert.equal(JSON.parse(ctx.out()).monitors[0].name, "A");
 });
 
-test("status uses the team in the file; a different --team is a usage error", async () => {
+test("status uses the team in the file, and --team repeating it is fine", async () => {
   write(ctx, FILE(0));
   assert.equal(await ctx.lookout("status", "--json"), 0, ctx.err());
   assert.equal(await ctx.lookout("status", "--team", "acme", "--json"), 0, ctx.err());
-  assert.equal(await ctx.lookout("status", "--team", "globex"), EXIT.usage);
-  assert.match(ctx.err(), /globex.*acme/);
 });
 
-test("pull with a --team that differs from the file's team is a usage error", async () => {
-  write(ctx, FILE(0));
-  assert.equal(await ctx.lookout("pull", "--team", "globex"), EXIT.usage);
-  assert.match(ctx.err(), /globex.*acme/);
+test("--team selects the team directly, ignoring a lookout.yaml for another team", async () => {
+  ctx.mock.state.teams.globex.members.push("dev@example.com");   // the signed-in user
+  ctx.mock.state.teams.globex.monitors = [M("G")];
+  write(ctx, FILE(0));                                            // lookout.yaml for team acme
+  assert.equal(await ctx.lookout("status", "--team", "globex", "--json"), 0, ctx.err());
+  assert.equal(JSON.parse(ctx.out()).monitors[0].name, "G");
+});
+
+test("channel list --team uses the slug directly", async () => {
+  ctx.mock.state.teams.globex.members.push("dev@example.com");
+  write(ctx, FILE(0));                                  // lookout.yaml for team acme
+  assert.equal(await ctx.lookout("channel", "list", "--team", "globex"), 0, ctx.err());
+  assert.match(ctx.out(), /no channels/);               // globex has none; acme has "security"
+});
+
+test("pull --team resolves a per-team file, not the plain lookout.yaml", async () => {
+  write(ctx, FILE(0));   // lookout.yaml for team acme
+  assert.equal(await ctx.lookout("pull", "--team", "globex"), EXIT.not_found);
+  assert.equal(readFile(join(ctx.cwd, "lookout.yaml"))!.team, "acme");   // untouched
 });
 
 test("status without a file uses --team", async () => {

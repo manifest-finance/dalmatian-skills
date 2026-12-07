@@ -1,6 +1,6 @@
 import { LookoutError } from "./errors.js";
 import { api } from "./api.js";
-import { filePath, readFile } from "./file.js";
+import { assertTeamSlug, filePath, readFile } from "./file.js";
 import type { Io } from "./main.js";
 
 /** The `--team` and `--file` options shared by the commands that act on one team. */
@@ -23,5 +23,7 @@ export async function resolveTeam(io: Io, flag?: string, fileTeam?: string): Pro
 
 /** The path prefix for the team named by the `--team` and `--file` values. */
 export async function teamPath(io: Io, values: { team?: string; file?: string }): Promise<string> {
+  if (values.team !== undefined) assertTeamSlug(values.team);
+  if (values.team && !values.file) return teamBase(values.team);
   return teamBase(await resolveTeam(io, values.team, readFile(filePath(io, values.file))?.team));
 }

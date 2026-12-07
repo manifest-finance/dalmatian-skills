@@ -117,12 +117,12 @@ To see whether your monitor has fired, run `lookout alerts --team e2e --since 1h
 
 Do the [Setup](#setup) steps above (skip the skills in step 2), then:
 
-1. In a new, empty directory (so no `lookout.yaml` from the mock walkthrough is in the way), write the team's current monitors to `lookout.yaml`. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
+1. In a new, empty directory, write the team's current monitors to a file. Because you pass `--team e2e`, `pull` writes `lookout.e2e.yaml` (named after the team); the rest of this walkthrough passes `--team e2e` too so every command acts on that file. The file holds the whole team's monitors, including other testers', and `plan` and `apply` need the `revision` that `pull` writes:
 
    ```sh
    mkdir lookout-staging && cd lookout-staging
    lookout pull --team e2e
-   lookout channel list    # e2e-discord  discord
+   lookout channel list --team e2e    # e2e-discord  discord
    ```
 
    When the team has no monitors, the file ends with an empty list:
@@ -147,34 +147,34 @@ Do the [Setup](#setup) steps above (skip the skills in step 2), then:
        enabled: true
    ```
 
-   If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it, indented as above. Pasting the entry below `monitors: []` does not make a list. Keep a copy of your entry somewhere outside `lookout.yaml`; you may need to add it again (see step 3).
+   If the file says `monitors: []`, replace that line with `monitors:` and put the entry under it, indented as above. Pasting the entry below `monitors: []` does not make a list. Keep a copy of your entry somewhere outside `lookout.e2e.yaml`; you may need to add it again (see step 3).
 
    `expression` refers to the event's parameter names and compares raw on-chain integers: USDC has 6 decimals, so 1,000,000,000 USDC is `1000000000000000`. `lookout schema` lists every field, network and check.
 
 3. Preview:
 
    ```sh
-   lookout plan        # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
+   lookout plan --team e2e    # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
    ```
 
-   **Stop and read the plan.** Continue only if `plan` succeeded, lists exactly one change, `+ create <your monitor>` (no `- delete` or `~ update`), and ends with `ready; run: lookout apply`. If it ends with `does not fit the team's monitor limit`, the team is full: do not apply. When the plan is ready:
+   **Stop and read the plan.** Continue only if `plan` succeeded, lists exactly one change, `+ create <your monitor>` (no `- delete` or `~ update`), and ends with `ready; run: lookout apply --team e2e`. If it ends with `does not fit the team's monitor limit`, the team is full: do not apply. When the plan is ready:
 
    ```sh
-   lookout apply
+   lookout apply --team e2e
    ```
 
    If the plan shows a change you did not make, or `plan` or `apply` fails with `stale_revision` (exit 12), someone else changed the team since your pull. Refresh the file and add your entry again:
 
    ```sh
-   lookout pull
+   lookout pull --team e2e
    ```
 
-   Because your file has an edit the server does not have, `pull` lists the differences, leaves the file alone and exits 15 (`local_changes`). Discard your copy of the file with `lookout pull --force`, add only your saved entry again as in step 2, and run `lookout plan` again.
+   Because your file has an edit the server does not have, `pull` lists the differences, leaves the file alone and exits 15 (`local_changes`). Discard your copy of the file with `lookout pull --team e2e --force`, add only your saved entry again as in step 2, and run `lookout plan --team e2e` again.
 
 4. Check it is running and look for alerts:
 
    ```sh
-   lookout status                     # NAME  STATE  ALERTS 24H  LAST ALERT; yours should be active
+   lookout status --team e2e          # NAME  STATE  ALERTS 24H  LAST ALERT; yours should be active
    lookout alerts --team e2e --since 1h
    ```
 
@@ -189,20 +189,20 @@ Do the [Setup](#setup) steps above (skip the skills in step 2), then:
 5. Remove your monitor when you are done. There is no remove command: you delete the entry from the file and apply with `--prune`. `--prune` deletes every monitor missing from your file, including other testers', so work from a fresh pull and check the plan before you prune.
 
    ```sh
-   lookout pull
+   lookout pull --team e2e
    ```
 
-   Continue only if `pull` succeeded. If it exits 15 (`local_changes`), run `lookout pull --force`. Then delete your monitor's entry from `lookout.yaml` and nothing else. If yours was the only entry, change the remaining `monitors:` line back to `monitors: []`; a bare `monitors:` is not a list, and `plan` rejects the file. Preview:
+   Continue only if `pull` succeeded. If it exits 15 (`local_changes`), run `lookout pull --team e2e --force`. Then delete your monitor's entry from `lookout.e2e.yaml` and nothing else. If yours was the only entry, change the remaining `monitors:` line back to `monitors: []`; a bare `monitors:` is not a list, and `plan` rejects the file. Preview:
 
    ```sh
-   lookout plan            # - delete alice USDC transfer >= 1B ... ready; run: lookout apply --prune
+   lookout plan --team e2e    # - delete alice USDC transfer >= 1B ... ready; run: lookout apply --team e2e --prune
    ```
 
-   **Stop and read the plan.** Never run `apply --prune` unless the `plan` you ran just before it succeeded, lists exactly one change, `- delete <your monitor>` (no other `- delete`, `+ create` or `~ update`), and ends with `ready; run: lookout apply --prune`. If `plan` fails, including with `stale_revision` (exit 12), or lists anything else, do not prune: run `lookout pull --force` and start this step again. When the plan is right:
+   **Stop and read the plan.** Never run `apply --prune` unless the `plan` you ran just before it succeeded, lists exactly one change, `- delete <your monitor>` (no other `- delete`, `+ create` or `~ update`), and ends with `ready; run: lookout apply --team e2e --prune`. If `plan` fails, including with `stale_revision` (exit 12), or lists anything else, do not prune: run `lookout pull --team e2e --force` and start this step again. When the plan is right:
 
    ```sh
-   lookout apply --prune
-   lookout status          # your monitor is gone
+   lookout apply --team e2e --prune
+   lookout status --team e2e    # your monitor is gone
    ```
 
 ## Run against the mock
@@ -230,9 +230,9 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | Command | What it does |
 | --- | --- |
 | `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. |
-| `pull` | Write the server's monitors to `lookout.yaml` (`--team`, `--force`, `--file`). |
-| `plan` | Preview the changes in `lookout.yaml` and a backtest (`--lookback`, `--file`). |
-| `apply` | Apply the planned changes (`--prune` allows deletions, `--file`). |
+| `pull` | Write the server's monitors to a file (`--team`, `--force`, `--file`). |
+| `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). |
+| `apply` | Apply the planned changes (`--team`, `--prune` allows deletions, `--file`). |
 | `status` | Show each monitor's state (`active`, `paused` or `not_running`), alerts in the last 24 hours and last alert. A `not_running` monitor is enabled but the control plane rejected it or could not compile it; status prints `<name> is not running: <reason>` under the table. Fix what the reason names; applying the same definition again does not help. The compile runs after `apply` returns, so `active` right after an apply means the server accepted the change, not that the engine runs it. |
 | `alerts` | List alerts, newest first (`--monitor <name>`, `--since <duration>`, default `24h`; durations look like `12h` or `7d`). |
 | `schema` | Show the `lookout.yaml` fields, networks, channel types and checks, as the server reports them. |
@@ -243,7 +243,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `token issue <name>` | Issue a team token for a CI job or an agent, valid for 90 days or `--expires-in-days <n>` (1 to 365). The token is printed once, alone on standard output, so it can be piped into a secret store; set it as `LOOKOUT_TOKEN` where it runs. A team holds at most 50 unrevoked tokens. |
 | `token revoke <id>` | Revoke a token by the 32-character id that `token list` shows, never the token itself. The next request made with it is refused. |
 
-`pull`, `status`, `alerts`, `channel` and `token` use the team in `lookout.yaml` when the file exists. If `--team` is also given and names a different team, the command fails with a usage error. With no file, it uses `--team`, otherwise your only team. `plan` and `apply` always use the file's team. `--file` selects a different file.
+A command with neither `--team` nor `--file` behaves as before: it uses `lookout.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `lookout.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `lookout.yaml`), while `status`, `alerts`, `channel` and `token` act on the team without reading a file. A `lookout.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
 
 `lookout.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 
