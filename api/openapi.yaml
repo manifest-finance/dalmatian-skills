@@ -358,6 +358,152 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  # Paid-plan upgrades (lookout-api ADR-0009): Stripe Checkout in subscription mode, confirmed only by the signed
+  # webhook below. No card data reaches Lookout or the agent.
+  /v1/teams/{team}/upgrade:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    post:
+      description: >-
+        Starts a paid-plan upgrade and returns a Stripe-hosted Checkout URL for a person to open and pay. Any member
+        identity may start one, team tokens included, because only a person on Stripe's page can pay. Asking again
+        for the same plan while the team's attempt is pending, with its expires_at more than 5 minutes away, returns
+        that attempt unchanged, so an agent that asks twice gets the same link. A pending attempt for another plan,
+        or one about to expire, is expired first. The response can show a state other than pending when the
+        Stripe webhook moved the attempt before this request stored its Checkout response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpgradeRequest" }
+      responses:
+        "201":
+          description: The team's current upgrade attempt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upgrade" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: >-
+            already_subscribed: the team's subscription is live (active, trialing or past_due); changing plan is
+            the Billing Portal's job. upgrade_in_progress: an attempt is reserving or processing, or its link was
+            paid while this request tried to replace it; details carries that attempt's upgrade_id and state.
+          headers:
+            Retry-After:
+              description: Seconds to wait; sent with upgrade_in_progress while an attempt is still reserving
+              schema: { type: integer, minimum: 0 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: validation_failed; plan is not a paid plan in the catalogue, or the body is malformed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: >-
+            internal. Every attempt to create the Checkout Session failed. The attempt stays reserving and is
+            settled later by recovery; retry after a short wait.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    get:
+      description: >-
+        The team's current upgrade attempt and the team's current plan and limit. A pending attempt past its
+        expires_at is resolved from Stripe, never from the clock alone, so a paid link is never reported expired.
+        Poll until the state is terminal (complete, failed, expired, abandoned or duplicate).
+      responses:
+        "200":
+          description: The current attempt, or null if the team never started one, and the team's plan and limit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpgradeStatus" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/billing-portal:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    post:
+      description: >-
+        Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
+        subscription, changes the card or views invoices. A person's bearer only; a team token is refused, because
+        the portal shows the card's last four digits and can cancel the subscription.
+      responses:
+        "200":
+          description: Portal session created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingPortal" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /webhooks/stripe:
+    post:
+      security: []
+      description: >-
+        Stripe's webhook endpoint, called by Stripe and never by the CLI. Authenticated by the Stripe-Signature
+        header: HMAC-SHA256 with the endpoint's signing secret over "<t>.<raw body>", compared in constant time with
+        every v1 value, with 300 seconds of timestamp tolerance. The handler does not apply an event's contents:
+        it syncs the named subscription's current state from Stripe, so events may arrive late, twice or out of
+        order. checkout.session.expired moves the attempt in its metadata to expired. An event without
+        Lookout's metadata, or for an unknown team, changes nothing and is answered 200.
+      parameters:
+        - { name: Stripe-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: A Stripe event object
+              type: object
+              required: [id, type, data]
+              properties:
+                id: { type: string }
+                type: { type: string }
+                data:
+                  type: object
+                  required: [object]
+                  properties:
+                    object: { type: object }
+      responses:
+        "200":
+          description: Event handled, or ignored and logged
+        "400":
+          description: Signature verification failed; no detail is given
+        "500":
+          description: internal. The event could not be applied yet; Stripe retries it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 components:
   securitySchemes:
     bearer:
@@ -368,6 +514,48 @@ components:
     name: { name: name, in: path, required: true, description: Channel name, schema: { type: string } }
     tokenId: { name: id, in: path, required: true, description: Team token id, schema: { type: string } }
   schemas:
+    UpgradeRequest:
+      type: object
+      required: [plan]
+      additionalProperties: false
+      properties:
+        plan: { type: string, minLength: 1, description: "A paid plan id from the catalogue, such as pro" }
+    UpgradeState:
+      description: >-
+        reserving: the attempt is recorded and its Checkout Session may or may not exist. pending: the session is
+        open and its URL has been returned. processing: the session is complete but its subscription is not yet
+        live. complete: the attempt's subscription took ownership of the team's plan. failed: the subscription
+        ended without becoming live. expired: Stripe expired the session. abandoned: a stale reservation for
+        which Stripe holds no session. duplicate: the subscription became live while another live subscription
+        owned the team; it is canceled and its payment refunded. The last five are terminal.
+      enum: [reserving, pending, processing, complete, failed, expired, abandoned, duplicate]
+    Upgrade:
+      type: object
+      required: [upgrade_id, plan, url, expires_at, state]
+      additionalProperties: false
+      properties:
+        upgrade_id: { type: string, pattern: "^upg_" }
+        plan: { type: string, description: The plan this attempt buys }
+        url: { type: [string, "null"], description: "The Stripe Checkout URL; null until the session is known" }
+        expires_at: { type: [string, "null"], description: "ISO 8601 UTC; when the Checkout link stops working, null until the session is known" }
+        state: { $ref: "#/components/schemas/UpgradeState" }
+    UpgradeStatus:
+      type: object
+      required: [upgrade, plan, limit]
+      additionalProperties: false
+      properties:
+        upgrade:
+          oneOf:
+            - $ref: "#/components/schemas/Upgrade"
+            - type: "null"
+        plan: { type: string, description: The team's current plan }
+        limit: { type: [integer, "null"], minimum: 0, description: "The team's current monitor limit; null is unlimited" }
+    BillingPortal:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        url: { type: string, description: The Stripe Customer Portal URL for the team }
     TokenCreate:
       type: object
       required: [name]
@@ -546,11 +734,11 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress]
             message: { type: string }
             details:
               type: object
-              description: Depends on the code. quota_exceeded carries limit and after, unsupported_network carries network.
+              description: Depends on the code. quota_exceeded carries limit and after, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named.
               properties:
                 errors:
                   description: validation_failed, one entry per problem; monitor is the name, or its position as "#0" when it has none.
@@ -564,6 +752,8 @@ components:
                       message: { type: string }
                 current_revision: { description: "stale_revision; and internal from monitor apply, the stored revision whose compile trigger was not confirmed queued", type: integer, minimum: 0 }
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
+                upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
+                state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
