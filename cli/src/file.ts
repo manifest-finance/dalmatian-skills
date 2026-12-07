@@ -19,6 +19,12 @@ export interface Change { action: "create" | "update" | "delete"; name: string; 
 
 export const filePath = (io: Io, flag?: string): string => resolve(io.cwd, flag ?? "lookout.yaml");
 
+const TEAM_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+/** A team slug names a file (`lookout.<slug>.yaml`), so it must be a safe slug before it reaches the filesystem. */
+export function assertTeamSlug(slug: string): void {
+  if (!TEAM_SLUG.test(slug)) throw new LookoutError("usage", `not a team slug: ${JSON.stringify(slug)}`);
+}
+
 const bad = (msg: string) => new LookoutError("validation_failed", msg);
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 

@@ -1,6 +1,6 @@
 import { LookoutError } from "./errors.js";
 import { api } from "./api.js";
-import { filePath, readFile } from "./file.js";
+import { assertTeamSlug, filePath, readFile } from "./file.js";
 /** The `--team` and `--file` options shared by the commands that act on one team. */
 export const TEAM_OPTS = { team: { type: "string" }, file: { type: "string" } };
 /** The API path prefix of a team. */
@@ -19,7 +19,11 @@ export async function resolveTeam(io, flag, fileTeam) {
         throw new LookoutError("usage", `choose a team with --team: ${me.teams.map((t) => t.slug).join(", ") || "(you are in no team)"}`);
     return me.teams[0].slug;
 }
-/** The path prefix for the team named by the `--team` and `--file` values. */
+/** The path prefix for the team named by the `--team` and `--file` values. A `--team` alone names the team directly. */
 export async function teamPath(io, values) {
+    if (values.team !== undefined)
+        assertTeamSlug(values.team);
+    if (values.team && !values.file)
+        return teamBase(values.team);
     return teamBase(await resolveTeam(io, values.team, readFile(filePath(io, values.file))?.team));
 }

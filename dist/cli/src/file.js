@@ -4,6 +4,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { parse, stringify } from "yaml";
 import { LookoutError } from "./errors.js";
 export const filePath = (io, flag) => resolve(io.cwd, flag ?? "lookout.yaml");
+const TEAM_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+/** A team slug names a file (`lookout.<slug>.yaml`), so it must be a safe slug before it reaches the filesystem. */
+export function assertTeamSlug(slug) {
+    if (!TEAM_SLUG.test(slug))
+        throw new LookoutError("usage", `not a team slug: ${JSON.stringify(slug)}`);
+}
 const bad = (msg) => new LookoutError("validation_failed", msg);
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Null when the file is absent. Checks only what the CLI needs to proceed; the server judges the rest. */
