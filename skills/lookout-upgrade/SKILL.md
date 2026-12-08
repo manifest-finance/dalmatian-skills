@@ -33,7 +33,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
    The link expires at <expires_at>.
    ```
 
-5. **Follow.** Run `lookout upgrade status --wait --json`, in the background as in step 4 when you can, and go to step 6. It returns as soon as the upgrade ends, or after 15 minutes, and exits 0 whenever it read the status, whatever the state. It retries failed reads by itself; if it still exits non-zero, it could not read the status at all: tell the user the outcome is not known yet, never that the upgrade failed, and offer to check again.
+5. **Follow.** Run `lookout upgrade status --wait --json`, in the background as in step 4 when you can, and go to step 6. It returns as soon as the upgrade ends, or after 15 minutes, and exits 0 whenever it read the status, whatever the state. It retries failed reads by itself. If the JSON has `read_error`, the last reads failed and the state shown is the one last read: say so, and that the outcome may still change. If it exits non-zero, it could not read the status at all: tell the user the outcome is not known yet, never that the upgrade failed, and offer to check again.
 6. **Result.** Read `upgrade.state`, `plan` and `limit` from the JSON:
    - `complete`: the team is on the new plan; report the plan and its limit. If another skill sent you here, go back to it and run its `lookout plan` again: the change that did not fit should now fit.
    - `pending`, `reserving` or `processing`: not finished after 15 minutes. Say which, and offer to check again with step 5; do not start another upgrade. `processing` means Stripe has not yet confirmed the upgrade, not that it was paid. A `pending` link with `link_expired` `true` must not be shown, as in step 2.

@@ -4,7 +4,7 @@ import { stringify } from "yaml";
 import { EXIT } from "../src/errors.js";
 import { WAIT_MS } from "../src/commands/upgrade.js";
 import { signStripe } from "../../mock/billing.js";
-import { setup, signIn, write, FILE, type Ctx } from "./helpers.js";
+import { setup, signIn, write, loginViaDeviceFlow, FILE, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
 let realFetch: typeof fetch;
@@ -89,7 +89,7 @@ test("upgrade --json prints the attempt, then the final status, one JSON line ea
   const [attempt, final] = ctx.out().trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(attempt.state, "pending");
   const { team, link_expired, ...upgrade } = attempt;
-  assert.deepEqual(final, { team, upgrade: { ...upgrade, state: "complete" }, plan: "pro", limit: 100 });
+  assert.deepEqual(final, { team, upgrade: { ...upgrade, state: "complete" }, plan: "pro", limit: 100, timed_out: false });
   assert.equal(ctx.err(), "");
 });
 
@@ -129,12 +129,27 @@ test("a status read that fails with a 5xx is tried again on the polling cadence,
   assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\n$/);
 });
 
-test("status reads that keep failing end the wait at the deadline with what was last known", async () => {
+test("status reads that keep failing after a successful read end the wait at the deadline, exit 0, with the state last read", async () => {
   await ctx.lookout("upgrade", "--start");
   intercept((method, n) => method === "GET" && n > 1 ? json(500, { error: { code: "internal", message: "internal error" } }) : undefined);
+  assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
+  assert.equal(ctx.clock.ms, WAIT_MS);
+  assert.match(ctx.out(), /^team acme: plan starter, 10 monitors\nwaiting for payment of the upgrade to pro/);
+  assert.match(ctx.out(), /\nstill pending after 15 minutes; the last status reads failed \(internal error\), so this is the state last read; the upgrade may still finish\n$/);
+  intercept((method, n) => method === "GET" && n > 1 ? json(500, { error: { code: "internal", message: "internal error" } }) : undefined);
+  assert.equal(await ctx.lookout("upgrade", "status", "--wait", "--json"), 0, ctx.err());
+  const r = JSON.parse(ctx.out());
+  assert.equal(r.upgrade.state, "pending");
+  assert.equal(r.timed_out, true);
+  assert.equal(r.read_error, "internal error");
+});
+
+test("status --wait exits non-zero only when no status read succeeded before the deadline", async () => {
+  await ctx.lookout("upgrade", "--start");
+  intercept((method) => method === "GET" ? json(500, { error: { code: "internal", message: "internal error" } }) : undefined);
   assert.equal(await ctx.lookout("upgrade", "status", "--wait"), EXIT.internal);
   assert.equal(ctx.clock.ms, WAIT_MS);
-  assert.match(ctx.err(), /could not read the upgrade status before the 15 minutes ran out \(internal error\); it was last pending; the upgrade may still finish; run: lookout upgrade status --wait\n$/);
+  assert.match(ctx.err(), /could not read the upgrade status before the 15 minutes ran out \(internal error\); the upgrade may still finish; run: lookout upgrade status --wait\n$/);
 });
 
 for (const state of ["complete", "failed", "expired", "abandoned", "duplicate"] as const)
@@ -328,4 +343,54 @@ test("a server's limit and error message are printed without control characters,
   reply = json(422, { error: { code: "validation_failed", message: "first\u001b[2J\nsecond" } });
   assert.equal(await ctx.lookout("upgrade", "status"), EXIT.validation_failed);
   assert.equal(ctx.err(), "error[validation_failed]: first[2J\nsecond\n");
+});
+
+// --- Review 6233550229 --------------------------------------------------------------------------------------------
+
+test("a fractional time left still reaches the API: the last capped read is sent", async () => {
+  await ctx.lookout("upgrade", "--start");
+  ctx.clock.ms = 0.25;
+  // The first read takes 875,000.25 ms, so after the 5 s pause 19,999.75 ms are left for the second.
+  const seen = intercept((method, n) => { if (method === "GET" && n === 1) ctx.clock.ms += 875_000.25; return undefined; });
+  onFirstSleep(() => pay());
+  assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
+  assert.equal(seen.gets(), 2);
+  assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\n$/);
+});
+
+test("a token refresh on the last poll does not carry the wait past its deadline", async () => {
+  await loginViaDeviceFlow(ctx);
+  await ctx.lookout("upgrade", "--start");
+  let refreshes = 0, lateGets = 0, deadline = 0;
+  const intercepted = intercept((method, n) => {
+    if (method !== "GET") return undefined;
+    if (n === 1) { deadline = ctx.clock.ms + WAIT_MS; ctx.clock.ms = deadline - 8000; return undefined; }   // 3 s left after the pause
+    if (ctx.clock.ms >= deadline) lateGets++;
+    return json(401, { error: { code: "unauthorized", message: "token expired" } });
+  });
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(init?.body ?? "").includes("grant_type=refresh_token")) { refreshes++; ctx.clock.ms += 10_000; }   // a slow refresh
+    return inner(input, init);
+  };
+  assert.equal(await ctx.lookout("upgrade", "status", "--wait", "--json"), 0, ctx.err());
+  assert.equal(refreshes, 1);
+  assert.equal(lateGets, 0, "a status read was sent after the deadline");
+  assert.equal(intercepted.gets(), 2);
+  const r = JSON.parse(ctx.out());
+  assert.equal(r.timed_out, true);
+  assert.equal(r.upgrade.state, "pending");
+});
+
+test("only an HTTP 503 with the wire code internal and the exact message is billing_disabled", async () => {
+  for (const [status, code] of [[502, "unavailable"], [503, "unavailable"], [500, "internal"]] as const) {
+    intercept((method) => method === "POST" ? json(status, { error: { code, message: "billing is not configured on this deployment" } }) : undefined);
+    await ctx.lookout("upgrade", "--start", "--json");
+    const e = JSON.parse(ctx.out()).error;
+    assert.equal(e.details.reason, "outcome_unknown", `HTTP ${status} ${code}`);
+    assert.doesNotMatch(e.message, /no upgrade was started/);
+  }
+  intercept((method) => method === "POST" ? json(503, { error: { code: "internal", message: "billing is not configured on this deployment" } }) : undefined);
+  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), EXIT.unavailable);
+  assert.equal(JSON.parse(ctx.out()).error.details.reason, "billing_disabled");
 });

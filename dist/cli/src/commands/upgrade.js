@@ -28,6 +28,8 @@ const linkExpired = (u) => u.state === "pending" && u.expires_at !== null && Dat
 /** The JSON output: the API's object, plus `link_expired` for a pending attempt. */
 const withLink = (u) => u.state === "pending" ? { ...u, link_expired: linkExpired(u) } : u;
 const statusJson = (team, s) => ({ team, ...s, upgrade: s.upgrade && withLink(s.upgrade) });
+const followedJson = (team, f) => ({ ...statusJson(team, f.s), timed_out: f.timedOut,
+    ...(f.readError !== undefined && { read_error: f.readError }) });
 /** The link, in the words ADR-0009 gives for it, naming the team so a person can check it is the right one. */
 const linkText = (team, u) => [
     `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
@@ -58,16 +60,20 @@ function stateText(u, t, team) {
     }
 }
 /** The team, its plan and limit, then where its upgrade stands. */
-function describe(team, s, t, timedOut) {
+function describe(team, f, t) {
+    const { s, timedOut, readError } = f;
     const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}`;
     const u = s.upgrade;
     if (!u)
         return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
-    return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes` : ""}`;
+    const stale = readError === undefined ? ""
+        : `; the last status reads failed (${p(readError)}), so this is the state last read; the upgrade may still finish`;
+    return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes${stale}` : ""}`;
 }
 /**
- * Poll GET /upgrade every POLL_MS until the attempt is terminal or WAIT_MS of wall-clock time has passed. Each
- * request is capped to the time left, and a read that fails transiently is tried again on the same cadence.
+ * Poll GET /upgrade every POLL_MS until the attempt is terminal or WAIT_MS of wall-clock time has passed. The deadline
+ * bounds each read, with any token refresh it needs, and a read that fails transiently is tried again on the same
+ * cadence. Reads that keep failing end the wait with the state last read; only a wait with no successful read throws.
  * Text mode reports each new state, and each failed read, on stderr.
  */
 async function follow(io, base, t, json) {
@@ -76,12 +82,9 @@ async function follow(io, base, t, json) {
     let seen = null;
     let last;
     let failure;
-    for (;;) {
-        const left = deadline - now();
-        if (left <= 0)
-            break;
+    while (Math.floor(deadline - now()) > 0) {
         try {
-            const s = await api(io, "GET", `${base}/upgrade`, { timeoutMs: Math.min(io.timeoutMs ?? 30000, left) });
+            const s = await api(io, "GET", `${base}/upgrade`, { deadline });
             last = s;
             failure = undefined;
             const state = s.upgrade?.state;
@@ -99,16 +102,15 @@ async function follow(io, base, t, json) {
             if (!json)
                 io.stderr(`could not read the upgrade status (${p(e.message)}); trying again...\n`);
         }
-        const pause = Math.min(POLL_MS, deadline - now());
+        const pause = Math.floor(Math.min(POLL_MS, deadline - now()));
         if (pause > 0)
             await io.sleep(pause);
     }
-    if (failure || !last) {
-        const known = last?.upgrade ? `; it was last ${p(String(last.upgrade.state))}` : "";
+    if (!last) {
         throw new LookoutError(failure?.code ?? "unavailable", `could not read the upgrade status before the 15 minutes ran out `
-            + `(${p(failure?.message ?? "no response")})${known}; the upgrade may still finish; run: lookout upgrade status${t} --wait`);
+            + `(${p(failure?.message ?? "no response")}); the upgrade may still finish; run: lookout upgrade status${t} --wait`);
     }
-    return { s: last, timedOut: true };
+    return { s: last, timedOut: true, ...(failure && { readError: failure.message }) };
 }
 /** The API's refusals and lost answers, with the next step a person or an agent can take. */
 function explain(e, t) {
@@ -122,8 +124,9 @@ function explain(e, t) {
         const what = typeof state === "string" ? `an upgrade for this team is already ${p(state)}` : "another upgrade for this team is starting";
         return new LookoutError(e.code, `${what}; run: lookout upgrade status${t} --wait`, e.details);
     }
-    if (e.code === "unavailable" && e.message === BILLING_OFF) {
-        // The API refused before storing anything or calling Stripe: no link exists.
+    if (e.http?.status === 503 && e.http.code === "internal" && e.message === BILLING_OFF) {
+        // The API's explicit refusal, made before it stores anything or calls Stripe: this request started no upgrade.
+        // The same words in any other answer (a gateway's 502, another code) prove nothing, so they stay outcome_unknown.
         return new LookoutError(e.code, `upgrades are not available on this deployment (${BILLING_OFF}); no upgrade was started `
             + "and the plan is unchanged", { ...e.details, reason: "billing_disabled" });
     }
@@ -167,15 +170,20 @@ async function start(io, args, json) {
         : linkText(team, attempt) + (values.start ? `\nTo follow the payment, run: lookout upgrade status${t} --wait` : ""));
     if (values.start)
         return;
-    const { s, timedOut } = await follow(io, base, t, json);
-    emit(io, json, statusJson(team, s), () => describe(team, s, t, timedOut));
+    const f = await follow(io, base, t, json);
+    emit(io, json, followedJson(team, f), () => describe(team, f, t));
 }
 async function status(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, wait: { type: "boolean" } }, allowPositionals: false });
     const { base, team, t } = await target(io, values);
-    const { s, timedOut } = values.wait ? await follow(io, base, t, json)
-        : { s: await api(io, "GET", `${base}/upgrade`), timedOut: false };
-    emit(io, json, statusJson(team, s), () => describe(team, s, t, timedOut));
+    if (values.wait) {
+        const f = await follow(io, base, t, json);
+        emit(io, json, followedJson(team, f), () => describe(team, f, t));
+    }
+    else {
+        const s = await api(io, "GET", `${base}/upgrade`);
+        emit(io, json, statusJson(team, s), () => describe(team, { s, timedOut: false }, t));
+    }
 }
 export async function upgrade(io, args, json) {
     const [sub, ...rest] = args;

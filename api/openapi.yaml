@@ -414,12 +414,15 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "503":
           description: >-
-            internal, in two cases. Billing is off: the deployment has no Stripe configuration, and the message is
-            exactly "billing is not configured on this deployment". This is checked after the body is validated
-            and before anything is stored or Stripe is called, so no attempt or Customer exists afterwards.
-            Otherwise every attempt to create the Checkout Session failed: the attempt stays reserving and is
-            settled later by recovery, so the caller cannot tell from this answer whether an upgrade started;
-            read GET /upgrade before retrying.
+            internal. Billing is off when the deployment has no Stripe configuration; the message is then exactly
+            "billing is not configured on this deployment". That refusal comes after the body is validated and
+            before anything is stored or Stripe is called, so this request creates nothing; records that already
+            exist are left unchanged, such as an earlier attempt or the team's Stripe Customer. Any other 503 means
+            a Stripe call failed (finding or creating the Customer, settling the current attempt, looking up the
+            plan's price, or creating the Checkout Session) or the plan has no Stripe price yet. Depending on the
+            step, a new attempt may or may not have been reserved; a reserved one stays reserving until recovery
+            settles it. The caller cannot tell from this answer whether an upgrade started, so read GET /upgrade
+            before retrying.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

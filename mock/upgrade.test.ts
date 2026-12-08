@@ -6,6 +6,7 @@ import { startMock, type MockHandle } from "./server.js";
 import { assertMatchesContract } from "./contract.js";
 import { createHmac } from "node:crypto";
 import { signStripe } from "./billing.js";
+import { readFileSync } from "node:fs";
 
 let now = Date.parse("2026-12-07T18:00:00Z");
 let mock: MockHandle;
@@ -631,4 +632,15 @@ test("already_subscribed carries lookout-api's message", async () => {
   const r = await start();
   assert.equal(r.status, 409);
   assert.equal(r.body.error.message, "the team already has a live subscription; change or cancel it through POST /billing-portal");
+});
+
+test("the POST /upgrade 503 description claims no more than the API knows (review 6233550229)", () => {
+  const doc = readFileSync(new URL("../../api/openapi.yaml", import.meta.url), "utf8");
+  const start = doc.indexOf("/v1/teams/{team}/upgrade:");
+  const d = doc.slice(doc.indexOf('"503":', start), doc.indexOf("    get:", start)).replace(/\s+/g, " ");
+
+  assert.doesNotMatch(d, /no attempt or Customer exists afterwards/);
+  assert.doesNotMatch(d, /Otherwise every attempt to create the Checkout Session failed/);
+  assert.match(d, /records that already exist are left unchanged/);
+  assert.match(d, /a new attempt may or may not have been reserved/);
 });

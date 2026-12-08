@@ -34,13 +34,28 @@ export const sameApi = (io: Io, stored: string): boolean => {
 
 interface Raw { status: number; text: string }
 
-async function send(io: Io, url: string, init: RequestInit, timeoutMs?: number): Promise<Raw> {
+const TIMED_OUT = "cannot reach the API: request timed out";
+
+/**
+ * The timeout for one request, in whole milliseconds (AbortSignal.timeout refuses a fraction): the usual per-request
+ * timeout, capped to what is left before `deadline`, a time on the io.now clock. Past the deadline nothing is sent.
+ */
+function budget(io: Io, deadline?: number): number {
+  const cap = io.timeoutMs ?? 30000;
+  if (deadline === undefined) return Math.max(1, Math.floor(cap));
+  const left = Math.floor(Math.min(cap, deadline - (io.now ?? (() => performance.now()))()));
+  if (left <= 0) throw new LookoutError("unavailable", TIMED_OUT);
+  return left;
+}
+
+async function send(io: Io, url: string, init: RequestInit, deadline?: number): Promise<Raw> {
+  const ms = budget(io, deadline);
   try {
     // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
-    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(timeoutMs ?? io.timeoutMs ?? 30000) });
+    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return { status: res.status, text: await res.text() };
   } catch (e) {
-    throw new LookoutError("unavailable", `cannot reach the API: ${(e as Error).name === "TimeoutError" ? "request timed out" : "network error"}`);
+    throw new LookoutError("unavailable", (e as Error).name === "TimeoutError" ? TIMED_OUT : "cannot reach the API: network error");
   }
 }
 
@@ -73,20 +88,23 @@ export async function discover(io: Io): Promise<Endpoints> {
 }
 
 /** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
-export async function oauthPost(io: Io, endpoint: string, form: Record<string, string>): Promise<{ status: number; body: any }> {
+export async function oauthPost(io: Io, endpoint: string, form: Record<string, string>, deadline?: number): Promise<{ status: number; body: any }> {
   if (!endpointOk(endpoint)) throw new LookoutError("unavailable", "refusing an insecure or malformed identity-provider endpoint");
   const r = await send(io, endpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),
-  });
+  }, deadline);
   const body = parse(r.text);
   if (body === null || typeof body !== "object") throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with an unreadable body`);
   return { status: r.status, body };
 }
 
-/** `timeoutMs` caps this request below the usual per-request timeout, for a caller with a deadline of its own. */
-type Opts = { body?: unknown; headers?: Record<string, string>; timeoutMs?: number };
+/**
+ * `deadline`, a time on the io.now clock, bounds the whole call for a caller with a deadline of its own: the request,
+ * a token refresh after a 401 and the request sent again. Each is capped to the time left, and none starts after it.
+ */
+type Opts = { body?: unknown; headers?: Record<string, string>; deadline?: number };
 
 async function request<T>(io: Io, method: string, path: string, token: string, opts: Opts): Promise<T> {
   const r = await send(io, baseUrl(io) + path, {
@@ -97,7 +115,7 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
       authorization: `Bearer ${token}`,
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  }, opts.timeoutMs);
+  }, opts.deadline);
   if (r.status >= 200 && r.status < 300) {
     if (r.status === 204 || r.text.trim() === "") return undefined as T;
     const ok = parse(r.text);
@@ -113,7 +131,9 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
   // A 503 is the API saying it cannot do this right now (for an upgrade, Stripe unreachable or billing not configured
   // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
   const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code as ErrorCode;
-  throw new LookoutError(code, typeof e.message === "string" ? e.message : "", e.details);
+  const err = new LookoutError(code, typeof e.message === "string" ? e.message : "", e.details);
+  err.http = { status: r.status, code: e.code };
+  throw err;
 }
 
 /** Credentials written before the client id was configurable were issued to this id. */
@@ -145,7 +165,7 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
   const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
   if (!creds.refresh_token) throw fail();   // the provider issued none at login
   // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
-  const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID });
+  const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID }, opts.deadline);
   const t = r.body;
   if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) {
     // Another lookout process may have spent this refresh token first; its session is used, not cleared.

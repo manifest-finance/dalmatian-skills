@@ -7,6 +7,8 @@ export const EXIT = {
 export class LookoutError extends Error {
     code;
     details;
+    /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
+    http;
     constructor(code, message, details) {
         super(message);
         this.code = code;

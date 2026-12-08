@@ -11,6 +11,8 @@ export const EXIT: Record<ErrorCode, number> = {
 };
 
 export class LookoutError extends Error {
+  /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
+  http?: { status: number; code: string };
   constructor(public code: ErrorCode, message: string, public details?: Record<string, unknown>) {
     super(message);
     this.name = "LookoutError";
