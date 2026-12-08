@@ -6,6 +6,7 @@ import { startMock, type MockHandle } from "./server.js";
 import { assertMatchesContract } from "./contract.js";
 import { createHmac } from "node:crypto";
 import { signStripe } from "./billing.js";
+import { readFileSync } from "node:fs";
 
 let now = Date.parse("2026-12-07T18:00:00Z");
 let mock: MockHandle;
@@ -576,4 +577,70 @@ test("the contract rejects a malformed checkout URL or an impossible expiry, and
   }
   // The same rules apply when the attempt is past pending and the fields are set.
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100 }));
+});
+
+// --- Billing off: lookout-api with no Stripe configuration (staging until lookout-api #64 deploys) -----------------
+
+test("with billing off, starting an upgrade is a 503 that stores nothing, after the body is validated", async () => {
+  mock.setBilling(false);
+  assert.equal((await start({ plan: "gold" })).status, 422);
+  const r = await start();
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.body, { error: { code: "internal", message: "billing is not configured on this deployment" } });
+  assert.equal(mock.state.teams.acme.billing, undefined);
+  assert.equal(mock.stripe.sessions.size, 0);
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10 });
+  // No Customer exists, so the portal has nothing to manage.
+  const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+  assert.equal(portal.status, 422);
+  assert.equal(portal.body.error.code, "validation_failed");
+});
+
+test("with billing turned off after an upgrade began, a link past its expiry is reported as stored, never expired", async () => {
+  const first = (await start()).body;
+  mock.setBilling(false);
+  now += 61 * 60_000;
+  assert.equal((await poll()).body.upgrade.state, "pending");
+  // Through the contract helper: the 500 is documented, and its whole body is lookout-api's unhandled-error answer.
+  const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+  assert.deepEqual({ status: portal.status, body: portal.body }, { status: 500, body: { error: { code: "internal", message: "internal error" } } });
+  mock.setBilling(true);
+  mock.stripe.expire(sessionOf(first.upgrade_id).id);
+  assert.equal((await poll()).body.upgrade.state, "expired");
+});
+
+test("the contract documents the billing-off 503 and the portal's 500 with their exact bodies", () => {
+  assertMatchesContract("POST", UPGRADE, 503, { error: { code: "internal", message: "billing is not configured on this deployment" } });
+  assertMatchesContract("POST", PORTAL, 500, { error: { code: "internal", message: "internal error" } });
+  assert.throws(() => assertMatchesContract("POST", PORTAL, 500, { url: "https://billing.stripe.com/p/session/x" }));
+});
+
+test("the portal opens only under exactly one marked configuration (lookout-api #65); otherwise 500 and no session", async () => {
+  await start();
+  for (const n of [0, 2]) {
+    mock.stripe.portalConfigurations = n;
+    const r = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+    assert.deepEqual({ status: r.status, body: r.body }, { status: 500, body: { error: { code: "internal", message: "internal error" } } }, `${n} configurations`);
+  }
+  mock.stripe.portalConfigurations = 1;
+  assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL)).status, 200);
+});
+
+test("already_subscribed carries lookout-api's message", async () => {
+  const first = (await start()).body;
+  await pay(first.upgrade_id);
+  const r = await start();
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.message, "the team already has a live subscription; change or cancel it through POST /billing-portal");
+});
+
+test("the POST /upgrade 503 description claims no more than the API knows (review 6233550229)", () => {
+  const doc = readFileSync(new URL("../../api/openapi.yaml", import.meta.url), "utf8");
+  const start = doc.indexOf("/v1/teams/{team}/upgrade:");
+  const d = doc.slice(doc.indexOf('"503":', start), doc.indexOf("    get:", start)).replace(/\s+/g, " ");
+
+  assert.doesNotMatch(d, /no attempt or Customer exists afterwards/);
+  assert.doesNotMatch(d, /Otherwise every attempt to create the Checkout Session failed/);
+  assert.match(d, /records that already exist are left unchanged/);
+  assert.match(d, /a new attempt may or may not have been reserved/);
 });

@@ -1,9 +1,11 @@
 import { EXIT, LookoutError } from "./errors.js";
+import { printableLines } from "./output.js";
 import { login, logout, whoami } from "./commands/auth.js";
 import { apply, plan, pull } from "./commands/sync.js";
 import { alerts, schema, status } from "./commands/info.js";
 import { channel } from "./commands/channel.js";
 import { token } from "./commands/token.js";
+import { billing, upgrade } from "./commands/upgrade.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
@@ -11,6 +13,8 @@ export interface Io {
   promptSecret(label: string): Promise<string>; sleep(ms: number): Promise<void>;
   /** Per-request timeout; defaults to 30000. */
   timeoutMs?: number;
+  /** A monotonic clock in milliseconds, for deadlines such as `upgrade status --wait`; defaults to performance.now. */
+  now?(): number;
 }
 
 /** A command receives its own arguments (without the command name and `--json`) and whether to print JSON. */
@@ -29,6 +33,8 @@ const COMMANDS: Record<string, { summary: string; run: Command }> = {
   schema: { summary: "show the lookout.yaml fields, networks, channel types and checks", run: schema },
   channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
   token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
+  upgrade: { summary: "upgrade [--plan <plan>] [--start] | upgrade status [--wait]: buy a paid plan through Stripe", run: upgrade },
+  billing: { summary: "print a link to manage the team's subscription (cancel, card, invoices)", run: billing },
 };
 
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
@@ -50,7 +56,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       err = new LookoutError("usage", (e as Error).message);
     } else err = new LookoutError("internal", `unexpected error: ${(e as Error)?.message ?? String(e)}`);
     if (json) io.stdout(JSON.stringify(err.toJSON()) + "\n");
-    else io.stderr(`error[${err.code}]: ${err.message}\n`);
+    // The message can carry server text, so control characters are dropped before it reaches a terminal.
+    else io.stderr(`error[${err.code}]: ${printableLines(err.message)}\n`);
     return EXIT[err.code];
   }
 }

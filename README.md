@@ -157,7 +157,7 @@ Do the [Setup](#setup) steps above (skip the skills in step 2), then:
    lookout plan --team e2e    # + create alice USDC transfer >= 1B ... monitors: 0 -> 1 of 10
    ```
 
-   **Stop and read the plan.** Continue only if `plan` succeeded, lists exactly one change, `+ create <your monitor>` (no `- delete` or `~ update`), and ends with `ready; run: lookout apply --team e2e`. If it ends with `does not fit the team's monitor limit`, the team is full: do not apply. When the plan is ready:
+   **Stop and read the plan.** Continue only if `plan` succeeded, lists exactly one change, `+ create <your monitor>` (no `- delete` or `~ update`), and ends with `ready; run: lookout apply --team e2e`. If it ends with `does not fit the team's monitor limit`, the team is full: do not apply, and do not upgrade the shared team. When the plan is ready:
 
    ```sh
    lookout apply --team e2e
@@ -212,6 +212,8 @@ npm install
 npm run mock          # listens on http://127.0.0.1:48611 and approves every login automatically
 ```
 
+`npm run mock -- --no-billing` answers `lookout upgrade` as staging does while billing is off there (a 503, billing not configured). Without it, the mock's upgrades use an in-memory stand-in for Stripe: the Checkout links it prints do not open a real page.
+
 In another shell:
 
 ```sh
@@ -242,8 +244,11 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `token list` | List the team's unrevoked tokens: id, name, expiry and who issued each. The token itself is never listed. |
 | `token issue <name>` | Issue a team token for a CI job or an agent, valid for 90 days or `--expires-in-days <n>` (1 to 365). The token is printed once, alone on standard output, so it can be piped into a secret store; set it as `LOOKOUT_TOKEN` where it runs. A team holds at most 50 unrevoked tokens. |
 | `token revoke <id>` | Revoke a token by the 32-character id that `token list` shows, never the token itself. The next request made with it is refused. |
+| `upgrade` | Buy a paid plan, which raises the team's monitor limit (`--plan <plan>`, default `pro`, the only paid plan). It prints a Stripe Checkout link, naming the team, for a person to open and pay, then checks every 5 seconds, for at most 15 minutes of wall-clock time, until the upgrade ends, and reports the result and the team's new plan. `--start` prints the link and returns at once, for an agent that must show the link before waiting. Asking again returns the same link only for the same plan while the link has more than five minutes left; otherwise the API replaces it. Only the API's own billing-off refusal (HTTP 503, code `internal`, message `billing is not configured on this deployment`) exits 19 with `error.details.reason` `billing_disabled`: no upgrade was started. Any other request that times out or gets a 5xx exits with `error.details.reason` `outcome_unknown`: an upgrade may have started, so check `upgrade status` before trying again. No card data reaches Lookout or the CLI. |
+| `upgrade status` | Show the team, its plan and limit, and where its latest upgrade stands, with the command to run next. `--wait` keeps checking every 5 seconds until the upgrade ends, for at most 15 minutes of wall-clock time; slow reads count against that time, and a read that fails transiently is tried again. It exits 0 whenever it read the status: for every state, for no upgrade, and when the 15 minutes run out. The `--json` output then has `timed_out`, and `read_error` when the last reads failed, in which case the state shown is the one last read. It exits non-zero only when no read succeeded within the 15 minutes, or a read failed in a way trying again cannot fix (signed out, forbidden, no such team). The 15 minutes include any token refresh. A `pending` upgrade whose link has passed its deadline (`link_expired: true` in the JSON) is reported without the link: the API could not ask Stripe whether it was paid. |
+| `billing` | Print a Stripe link where a signed-in person cancels the subscription, updates the card or sees invoices; it does not change plans. A team token is refused, and so is a team that never started an upgrade. It exits 1 (`internal`) when the deployment's portal is not set up. |
 
-A command with neither `--team` nor `--file` behaves as before: it uses `lookout.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `lookout.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `lookout.yaml`), while `status`, `alerts`, `channel` and `token` act on the team without reading a file. A `lookout.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
+A command with neither `--team` nor `--file` behaves as before: it uses `lookout.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `lookout.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `lookout.yaml`), while `status`, `alerts`, `channel`, `token`, `upgrade` and `billing` act on the team without reading a file. A `lookout.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
 
 `lookout.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 
@@ -263,15 +268,18 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 | 16 | `validation_failed` | The server rejected the input |
 | 17 | `unsupported_network` | The network is not supported |
 | 18 | `quota_exceeded` | The team's monitor limit is reached |
-| 19 | `unavailable` | The API or identity provider could not be reached |
+| 19 | `unavailable` | The API or identity provider could not be reached, or the API answered 503. For `upgrade`, `error.details.reason` says which: `billing_disabled` (billing is not configured on the deployment, as on staging for now; nothing was started) or `outcome_unknown` (no clear answer; check `upgrade status`) |
+| 20 | `already_subscribed` | `upgrade`: the team already has a paid subscription; manage it with `lookout billing` |
+| 21 | `upgrade_in_progress` | `upgrade`: an upgrade for the team is already under way; follow it with `lookout upgrade status --wait` |
 
 ## Agent skills
 
-Three skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
+Four skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
 
 - `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. It never writes or applies monitors.
 - `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
 - `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
+- `lookout-upgrade`: buys a paid plan when the team is at its monitor limit and you agree, or when you ask. It shows you the Stripe Checkout link to pay, follows the payment, and on success goes back to the plan that did not fit. `lookout-monitor` and `lookout-tune` ask before handing over; none of the skills upgrades unasked. It also gives you the billing link to cancel or update the card. It keeps the team or file of the plan that did not fit, so it never upgrades a different team. While billing is off on a deployment, it says upgrades are unavailable and stops.
 
 Every change goes through `lookout plan`: the agent shows you the plan output and asks `Apply this plan?`, and applies only after you say yes. Nobody at Manifest reviews a monitor before it goes live, so that plan is the only review.
 
@@ -282,20 +290,20 @@ Claude Code:
 /plugin install lookout@manifest-lookout
 ```
 
-Codex and opencode: copy the three directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
+Codex and opencode: copy the four directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
 
 ```sh
 REPO="/path/to/your/repo"
 mkdir -p "$REPO/.agents/skills"
-rm -rf "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune"
-cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune "$REPO/.agents/skills/"
+rm -rf "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune" "$REPO/.agents/skills/lookout-upgrade"
+cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune skills/lookout-upgrade "$REPO/.agents/skills/"
 ```
 
-This touches only the three `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these three, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
+This touches only the four `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these four, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
 Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
 
-The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill.
+The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill. The `lookout-upgrade` skill has been checked only against the mock: billing is off on staging, so no agent has yet paid a real Stripe sandbox link through it.
 
 This version is distributed from GitHub only, runs against the staging API or the mock, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 

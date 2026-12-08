@@ -60,6 +60,11 @@ export class FakeStripe {
   createFailures: ("fail" | "lost")[] = [];
   /** Subscriptions whose cancellation Stripe refuses, so a cleanup or takeover cancellation stays unfinished. */
   refuseCancel = new Set<string>();
+  /**
+   * Billing Portal configurations marked lookout_portal=api (lookout-api #65). The route opens a portal only when
+   * exactly one exists; with none or several it answers 500 and never falls back to the account's default.
+   */
+  portalConfigurations = 1;
   /** Runs after a session is created and before the route stores the response: the early-webhook window. */
   onCreate: ((s: FakeSession) => void) | null = null;
 
@@ -147,8 +152,18 @@ const sameAction = (a: PendingAction, b: PendingAction) => a.kind === b.kind && 
   ? a.subscription_id === (b as typeof a).subscription_id
   : a.attempt_id === (b as typeof a).attempt_id && a.session_id === (b as typeof a).session_id);
 
-export function createBilling(o: { stripe: FakeStripe; secret: string; now: () => number; findTeam: (slug: string) => BillingTeam | undefined }) {
+/**
+ * The message lookout-api answers POST /upgrade with, as a 503 internal, on a deployment with no Stripe configuration.
+ * Billing stays off in every environment until the duplicate-cleanup sweeper (lookout-api #64) is deployed.
+ */
+export const BILLING_OFF_MESSAGE = "billing is not configured on this deployment";
+
+/** `enabled` false is lookout-api with no Stripe configuration: no route reaches Stripe. */
+export function createBilling(o: {
+  stripe: FakeStripe; secret: string; now: () => number; findTeam: (slug: string) => BillingTeam | undefined; enabled?: () => boolean;
+}) {
   const { stripe, now } = o;
+  const enabled = o.enabled ?? (() => true);
   const current = (b: MockBilling | undefined) => b?.current_attempt_id ? b.attempts[b.current_attempt_id] : undefined;
   const checkoutUrl = (sessionId: string) => `https://checkout.stripe.com/c/pay/${sessionId}`;
   const stale = (a: MockAttempt) => now() - a.reserved_at > 60_000;
@@ -290,12 +305,15 @@ export function createBilling(o: { stripe: FakeStripe; secret: string; now: () =
       throw new ApiError("validation_failed", `plan must be one of ${Object.keys(CATALOGUE).join(", ")}`);
     }
     if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
+    // Checked before anything is stored or Stripe is called, so a refused request leaves no Customer or attempt behind.
+    if (!enabled()) return { status: 503, body: { error: { code: "internal", message: BILLING_OFF_MESSAGE } } };
     const b = ensureBilling(t);
     let reserved: MockAttempt | undefined;
     // Steps 2 to 6; a reservation that fails goes back to step 2 once, then answers upgrade_in_progress.
     for (let round = 0; round < 2 && !reserved; round++) {
       if (b.owner_subscription_id !== null && live(b.owner_status)) {
-        throw new ApiError("already_subscribed", "the team already has a live subscription; use the billing portal to change it");
+        // lookout-api's wording (src/billing/upgrade.ts alreadySubscribed); the CLI prints its own.
+        throw new ApiError("already_subscribed", "the team already has a live subscription; change or cancel it through POST /billing-portal");
       }
       for (let pass = 0; pass < 2; pass++) {
         const c = current(b);
@@ -337,7 +355,9 @@ export function createBilling(o: { stripe: FakeStripe; secret: string; now: () =
   function status(t: BillingTeam): { status: number; body: unknown } {
     const b = t.billing;
     const c = current(b);
-    if (b && c?.state === "pending" && Date.parse(c.expires_at!) <= now()) {
+    // Without Stripe the attempt is reported as stored: never expired from the clock alone.
+    if (!enabled()) { /* nothing to ask */ }
+    else if (b && c?.state === "pending" && Date.parse(c.expires_at!) <= now()) {
       // Never from the clock alone: ask Stripe what became of the session.
       const s = sessionOf(b, c);
       if (s?.status === "expired") c.state = "expired";
@@ -349,6 +369,9 @@ export function createBilling(o: { stripe: FakeStripe; secret: string; now: () =
   function portal(t: BillingTeam): { status: number; body: unknown } {
     // The Customer is created by the first upgrade (ADR-0009, "Customer"); before that there is nothing to manage.
     if (!t.billing) throw new ApiError("validation_failed", "the team has no billing account yet; start an upgrade first");
+    // An unconfigured deployment, or anything but exactly one marked portal configuration, is lookout-api's
+    // unhandled-error answer: 500 internal "internal error". No portal session is created.
+    if (!enabled() || stripe.portalConfigurations !== 1) throw new ApiError("internal", "internal error");
     return { status: 200, body: { url: `https://billing.stripe.com/p/session/test_${randomBytes(12).toString("hex")}` } };
   }
 

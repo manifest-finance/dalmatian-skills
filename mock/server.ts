@@ -38,7 +38,8 @@ interface MockToken { id: string; team: string; name: string; token: string; cre
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
 /** `now` is the clock team-token expiry is read from (default Date.now), so tests can move it. */
-export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number }
+/** `billing` false starts the mock as lookout-api runs with no Stripe configuration (staging until lookout-api #64). */
+export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number; billing?: boolean }
 export interface MockHandle {
   url: string; state: MockState; close(): Promise<void>;
   approve(userCode: string): void; deny(userCode: string): void;
@@ -53,6 +54,8 @@ export interface MockHandle {
   webhookSecret: string;
   /** Delivers a webhook in-process, for a test that must land one inside a route call (FakeStripe.onCreate). Returns the status. */
   stripeWebhook(raw: string | Buffer, signature: string): number;
+  /** Turns billing on or off, as a deployment with or without its Stripe configuration. */
+  setBilling(enabled: boolean): void;
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
@@ -357,7 +360,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   // Paid-plan upgrades (lookout-api ADR-0009).
   const stripe = new FakeStripe();
   const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
-  const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam });
+  let billingOn = opts.billing ?? true;
+  const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam, enabled: () => billingOn });
   route("POST", "/v1/teams/{team}/upgrade", true, (c) => billing.start(teamParam(c), c.body, c.email!));
   route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
   route("POST", "/v1/teams/{team}/billing-portal", true, (c) => {
@@ -477,6 +481,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   return {
     url, state, seen, stripe, webhookSecret,
     stripeWebhook: (raw, signature) => billing.webhook(Buffer.from(raw), signature).status,
+    setBilling: (enabled) => { billingOn = enabled; },
     close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
     approve: (uc) => mustSetStatus(uc, "approved"),
     deny: (uc) => mustSetStatus(uc, "denied"),
