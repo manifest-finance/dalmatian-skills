@@ -15,7 +15,7 @@ const RESERVING_RETRIES = 3;
 const RESERVING_WAIT_MS = 2000;
 const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
 const at = (iso) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
-const limitText = (limit) => limit === null ? "unlimited monitors" : `${limit} monitors`;
+const limitText = (limit) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 /** The link, in the words ADR-0009 gives for it. */
 const linkText = (u) => [
     `Open this link on any device to approve the upgrade to ${p(u.plan)}:`,

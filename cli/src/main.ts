@@ -1,4 +1,5 @@
 import { EXIT, LookoutError } from "./errors.js";
+import { printableLines } from "./output.js";
 import { login, logout, whoami } from "./commands/auth.js";
 import { apply, plan, pull } from "./commands/sync.js";
 import { alerts, schema, status } from "./commands/info.js";
@@ -53,7 +54,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       err = new LookoutError("usage", (e as Error).message);
     } else err = new LookoutError("internal", `unexpected error: ${(e as Error)?.message ?? String(e)}`);
     if (json) io.stdout(JSON.stringify(err.toJSON()) + "\n");
-    else io.stderr(`error[${err.code}]: ${err.message}\n`);
+    // The message can carry server text, so control characters are dropped before it reaches a terminal.
+    else io.stderr(`error[${err.code}]: ${printableLines(err.message)}\n`);
     return EXIT[err.code];
   }
 }

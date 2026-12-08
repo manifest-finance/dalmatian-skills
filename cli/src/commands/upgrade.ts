@@ -26,7 +26,7 @@ const RESERVING_WAIT_MS = 2000;
 const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
 
 const at = (iso: string | null) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
-const limitText = (limit: number | null) => limit === null ? "unlimited monitors" : `${limit} monitors`;
+const limitText = (limit: number | null) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 
 /** The link, in the words ADR-0009 gives for it. */
 const linkText = (u: Upgrade) => [

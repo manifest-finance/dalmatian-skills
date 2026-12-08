@@ -201,3 +201,18 @@ test("a state the CLI does not know is printed without control characters", asyn
   assert.match(ctx.err(), /waiting for the upgrade \(weird\[2J\)/);
   assert.match(ctx.out(), /still weird\[2J after 15 minutes\n$/);
 });
+
+test("a server's limit and error message are printed without control characters, keeping line breaks", async () => {
+  const realFetch = globalThis.fetch;
+  let reply = { status: 200, body: { upgrade: null, plan: "starter", limit: "10\u001b]0;x\u0007" } as unknown };
+  globalThis.fetch = async (input, init) => String(input).endsWith("/upgrade")
+    ? new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } })
+    : realFetch(input, init);
+  try {
+    assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
+    assert.match(ctx.out(), /^plan: starter, 10\]0;x monitors\n/);
+    reply = { status: 422, body: { error: { code: "validation_failed", message: "first\u001b[2J\nsecond" } } };
+    assert.equal(await ctx.lookout("upgrade", "status"), EXIT.validation_failed);
+    assert.equal(ctx.err(), "error[validation_failed]: first[2J\nsecond\n");
+  } finally { globalThis.fetch = realFetch; }
+});
