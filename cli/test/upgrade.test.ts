@@ -183,3 +183,21 @@ test("the next command names the team when --team chose it", async () => {
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0);
   assert.equal(ctx.out(), "plan: pro, 100 monitors\nupgraded: the team is on plan pro with 100 monitors\n");
 });
+
+test("a state the CLI does not know is printed without control characters", async () => {
+  await ctx.lookout("upgrade", "--start");
+  const realFetch = globalThis.fetch;
+  // The mock checks its replies against the contract, so the odd state is put on the wire past it.
+  globalThis.fetch = async (input, init) => {
+    const res = await realFetch(input, init);
+    if (!String(input).endsWith("/upgrade")) return res;
+    const body = { upgrade: { upgrade_id: "upg_0123456789abcdef", plan: "pro", url: null, expires_at: null, state: "weird\u001b[2J" }, plan: "starter", limit: 10 };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
+  } finally { globalThis.fetch = realFetch; }
+  assert.ok(!ctx.out().includes("\u001b") && !ctx.err().includes("\u001b"));
+  assert.match(ctx.err(), /waiting for the upgrade \(weird\[2J\)/);
+  assert.match(ctx.out(), /still weird\[2J after 15 minutes\n$/);
+});

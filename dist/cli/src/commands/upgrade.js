@@ -49,7 +49,7 @@ function describe(s, t, waited) {
     const u = s.upgrade;
     if (!u)
         return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
-    const timedOut = waited && !TERMINAL.includes(u.state) ? `\nstill ${u.state} after 15 minutes` : "";
+    const timedOut = waited && !TERMINAL.includes(u.state) ? `\nstill ${p(String(u.state))} after 15 minutes` : "";
     return `${head}\n${stateText(u, t, s)}${timedOut}`;
 }
 /** Poll GET /upgrade until the attempt is terminal, or POLLS polls. Text mode reports each new state on stderr. */
@@ -62,7 +62,7 @@ async function follow(io, base, json) {
         if (!state || TERMINAL.includes(state))
             return s;
         if (!json && state !== seen) {
-            io.stderr(state === "processing" ? "Stripe is confirming the payment...\n" : `waiting for the upgrade (${state})...\n`);
+            io.stderr(state === "processing" ? "Stripe is confirming the payment...\n" : `waiting for the upgrade (${p(String(state))})...\n`);
             seen = state;
         }
         if (i < POLLS - 1)
