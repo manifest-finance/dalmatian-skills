@@ -482,9 +482,10 @@ paths:
         "500":
           description: >-
             internal, with the message "internal error", when the team has a Customer but the portal cannot be
-            opened: the deployment has no Stripe configuration, Stripe holds no or more than one active portal
-            configuration marked lookout_portal=api (lookout-api #65, which never falls back to the account's
-            default configuration), or the Stripe call failed. No portal session is created.
+            opened: the deployment has no Stripe configuration, the API could not establish exactly one active
+            non-default portal configuration marked lookout_portal=api (lookout-api #65, which never falls back to
+            the account's default configuration), or a Stripe call failed. No portal URL is returned. A failed
+            session-creation call may still have created a portal session in Stripe if its response was lost.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
