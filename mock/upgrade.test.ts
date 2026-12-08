@@ -577,3 +577,33 @@ test("the contract rejects a malformed checkout URL or an impossible expiry, and
   // The same rules apply when the attempt is past pending and the fields are set.
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100 }));
 });
+
+// --- Billing off: lookout-api with no Stripe configuration (staging until lookout-api #64 deploys) -----------------
+
+test("with billing off, starting an upgrade is a 503 that stores nothing, after the body is validated", async () => {
+  mock.setBilling(false);
+  assert.equal((await start({ plan: "gold" })).status, 422);
+  const r = await start();
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.body, { error: { code: "internal", message: "billing is not configured on this deployment" } });
+  assert.equal(mock.state.teams.acme.billing, undefined);
+  assert.equal(mock.stripe.sessions.size, 0);
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10 });
+  // No Customer exists, so the portal has nothing to manage.
+  const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+  assert.equal(portal.status, 422);
+  assert.equal(portal.body.error.code, "validation_failed");
+});
+
+test("with billing turned off after an upgrade began, a link past its expiry is reported as stored, never expired", async () => {
+  const first = (await start()).body;
+  mock.setBilling(false);
+  now += 61 * 60_000;
+  assert.equal((await poll()).body.upgrade.state, "pending");
+  const portal = await fetch(mock.url + "/v1/teams/acme/billing-portal", { method: "POST", headers: { authorization: "Bearer test-token" } });
+  assert.equal(portal.status, 500);
+  assert.equal((await portal.json()).error.code, "internal");
+  mock.setBilling(true);
+  mock.stripe.expire(sessionOf(first.upgrade_id).id);
+  assert.equal((await poll()).body.upgrade.state, "expired");
+});

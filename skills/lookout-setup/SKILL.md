@@ -56,6 +56,7 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
    - local edits in the pulled monitor file that `lookout pull` reported and the user kept: offer to review them;
    - a monitor that is not running: offer to look at why with the `lookout-tune` skill;
    - contracts in this repository that no monitor watches, by name and address: offer to propose monitors for them with the `lookout-monitor` skill;
+   - the team uses every monitor its plan allows (`current` equals `limit` in step 5): say so, and offer an upgrade with the `lookout-upgrade` skill;
    - when none of these apply and the team has no monitors, offer to choose monitors with `lookout-monitor`.
 
    Offer a skill only when it is available; otherwise name the monitor or the contracts without the offer. If no step applies, write `none` under `Next`. Do not start any of the steps.

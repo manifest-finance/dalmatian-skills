@@ -107,7 +107,10 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
   if (!e || typeof e.code !== "string" || !Object.hasOwn(EXIT, e.code)) {
     throw new LookoutError("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
   }
-  throw new LookoutError(e.code as ErrorCode, typeof e.message === "string" ? e.message : "", e.details);
+  // A 503 is the API saying it cannot do this right now (for an upgrade, Stripe unreachable or billing not configured
+  // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
+  const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code as ErrorCode;
+  throw new LookoutError(code, typeof e.message === "string" ? e.message : "", e.details);
 }
 
 /** Credentials written before the client id was configurable were issued to this id. */

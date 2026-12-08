@@ -1,11 +1,13 @@
 export type ErrorCode = "internal" | "usage" | "unauthorized" | "not_found" | "stale_revision"
   | "plan_required" | "prune_required" | "local_changes" | "validation_failed"
-  | "unsupported_network" | "quota_exceeded" | "unavailable";
+  | "unsupported_network" | "quota_exceeded" | "unavailable"
+  | "already_subscribed" | "upgrade_in_progress";
 
 export const EXIT: Record<ErrorCode, number> = {
   internal: 1, usage: 2, unauthorized: 10, not_found: 11, stale_revision: 12,
   plan_required: 13, prune_required: 14, local_changes: 15, validation_failed: 16,
   unsupported_network: 17, quota_exceeded: 18, unavailable: 19,
+  already_subscribed: 20, upgrade_in_progress: 21,
 };
 
 export class LookoutError extends Error {

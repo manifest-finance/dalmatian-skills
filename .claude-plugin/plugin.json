@@ -1,6 +1,6 @@
 {
   "name": "lookout",
-  "description": "Skills that let a coding agent set up, monitor and tune on-chain monitors with Manifest Lookout.",
+  "description": "Skills that let a coding agent set up, monitor and tune on-chain monitors, and upgrade the team's plan with Manifest Lookout.",
   "version": "0.1.0",
   "repository": "https://github.com/manifest-finance/lookout-skills",
   "keywords": ["lookout", "monitoring", "on-chain", "skills"]
