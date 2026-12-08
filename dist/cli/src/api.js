@@ -33,10 +33,10 @@ export const sameApi = (io, stored) => {
         return false;
     }
 };
-async function send(io, url, init) {
+async function send(io, url, init, timeoutMs) {
     try {
         // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
-        const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(io.timeoutMs ?? 30000) });
+        const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(timeoutMs ?? io.timeoutMs ?? 30000) });
         return { status: res.status, text: await res.text() };
     }
     catch (e) {
@@ -98,7 +98,7 @@ async function request(io, method, path, token, opts) {
             authorization: `Bearer ${token}`,
         },
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    });
+    }, opts.timeoutMs);
     if (r.status >= 200 && r.status < 300) {
         if (r.status === 204 || r.text.trim() === "")
             return undefined;

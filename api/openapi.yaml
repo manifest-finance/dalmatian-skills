@@ -394,8 +394,9 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: >-
-            already_subscribed: the team's subscription is live (active, trialing or past_due); changing plan is
-            the Billing Portal's job. upgrade_in_progress: an attempt is reserving (60 seconds old or less) or
+            already_subscribed: the team's subscription is live (active, trialing or past_due). The Billing Portal
+            cancels it, updates the card or shows invoices; it does not change plans (lookout-api #65 turns
+            subscription updates off). upgrade_in_progress: an attempt is reserving (60 seconds old or less) or
             processing, its link was paid while this request tried to replace it, or a concurrent request won the
             reservation twice. details names the attempt, with upgrade_id and state together, whenever there is
             one; the reservation-contention case names none.
@@ -413,8 +414,12 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "503":
           description: >-
-            internal. Every attempt to create the Checkout Session failed. The attempt stays reserving and is
-            settled later by recovery; retry after a short wait.
+            internal, in two cases. Billing is off: the deployment has no Stripe configuration, and the message is
+            exactly "billing is not configured on this deployment". This is checked after the body is validated
+            and before anything is stored or Stripe is called, so no attempt or Customer exists afterwards.
+            Otherwise every attempt to create the Checkout Session failed: the attempt stays reserving and is
+            settled later by recovery, so the caller cannot tell from this answer whether an upgrade started;
+            read GET /upgrade before retrying.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -445,8 +450,9 @@ paths:
     post:
       description: >-
         Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
-        subscription, changes the card or views invoices. A person's bearer only; a team token is refused, because
-        the portal shows the card's last four digits and can cancel the subscription.
+        subscription, updates the card or views invoices; plan changes are not offered. A person's bearer only;
+        a team token is refused, because the portal shows the card's last four digits and can cancel the
+        subscription.
       responses:
         "200":
           description: Portal session created
@@ -467,6 +473,15 @@ paths:
           description: >-
             validation_failed. The caller is a team token, or the team has no Stripe Customer yet: the Customer is
             created by the team's first upgrade, so before that there is nothing to manage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: >-
+            internal, with the message "internal error", when the team has a Customer but the portal cannot be
+            opened: the deployment has no Stripe configuration, Stripe holds no or more than one active portal
+            configuration marked lookout_portal=api (lookout-api #65, which never falls back to the account's
+            default configuration), or the Stripe call failed. No portal session is created.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -60,6 +60,11 @@ export class FakeStripe {
   createFailures: ("fail" | "lost")[] = [];
   /** Subscriptions whose cancellation Stripe refuses, so a cleanup or takeover cancellation stays unfinished. */
   refuseCancel = new Set<string>();
+  /**
+   * Billing Portal configurations marked lookout_portal=api (lookout-api #65). The route opens a portal only when
+   * exactly one exists; with none or several it answers 500 and never falls back to the account's default.
+   */
+  portalConfigurations = 1;
   /** Runs after a session is created and before the route stores the response: the early-webhook window. */
   onCreate: ((s: FakeSession) => void) | null = null;
 
@@ -307,7 +312,8 @@ export function createBilling(o: {
     // Steps 2 to 6; a reservation that fails goes back to step 2 once, then answers upgrade_in_progress.
     for (let round = 0; round < 2 && !reserved; round++) {
       if (b.owner_subscription_id !== null && live(b.owner_status)) {
-        throw new ApiError("already_subscribed", "the team already has a live subscription; use the billing portal to change it");
+        // lookout-api's wording (src/billing/upgrade.ts alreadySubscribed); the CLI prints its own.
+        throw new ApiError("already_subscribed", "the team already has a live subscription; change or cancel it through POST /billing-portal");
       }
       for (let pass = 0; pass < 2; pass++) {
         const c = current(b);
@@ -363,8 +369,9 @@ export function createBilling(o: {
   function portal(t: BillingTeam): { status: number; body: unknown } {
     // The Customer is created by the first upgrade (ADR-0009, "Customer"); before that there is nothing to manage.
     if (!t.billing) throw new ApiError("validation_failed", "the team has no billing account yet; start an upgrade first");
-    // lookout-api documents no 503 here: an unconfigured deployment is an unhandled error, a bare 500 internal.
-    if (!enabled()) throw new Error("internal error");
+    // An unconfigured deployment, or anything but exactly one marked portal configuration, is lookout-api's
+    // unhandled-error answer: 500 internal "internal error". No portal session is created.
+    if (!enabled() || stripe.portalConfigurations !== 1) throw new ApiError("internal", "internal error");
     return { status: 200, body: { url: `https://billing.stripe.com/p/session/test_${randomBytes(12).toString("hex")}` } };
   }
 

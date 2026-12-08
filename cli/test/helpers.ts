@@ -12,6 +12,8 @@ import { writeCredentials } from "../src/config.js";
 export type Ctx = {
   mock: MockHandle; io: Io; out(): string; err(): string; cwd: string; configHome: string;
   sleeps: number[]; lookout(...argv: string[]): Promise<number>; close(): Promise<void>;
+  /** The fake monotonic clock behind io.now; io.sleep advances it, and tests may move it to simulate request time. */
+  clock: { ms: number };
 };
 
 export async function setup(): Promise<Ctx> {
@@ -20,15 +22,17 @@ export async function setup(): Promise<Ctx> {
   const cwd = join(root, "cwd"), configHome = join(root, "config");
   let out = "", err = "";
   const sleeps: number[] = [];
+  const clock = { ms: 0 };
   const io: Io = {
     stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
     env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url, LOOKOUT_CLIENT_ID: "lookout-cli" },
     cwd,
     promptSecret: async () => { throw new Error("no prompt in tests"); },
-    sleep: async (ms) => { sleeps.push(ms); },
+    sleep: async (ms) => { sleeps.push(ms); clock.ms += ms; },
+    now: () => clock.ms,
   };
   return {
-    mock, io, cwd, configHome, sleeps, out: () => out, err: () => err,
+    mock, io, cwd, configHome, sleeps, clock, out: () => out, err: () => err,
     lookout: async (...argv) => { out = ""; err = ""; return run(argv, io); },
     close: async () => { await mock.close(); rmSync(root, { recursive: true, force: true }); },
   };

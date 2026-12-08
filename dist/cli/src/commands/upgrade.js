@@ -7,18 +7,30 @@ import { teamTarget } from "./sync.js";
 const TERMINAL = ["complete", "failed", "expired", "abandoned", "duplicate"];
 /** The plan `lookout upgrade` buys when `--plan` is not given: the only paid plan in the catalogue. */
 export const DEFAULT_PLAN = "pro";
-/** Follow the attempt every 5 seconds for at most 15 minutes, as ADR-0009 specifies. */
+/** Follow the attempt every 5 seconds for at most 15 minutes of wall-clock time, as ADR-0009 specifies. */
 export const POLL_MS = 5000;
-export const POLLS = 180;
+export const WAIT_MS = 15 * 60_000;
+/** Status reads that fail this way are tried again on the polling cadence until the deadline. */
+const TRANSIENT = ["unavailable", "internal"];
 /** upgrade_in_progress for a reservation still being made answers Retry-After: 2; ask again this many times. */
 const RESERVING_RETRIES = 3;
 const RESERVING_WAIT_MS = 2000;
+/** lookout-api's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
+export const BILLING_OFF = "billing is not configured on this deployment";
 const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
 const at = (iso) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
 const limitText = (limit) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
-/** The link, in the words ADR-0009 gives for it. */
-const linkText = (u) => [
-    `Open this link on any device to approve the upgrade to ${p(u.plan)}:`,
+/**
+ * A pending attempt whose Checkout deadline has passed. The API reports it as stored when it could not ask Stripe
+ * (billing off, or Stripe unreachable), so the link must not be offered: it no longer opens, and it may have been paid.
+ */
+const linkExpired = (u) => u.state === "pending" && u.expires_at !== null && Date.parse(u.expires_at) <= Date.now();
+/** The JSON output: the API's object, plus `link_expired` for a pending attempt. */
+const withLink = (u) => u.state === "pending" ? { ...u, link_expired: linkExpired(u) } : u;
+const statusJson = (team, s) => ({ team, ...s, upgrade: s.upgrade && withLink(s.upgrade) });
+/** The link, in the words ADR-0009 gives for it, naming the team so a person can check it is the right one. */
+const linkText = (team, u) => [
+    `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
     `  ${p(u.url ?? "")}`,
     "Payment is handled by Stripe. Lookout and this agent never see your card.",
     `The link expires at ${at(u.expires_at)}.`,
@@ -29,9 +41,11 @@ function stateText(u, t, team) {
     const again = `run: lookout upgrade${t}`, follow = `run: lookout upgrade status${t} --wait`;
     switch (u.state) {
         case "reserving": return `the upgrade to ${plan} is starting; ${follow}`;
-        case "pending": return `waiting for payment of the upgrade to ${plan}; the link expires at ${at(u.expires_at)}:\n`
-            + `  ${p(u.url ?? "")}\nthen ${follow}`;
-        case "processing": return `Stripe is confirming the payment for the upgrade to ${plan}; ${follow}`;
+        case "pending": return linkExpired(u)
+            ? `the checkout link for ${plan} passed its expiry at ${at(u.expires_at)} and Stripe has not yet confirmed whether `
+                + `it was paid; do not use the link or start another upgrade; later, ${follow}`
+            : `waiting for payment of the upgrade to ${plan}; the link expires at ${at(u.expires_at)}:\n  ${p(u.url ?? "")}\nthen ${follow}`;
+        case "processing": return `the upgrade to ${plan} is processing: Stripe has not yet confirmed it; ${follow}`;
         case "complete": return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
         case "failed": return `the upgrade to ${plan} failed: the subscription ended before it became active, so the plan did not `
             + `change; to try again, ${again}`;
@@ -43,58 +57,94 @@ function stateText(u, t, team) {
         default: return `the upgrade is ${p(String(u.state))}; run: lookout upgrade status${t}`;
     }
 }
-/** The team's plan and limit, then where its upgrade stands. */
-function describe(s, t, waited) {
-    const head = `plan: ${p(s.plan)}, ${limitText(s.limit)}`;
+/** The team, its plan and limit, then where its upgrade stands. */
+function describe(team, s, t, timedOut) {
+    const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}`;
     const u = s.upgrade;
     if (!u)
         return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
-    const timedOut = waited && !TERMINAL.includes(u.state) ? `\nstill ${p(String(u.state))} after 15 minutes` : "";
-    return `${head}\n${stateText(u, t, s)}${timedOut}`;
+    return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes` : ""}`;
 }
-/** Poll GET /upgrade until the attempt is terminal, or POLLS polls. Text mode reports each new state on stderr. */
-async function follow(io, base, json) {
+/**
+ * Poll GET /upgrade every POLL_MS until the attempt is terminal or WAIT_MS of wall-clock time has passed. Each
+ * request is capped to the time left, and a read that fails transiently is tried again on the same cadence.
+ * Text mode reports each new state, and each failed read, on stderr.
+ */
+async function follow(io, base, t, json) {
+    const now = io.now ?? (() => performance.now());
+    const deadline = now() + WAIT_MS;
     let seen = null;
-    let s;
-    for (let i = 0; i < POLLS; i++) {
-        s = await api(io, "GET", `${base}/upgrade`);
-        const state = s.upgrade?.state;
-        if (!state || TERMINAL.includes(state))
-            return s;
-        if (!json && state !== seen) {
-            io.stderr(state === "processing" ? "Stripe is confirming the payment...\n" : `waiting for the upgrade (${p(String(state))})...\n`);
-            seen = state;
+    let last;
+    let failure;
+    for (;;) {
+        const left = deadline - now();
+        if (left <= 0)
+            break;
+        try {
+            const s = await api(io, "GET", `${base}/upgrade`, { timeoutMs: Math.min(io.timeoutMs ?? 30000, left) });
+            last = s;
+            failure = undefined;
+            const state = s.upgrade?.state;
+            if (!state || TERMINAL.includes(state))
+                return { s, timedOut: false };
+            if (!json && state !== seen) {
+                io.stderr(state === "processing" ? "Stripe has not yet confirmed the upgrade...\n" : `waiting for the upgrade (${p(String(state))})...\n`);
+                seen = state;
+            }
         }
-        if (i < POLLS - 1)
-            await io.sleep(POLL_MS);
+        catch (e) {
+            if (!(e instanceof LookoutError) || !TRANSIENT.includes(e.code))
+                throw e;
+            failure = e;
+            if (!json)
+                io.stderr(`could not read the upgrade status (${p(e.message)}); trying again...\n`);
+        }
+        const pause = Math.min(POLL_MS, deadline - now());
+        if (pause > 0)
+            await io.sleep(pause);
     }
-    return s;
+    if (failure || !last) {
+        const known = last?.upgrade ? `; it was last ${p(String(last.upgrade.state))}` : "";
+        throw new LookoutError(failure?.code ?? "unavailable", `could not read the upgrade status before the 15 minutes ran out `
+            + `(${p(failure?.message ?? "no response")})${known}; the upgrade may still finish; run: lookout upgrade status${t} --wait`);
+    }
+    return { s: last, timedOut: true };
 }
-/** The API's refusals, with the next step a person or an agent can take. */
+/** The API's refusals and lost answers, with the next step a person or an agent can take. */
 function explain(e, t) {
     const state = e.details?.state;
+    const check = `check with: lookout upgrade status${t}`;
     if (e.code === "already_subscribed") {
-        return new LookoutError(e.code, `the team already has a paid subscription; to change or cancel it, run: lookout billing${t}`, e.details);
+        return new LookoutError(e.code, "the team already has a paid subscription; to cancel it, update the card or see invoices, "
+            + `run: lookout billing${t}; changing plans is not offered yet`, e.details);
     }
     if (e.code === "upgrade_in_progress") {
-        const what = state === "processing" ? "an upgrade is already paid and Stripe is confirming it"
-            : state === "pending" ? "the team's checkout link was just paid"
-                : "another upgrade for this team is starting";
+        const what = typeof state === "string" ? `an upgrade for this team is already ${p(state)}` : "another upgrade for this team is starting";
         return new LookoutError(e.code, `${what}; run: lookout upgrade status${t} --wait`, e.details);
     }
-    if (e.code === "unavailable") {
-        return new LookoutError(e.code, `upgrades cannot be started right now (${e.message || "the API is unavailable"}); `
-            + "nothing was charged and the plan is unchanged; try again later", e.details);
+    if (e.code === "unavailable" && e.message === BILLING_OFF) {
+        // The API refused before storing anything or calling Stripe: no link exists.
+        return new LookoutError(e.code, `upgrades are not available on this deployment (${BILLING_OFF}); no upgrade was started `
+            + "and the plan is unchanged", { ...e.details, reason: "billing_disabled" });
+    }
+    if (e.code === "unavailable" || e.code === "internal") {
+        // A timeout, a network error or a 5xx: the request may have started an upgrade, or another may have settled.
+        return new LookoutError(e.code, `the upgrade request did not complete (${p(e.message || "no answer")}), so whether an `
+            + `upgrade started is not known; ${check} before trying again`, { ...e.details, reason: "outcome_unknown" });
     }
     return e;
+}
+/** The team the `--team` and `--file` values select, and its API path. */
+async function target(io, values) {
+    const base = await teamPath(io, values);
+    return { base, team: decodeURIComponent(base.slice(base.lastIndexOf("/") + 1)), t: teamTarget(values) };
 }
 async function start(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, plan: { type: "string" }, start: { type: "boolean" } }, allowPositionals: false });
     const plan = values.plan ?? DEFAULT_PLAN;
     if (!plan.trim())
         throw new LookoutError("usage", "--plan needs a plan name, such as pro");
-    const base = await teamPath(io, values);
-    const t = teamTarget(values);
+    const { base, team, t } = await target(io, values);
     let u;
     for (let i = 0; !u; i++) {
         try {
@@ -112,18 +162,20 @@ async function start(io, args, json) {
     }
     const attempt = u;
     // A webhook can move the attempt before the route stores its Checkout response; then there may be no link to show.
-    emit(io, json, attempt, () => attempt.state !== "pending" ? stateText(attempt, t)
-        : linkText(attempt) + (values.start ? `\nTo follow the payment, run: lookout upgrade status${t} --wait` : ""));
+    const open = attempt.state === "pending" && !linkExpired(attempt);
+    emit(io, json, { team, ...withLink(attempt) }, () => !open ? stateText(attempt, t)
+        : linkText(team, attempt) + (values.start ? `\nTo follow the payment, run: lookout upgrade status${t} --wait` : ""));
     if (values.start)
         return;
-    const s = await follow(io, base, json);
-    emit(io, json, s, () => describe(s, t, true));
+    const { s, timedOut } = await follow(io, base, t, json);
+    emit(io, json, statusJson(team, s), () => describe(team, s, t, timedOut));
 }
 async function status(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, wait: { type: "boolean" } }, allowPositionals: false });
-    const base = await teamPath(io, values);
-    const s = values.wait ? await follow(io, base, json) : await api(io, "GET", `${base}/upgrade`);
-    emit(io, json, s, () => describe(s, teamTarget(values), values.wait === true));
+    const { base, team, t } = await target(io, values);
+    const { s, timedOut } = values.wait ? await follow(io, base, t, json)
+        : { s: await api(io, "GET", `${base}/upgrade`), timedOut: false };
+    emit(io, json, statusJson(team, s), () => describe(team, s, t, timedOut));
 }
 export async function upgrade(io, args, json) {
     const [sub, ...rest] = args;
@@ -134,12 +186,13 @@ export async function upgrade(io, args, json) {
     else
         throw new LookoutError("usage", USAGE);
 }
-/** POST /billing-portal: a person's link to cancel, change the card or see invoices. Team tokens are refused. */
+/** POST /billing-portal: a person's link to cancel, update the card or see invoices. Team tokens are refused. */
 export async function billing(io, args, json) {
     const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
-    const r = await api(io, "POST", `${await teamPath(io, values)}/billing-portal`);
-    emit(io, json, r, () => [
-        "Open this link to manage the team's subscription: cancel it, change the card or see invoices.",
+    const { base, team } = await target(io, values);
+    const r = await api(io, "POST", `${base}/billing-portal`);
+    emit(io, json, { team, ...r }, () => [
+        `Open this link to manage team ${p(team)}'s subscription: cancel it, update the card or see invoices.`,
         `  ${p(r.url)}`,
         "It opens the team's Stripe billing account, so keep it to yourself.",
     ].join("\n"));

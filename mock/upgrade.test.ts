@@ -600,10 +600,35 @@ test("with billing turned off after an upgrade began, a link past its expiry is 
   mock.setBilling(false);
   now += 61 * 60_000;
   assert.equal((await poll()).body.upgrade.state, "pending");
-  const portal = await fetch(mock.url + "/v1/teams/acme/billing-portal", { method: "POST", headers: { authorization: "Bearer test-token" } });
-  assert.equal(portal.status, 500);
-  assert.equal((await portal.json()).error.code, "internal");
+  // Through the contract helper: the 500 is documented, and its whole body is lookout-api's unhandled-error answer.
+  const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+  assert.deepEqual({ status: portal.status, body: portal.body }, { status: 500, body: { error: { code: "internal", message: "internal error" } } });
   mock.setBilling(true);
   mock.stripe.expire(sessionOf(first.upgrade_id).id);
   assert.equal((await poll()).body.upgrade.state, "expired");
+});
+
+test("the contract documents the billing-off 503 and the portal's 500 with their exact bodies", () => {
+  assertMatchesContract("POST", UPGRADE, 503, { error: { code: "internal", message: "billing is not configured on this deployment" } });
+  assertMatchesContract("POST", PORTAL, 500, { error: { code: "internal", message: "internal error" } });
+  assert.throws(() => assertMatchesContract("POST", PORTAL, 500, { url: "https://billing.stripe.com/p/session/x" }));
+});
+
+test("the portal opens only under exactly one marked configuration (lookout-api #65); otherwise 500 and no session", async () => {
+  await start();
+  for (const n of [0, 2]) {
+    mock.stripe.portalConfigurations = n;
+    const r = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
+    assert.deepEqual({ status: r.status, body: r.body }, { status: 500, body: { error: { code: "internal", message: "internal error" } } }, `${n} configurations`);
+  }
+  mock.stripe.portalConfigurations = 1;
+  assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL)).status, 200);
+});
+
+test("already_subscribed carries lookout-api's message", async () => {
+  const first = (await start()).body;
+  await pay(first.upgrade_id);
+  const r = await start();
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.message, "the team already has a live subscription; change or cancel it through POST /billing-portal");
 });

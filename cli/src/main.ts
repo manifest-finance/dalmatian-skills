@@ -13,6 +13,8 @@ export interface Io {
   promptSecret(label: string): Promise<string>; sleep(ms: number): Promise<void>;
   /** Per-request timeout; defaults to 30000. */
   timeoutMs?: number;
+  /** A monotonic clock in milliseconds, for deadlines such as `upgrade status --wait`; defaults to performance.now. */
+  now?(): number;
 }
 
 /** A command receives its own arguments (without the command name and `--json`) and whether to print JSON. */

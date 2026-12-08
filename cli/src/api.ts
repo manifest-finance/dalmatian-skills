@@ -34,10 +34,10 @@ export const sameApi = (io: Io, stored: string): boolean => {
 
 interface Raw { status: number; text: string }
 
-async function send(io: Io, url: string, init: RequestInit): Promise<Raw> {
+async function send(io: Io, url: string, init: RequestInit, timeoutMs?: number): Promise<Raw> {
   try {
     // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
-    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(io.timeoutMs ?? 30000) });
+    const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(timeoutMs ?? io.timeoutMs ?? 30000) });
     return { status: res.status, text: await res.text() };
   } catch (e) {
     throw new LookoutError("unavailable", `cannot reach the API: ${(e as Error).name === "TimeoutError" ? "request timed out" : "network error"}`);
@@ -85,7 +85,10 @@ export async function oauthPost(io: Io, endpoint: string, form: Record<string, s
   return { status: r.status, body };
 }
 
-async function request<T>(io: Io, method: string, path: string, token: string, opts: { body?: unknown; headers?: Record<string, string> }): Promise<T> {
+/** `timeoutMs` caps this request below the usual per-request timeout, for a caller with a deadline of its own. */
+type Opts = { body?: unknown; headers?: Record<string, string>; timeoutMs?: number };
+
+async function request<T>(io: Io, method: string, path: string, token: string, opts: Opts): Promise<T> {
   const r = await send(io, baseUrl(io) + path, {
     method,
     headers: {
@@ -94,7 +97,7 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
       authorization: `Bearer ${token}`,
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
+  }, opts.timeoutMs);
   if (r.status >= 200 && r.status < 300) {
     if (r.status === 204 || r.text.trim() === "") return undefined as T;
     const ok = parse(r.text);
@@ -118,7 +121,7 @@ const LEGACY_CLIENT_ID = "lookout-cli";
 
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
 
-export async function api<T>(io: Io, method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
   baseUrl(io);   // fail early on a missing or insecure LOOKOUT_API_URL
   const envToken = io.env.LOOKOUT_TOKEN;
   if (envToken) {
