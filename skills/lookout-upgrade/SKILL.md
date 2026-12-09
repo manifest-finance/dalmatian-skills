@@ -48,6 +48,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 - Never say the team is upgraded until `lookout upgrade status` reports `complete`.
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
 - The checkout and billing links belong to the user: show them only in your reply to the user, never in a file, commit or another service.
+- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
 
 ## When you are tempted
 

@@ -5,6 +5,7 @@ import { assertMatchesContract } from "./contract.js";
 import { diff, listKey, normalise, validate } from "./monitors.js";
 import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
 import { ApiError, STATUS } from "./errors.js";
+import { submitFeedback, type MockFeedback } from "./feedback.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -40,6 +41,8 @@ export interface MockTeam {
   roles?: Record<string, { role: Role; label: string | null; added_at: string }>;
   /** The person who created the team through POST /v1/teams; counts toward their cap. */
   createdBy?: string;
+  /** Submissions from POST /feedback (lookout-api ADR-0014), oldest first; created by the first one. */
+  feedback?: MockFeedback[];
 }
 export type Role = "owner" | "member";
 interface MockInvite { id: string; team: string; role: Role; label: string | null; code: string; created_by: string; created_at: string; expiresAt: number }
@@ -136,11 +139,11 @@ function seedState(): MockState {
       acme: {
         slug: "acme", name: "Acme Corp", plan: "starter", members: ["dev@example.com", "ops@example.com"],
         revision: 0, monitors: [], channels: [{ name: "security", type: "discord", secret: "https://hooks.example/security" }],
-        limit: 10, alerts: [], backtest: {}, notRunning: {},
+        limit: 10, alerts: [], backtest: {}, notRunning: {}, feedback: [],
       },
       globex: {
         slug: "globex", name: "Globex", plan: "enterprise", members: [],
-        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: {}, notRunning: {},
+        revision: 0, monitors: [], channels: [], limit: null, alerts: [], backtest: {}, notRunning: {}, feedback: [],
       },
     },
   };
@@ -317,7 +320,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     }
     const t: MockTeam = {
       slug: s, name, plan: "personal", members: [c.email!], revision: 0, monitors: [], channels: [], limit: 10,
-      alerts: [], backtest: {}, notRunning: {}, createdBy: c.email!,
+      alerts: [], backtest: {}, notRunning: {}, feedback: [], createdBy: c.email!,
     };
     setRole(t, c.email!, "owner", null);
     state.teams[s] = t;
@@ -540,6 +543,12 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const alerts = t.alerts.filter((a) => (monitor === null || a.monitor === monitor) && Date.parse(a.at) >= cutoff)
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return { status: 200, body: { alerts } };
+  });
+
+  // Feedback, bug reports and feature requests (lookout-api ADR-0014). Any member, team tokens included.
+  route("POST", "/v1/teams/{team}/feedback", true, (c) => {
+    const t = teamParam(c);
+    return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now());
   });
 
   // Paid-plan upgrades (lookout-api ADR-0009).
