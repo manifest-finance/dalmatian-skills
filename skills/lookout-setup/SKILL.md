@@ -69,6 +69,7 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
 
 - Never read, ask for or echo a token or webhook URL; the CLI stores credentials itself.
 - Never claim the repository is monitored, safe or fully covered, or that Lookout responds automatically.
+- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
 
 ## When you are tempted
 

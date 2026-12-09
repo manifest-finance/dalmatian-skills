@@ -32,3 +32,14 @@ test("lookout-upgrade does not promise plan changes through the Billing Portal",
   assert.doesNotMatch(s, /different plan/);
   assert.match(s, /The portal does not change plans/);
 });
+
+test("lookout-feedback confirms before sending and keeps secrets out", () => {
+  const s = skill("lookout-feedback");
+  assert.match(s, /send only after a yes/);
+  assert.match(s, /the team it is sent from, the type, the message, and any `--monitor` or `--command` value/);
+  assert.match(s, /Never put a token, webhook URL, private key/);
+  assert.match(s, /Transaction hashes, contract addresses/);
+  for (const other of ["lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade"]) {
+    assert.match(skill(other), /offer to report it with the `lookout-feedback` skill; send nothing unasked/, other);
+  }
+});

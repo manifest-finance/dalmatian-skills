@@ -6,6 +6,7 @@ import { alerts, schema, status } from "./commands/info.js";
 import { channel } from "./commands/channel.js";
 import { token } from "./commands/token.js";
 import { billing, upgrade } from "./commands/upgrade.js";
+import { feedback } from "./commands/feedback.js";
 // Register new commands here.
 const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
@@ -21,6 +22,7 @@ const COMMANDS = {
     token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
     upgrade: { summary: "upgrade [--plan <plan>] [--start] | upgrade status [--wait]: buy a paid plan through Stripe", run: upgrade },
     billing: { summary: "print a link to manage the team's subscription (cancel, card, invoices)", run: billing },
+    feedback: { summary: 'feedback <bug|feature|feedback> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Lookout team', run: feedback },
 };
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
     + Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(10)}${c.summary}`).join("\n") + "\n";
