@@ -278,6 +278,8 @@ test("billing prints the portal link for a person, and is refused for a team tok
   ctx.io.env.LOOKOUT_TOKEN = ctx.out().trim();
   assert.equal(await ctx.lookout("billing", "--team", "acme"), EXIT.validation_failed);
   assert.match(ctx.err(), /team tokens cannot open the billing portal/);
+  // A stored login does not take effect while LOOKOUT_TOKEN is set, so the next step says where to run it (review 6252783163).
+  assert.match(ctx.err(), /LOOKOUT_TOKEN is set, and the CLI uses it even after lookout login: a team owner runs lookout billing in a shell where LOOKOUT_TOKEN is not set/);
   // A team token may still start and follow an upgrade: only a person on Stripe's page can pay.
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0, ctx.err());
 });
@@ -286,7 +288,11 @@ test("billing with no marked portal configuration is the API's 500, reported as 
   await ctx.lookout("upgrade", "--start");
   ctx.mock.stripe.portalConfigurations = 0;
   assert.equal(await ctx.lookout("billing", "--json"), EXIT.internal);
-  assert.deepEqual(JSON.parse(ctx.out()), { error: { code: "internal", message: "internal error" } });
+  const err = JSON.parse(ctx.out()).error;
+  assert.equal(err.code, "internal");
+  // The same 500 covers a missing portal configuration and a failed Stripe call, so neither is claimed alone.
+  assert.equal(err.message, "the billing portal could not be opened (internal error): the deployment's portal may not be set up, "
+    + "or a call to Stripe failed; no change was made; try again later, and if it keeps failing, report it with lookout feedback");
 });
 
 // --- Finding 1: the team target is kept ---------------------------------------------------------------------------
@@ -345,7 +351,7 @@ test("a failed renewal says the card can be updated with lookout billing, and th
   pay();
   subscriptionBecomes("past_due");
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0, ctx.err());
-  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, past_due: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile; the current period ends at .+ UTC; to update the card, a team owner runs: lookout billing --team acme\n/);
+  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, past_due: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile; the current period ends at .+ UTC; to update the card or see invoices, a team owner runs: lookout billing --team acme\n/);
 });
 
 test("after the subscription ends, status no longer says upgraded: it names the ended subscription and the plan the team is back on", async () => {
@@ -353,7 +359,9 @@ test("after the subscription ends, status no longer says upgraded: it names the 
   pay();
   subscriptionBecomes("canceled");
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
-  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nsubscription: pro, canceled: it no longer holds the paid plan\n"
+  // The Customer outlives the subscription, so the invoice path stays visible (review 6252783163).
+  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nsubscription: pro, canceled: it no longer holds the paid plan; "
+    + "to see past invoices, a team owner runs: lookout billing\n"
     + "the upgrade to pro completed earlier, but its subscription is now canceled, so the team is on plan starter with 10 monitors; "
     + "to subscribe again, run: lookout upgrade\n");
   assert.doesNotMatch(ctx.out(), /upgraded:/);

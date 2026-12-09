@@ -104,10 +104,11 @@ function subscriptionText(sub: Subscription | null | undefined, t: string): stri
   const end = sub.current_period_end === null ? "" : `; the current period ends at ${at(sub.current_period_end)}`;
   if (sub.status === "past_due") {
     return `${head}: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile${end}; `
-      + `to update the card, a team owner runs: lookout billing${t}`;
+      + `to update the card or see invoices, a team owner runs: lookout billing${t}`;
   }
   if (LIVE.includes(sub.status)) return `${head}${end}; ${manage}`;
-  return `${head}: it no longer holds the paid plan`;
+  // The team keeps its Stripe Customer after the subscription ends, so the portal still shows its past invoices.
+  return `${head}: it no longer holds the paid plan; to see past invoices, a team owner runs: lookout billing${t}`;
 }
 
 /** The team, its plan and limit, its subscription, then where its upgrade stands. */
@@ -238,6 +239,22 @@ export async function upgrade(io: Io, args: string[], json: boolean): Promise<vo
   else throw new LookoutError("usage", USAGE);
 }
 
+/** The portal's refusals and failures, with the next step that applies. */
+function explainPortal(io: Io, e: LookoutError): LookoutError {
+  if (e.code === "validation_failed" && io.env.LOOKOUT_TOKEN) {
+    // The team token wins over a stored login for as long as LOOKOUT_TOKEN is set, so signing in alone changes nothing.
+    return new LookoutError(e.code, `${e.message}; LOOKOUT_TOKEN is set, and the CLI uses it even after lookout login: `
+      + "a team owner runs lookout billing in a shell where LOOKOUT_TOKEN is not set, signed in with lookout login", e.details);
+  }
+  if (e.code === "internal" && e.http?.status === 500) {
+    // The API answers the same 500 for a portal that is not configured and for a Stripe call that failed.
+    return new LookoutError(e.code, `the billing portal could not be opened (${p(e.message)}): the deployment's portal may not `
+      + "be set up, or a call to Stripe failed; no change was made; try again later, and if it keeps failing, report it with "
+      + "lookout feedback", e.details);
+  }
+  return e;
+}
+
 /**
  * POST /billing-portal: a person's link to cancel, update the card or see invoices. Owners only; team tokens are
  * refused. `billing status` reads the plan and subscription instead, which any member or team token may do.
@@ -248,7 +265,12 @@ export async function billing(io: Io, args: string[], json: boolean): Promise<vo
   if (sub !== undefined && !sub.startsWith("-")) throw new LookoutError("usage", BILLING_USAGE);
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
   const { base, team } = await target(io, values);
-  const r = await api<{ url: string }>(io, "POST", `${base}/billing-portal`);
+  let r: { url: string };
+  try {
+    r = await api<{ url: string }>(io, "POST", `${base}/billing-portal`);
+  } catch (e) {
+    throw e instanceof LookoutError ? explainPortal(io, e) : e;
+  }
   emit(io, json, { team, ...r }, () => [
     `Open this link to manage team ${p(team)}'s subscription: cancel it, update the card or see invoices.`,
     `  ${p(r.url)}`,

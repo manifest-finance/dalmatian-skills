@@ -51,8 +51,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const [name, ...rest] = args;
     if (name === undefined || name === "--help" || name === "-h") { io.stdout(help()); return 0; }
     if (!Object.hasOwn(COMMANDS, name)) throw new LookoutError("usage", `unknown command: ${name}`);
-    // `lookout <command> --help` prints that command's line of the help, so an agent finds it without the docs.
-    if (rest.includes("--help") || rest.includes("-h")) { io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`); return 0; }
+    // `lookout <command> --help` prints that command's line of the help, so an agent finds it without the docs. Only
+    // options before a `--` count: after it, `--help` is a value, such as a feedback message, and is passed through.
+    const end = rest.indexOf("--");
+    const options = end === -1 ? rest : rest.slice(0, end);
+    if (options.includes("--help") || options.includes("-h")) { io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`); return 0; }
     await COMMANDS[name].run(io, rest, json);
     return 0;
   } catch (e) {

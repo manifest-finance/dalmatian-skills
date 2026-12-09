@@ -21,6 +21,15 @@ test("feedback sends the type, message and context, and prints the reference", a
   assert.equal(r.id, ctx.mock.state.teams.acme.feedback![1].id);
 });
 
+test("--help after the -- terminator is a message, not a request for help (review 6252783163)", async () => {
+  assert.equal(await ctx.lookout("feedback", "bug", "--team", "acme", "--", "--help"), 0, ctx.err());
+  assert.match(ctx.out(), /^recorded bug [0-9a-f]{32} /);
+  assert.deepEqual(ctx.mock.state.teams.acme.feedback!.map((f) => f.message), ["--help"]);
+  assert.equal(await ctx.lookout("feedback", "bug", "-h", "--", "x"), 0);   // before the terminator it is still help
+  assert.match(ctx.out(), /^usage: lookout feedback /);
+  assert.equal(ctx.mock.state.teams.acme.feedback!.length, 1);
+});
+
 test("feedback checks its arguments before sending", async () => {
   for (const argv of [["feedback"], ["feedback", "bug"], ["feedback", "praise", "nice"], ["feedback", "bug", "  "]]) {
     assert.equal(await ctx.lookout(...argv), EXIT.usage, argv.join(" "));

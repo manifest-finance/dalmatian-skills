@@ -39,8 +39,11 @@ export async function run(argv, io) {
         }
         if (!Object.hasOwn(COMMANDS, name))
             throw new LookoutError("usage", `unknown command: ${name}`);
-        // `lookout <command> --help` prints that command's line of the help, so an agent finds it without the docs.
-        if (rest.includes("--help") || rest.includes("-h")) {
+        // `lookout <command> --help` prints that command's line of the help, so an agent finds it without the docs. Only
+        // options before a `--` count: after it, `--help` is a value, such as a feedback message, and is passed through.
+        const end = rest.indexOf("--");
+        const options = end === -1 ? rest : rest.slice(0, end);
+        if (options.includes("--help") || options.includes("-h")) {
             io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`);
             return 0;
         }

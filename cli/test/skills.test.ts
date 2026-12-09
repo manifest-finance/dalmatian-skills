@@ -35,6 +35,14 @@ test("lookout-upgrade answers billing questions without starting an upgrade, and
   assert.match(s, /`past_due` means a renewal payment failed/);
   assert.match(s, /Never cancel or change anything yourself/);
   assert.doesNotMatch(s, /Billing is off on staging/);
+  // Review 6252783163: the billing-question path reports the subscription, an omitted field is not "no subscription",
+  // a 500 is not claimed to be setup alone, and a team token's next step works while LOOKOUT_TOKEN is set.
+  assert.match(s, /\*\*Billing questions, not an upgrade\.\*\*[^\n]*report the team, its `plan` and `limit` and its `subscription` as step 7 says/);
+  assert.match(s, /no `subscription` key at all means this deployment's API predates the field[^\n]*never that the team has no subscription/);
+  assert.match(s, /the same answer when the deployment's portal is not set up and when a call to Stripe failed, so do not say which/);
+  assert.doesNotMatch(s, /the portal is not set up on this deployment; say so and stop/);
+  assert.match(s, /in a shell where `LOOKOUT_TOKEN` is not set, signed in with `lookout login`/);
+  assert.match(s, /the team's past invoices stay in the portal/);
 });
 
 test("lookout-upgrade does not promise plan changes through the Billing Portal", () => {
