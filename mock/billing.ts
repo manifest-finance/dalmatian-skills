@@ -35,6 +35,8 @@ export type PendingAction =
   | { kind: "cancel_subscription"; subscription_id: string };
 export interface MockBilling {
   customer_id: string; owner_subscription_id: string | null; owner_status: string | null;
+  /** The owner's catalogue plan and the end of its paid period (epoch ms), as of the last sync (lookout-api #71). */
+  owner_plan: string | null; current_period_end: number | null;
   /** The team's plan and limit before the owner took over, recorded at takeover; null until then. */
   base_plan: string | null; base_limit: number | null; current_attempt_id: string | null;
   attempts: Record<string, MockAttempt>;
@@ -50,7 +52,11 @@ export interface FakeSession {
   /** Epoch ms. */
   created: number; expires_at: number; subscription: string | null;
 }
-export interface FakeSubscription { id: string; status: string; customer: string; plan: string; metadata: { team: string; attempt_id: string } }
+export interface FakeSubscription {
+  id: string; status: string; customer: string; plan: string; metadata: { team: string; attempt_id: string };
+  /** Epoch ms; the end of the period paid for. */
+  current_period_end: number;
+}
 
 /** The parts of Stripe the flow touches. Tests drive it as the person on the hosted page, as Stripe's clock, and as a failing provider. */
 export class FakeStripe {
@@ -86,12 +92,12 @@ export class FakeStripe {
     return [...this.sessions.values()].filter((s) => s.customer === customer && s.created >= since);
   }
   /** The person pays the session: it completes and creates its subscription. Returns the subscription id. */
-  complete(sessionId: string, o: { paid?: boolean; status?: string } = {}): string {
+  complete(sessionId: string, o: { paid?: boolean; status?: string; periodEnd?: number } = {}): string {
     const s = this.mustSession(sessionId);
     if (s.status !== "open") throw new Error(`session ${sessionId} is ${s.status}`);
     const sub: FakeSubscription = {
       id: "sub_" + randomBytes(8).toString("hex"), status: o.status ?? "active", customer: s.customer,
-      plan: s.plan, metadata: { ...s.metadata },
+      plan: s.plan, metadata: { ...s.metadata }, current_period_end: o.periodEnd ?? s.created + 30 * 86_400_000,
     };
     this.subscriptions.set(sub.id, sub);
     s.status = "complete";
@@ -142,6 +148,11 @@ function verifySignature(secret: string, header: string | undefined, payload: Bu
 }
 
 const live = (status: string | null | undefined) => status === "active" || status === "trialing" || status === "past_due";
+/** The owner subscription's billing state, or null when no subscription ever owned the team (lookout-api #71). */
+const subscriptionView = (b: MockBilling | undefined) => b?.owner_subscription_id && b.owner_status ? {
+  plan: b.owner_plan, status: b.owner_status,
+  current_period_end: b.current_period_end === null ? null : new Date(b.current_period_end).toISOString(),
+} : null;
 const view = (a: MockAttempt) => ({ upgrade_id: a.id, plan: a.plan, url: a.url, expires_at: a.expires_at, state: a.state });
 const inProgress = (a: MockAttempt | null, retryAfter?: number) => new ApiError(
   "upgrade_in_progress",
@@ -176,6 +187,7 @@ export function createBilling(o: {
   function ensureBilling(t: BillingTeam): MockBilling {
     t.billing ??= {
       customer_id: "cus_" + randomBytes(8).toString("hex"), owner_subscription_id: null, owner_status: null,
+      owner_plan: null, current_period_end: null,
       base_plan: null, base_limit: null, current_attempt_id: null, attempts: {}, pending_actions: [], duplicates: [],
     };
     return t.billing;
@@ -197,6 +209,7 @@ export function createBilling(o: {
     // 1. S is the owner: record its status; the plan follows the plan-state mapping.
     if (b.owner_subscription_id === s.id) {
       b.owner_status = s.status;
+      b.current_period_end = s.current_period_end;
       if (s.status === "active" || s.status === "trialing") setPlan(s.plan, CATALOGUE[s.plan].limit);
       else if (s.status !== "past_due" && b.base_plan !== null) setPlan(b.base_plan, b.base_limit);
       return;
@@ -215,6 +228,8 @@ export function createBilling(o: {
       b.base_limit = t.limit;
       b.owner_subscription_id = s.id;
       b.owner_status = s.status;
+      b.owner_plan = s.plan;
+      b.current_period_end = s.current_period_end;
       setPlan(s.plan, CATALOGUE[s.plan].limit);
       move(NON_TERMINAL, "complete");
       // Follow-ups are recorded with the commit, from the committed state, and carried out afterwards.
@@ -363,7 +378,7 @@ export function createBilling(o: {
       if (s?.status === "expired") c.state = "expired";
       else if (s?.status === "complete") { c.state = "processing"; settle(s.subscription!); }
     } else if (b && c?.state === "reserving" && stale(c)) recover(b, c);
-    return { status: 200, body: { upgrade: c ? view(c) : null, plan: t.plan, limit: t.limit } };
+    return { status: 200, body: { upgrade: c ? view(c) : null, plan: t.plan, limit: t.limit, subscription: subscriptionView(b) } };
   }
 
   function portal(t: BillingTeam): { status: number; body: unknown } {

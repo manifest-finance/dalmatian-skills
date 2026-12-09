@@ -18,6 +18,10 @@ const RESERVING_WAIT_MS = 2000;
 /** lookout-api's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
 export const BILLING_OFF = "billing is not configured on this deployment";
 const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
+const BILLING_USAGE = "usage: lookout billing | billing status";
+/** Statuses under which a subscription holds the paid plan, as lookout-api's LIVE_STATUSES. */
+const LIVE = ["active", "trialing", "past_due"];
+const ended = (sub) => !!sub && !LIVE.includes(sub.status);
 const at = (iso) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
 const limitText = (limit) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 /**
@@ -48,7 +52,13 @@ function stateText(u, t, team) {
                 + `it was paid; do not use the link or start another upgrade; later, ${follow}`
             : `waiting for payment of the upgrade to ${plan}; the link expires at ${at(u.expires_at)}:\n  ${p(u.url ?? "")}\nthen ${follow}`;
         case "processing": return `the upgrade to ${plan} is processing: Stripe has not yet confirmed it; ${follow}`;
-        case "complete": return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
+        case "complete":
+            // The attempt stays complete after its subscription ends; then the team is back on its earlier plan.
+            if (team && ended(team.subscription)) {
+                return `the upgrade to ${plan} completed earlier, but its subscription is now ${p(team.subscription.status)}, so the team `
+                    + `is on plan ${p(team.plan)} with ${limitText(team.limit)}; to subscribe again, ${again}`;
+            }
+            return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
         case "failed": return `the upgrade to ${plan} failed: the subscription ended before it became active, so the plan did not `
             + `change; to try again, ${again}`;
         case "expired": return `the checkout link for ${plan} expired before it was paid, so nothing was charged; for a new link, ${again}`;
@@ -59,10 +69,29 @@ function stateText(u, t, team) {
         default: return `the upgrade is ${p(String(u.state))}; run: lookout upgrade status${t}`;
     }
 }
-/** The team, its plan and limit, then where its upgrade stands. */
+/**
+ * The subscription's billing state and where to manage it (lookout-api #71), or null when no subscription ever owned
+ * the team. The portal is named here so that an agent reading the status finds cancel, card and invoices.
+ */
+function subscriptionText(sub, t) {
+    if (!sub)
+        return null;
+    const head = `subscription: ${p(sub.plan ?? "unknown plan")}, ${p(sub.status)}`;
+    const manage = `to cancel, update the card or see invoices, a team owner runs: lookout billing${t}`;
+    const end = sub.current_period_end === null ? "" : `; the current period ends at ${at(sub.current_period_end)}`;
+    if (sub.status === "past_due") {
+        return `${head}: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile${end}; `
+            + `to update the card, a team owner runs: lookout billing${t}`;
+    }
+    if (LIVE.includes(sub.status))
+        return `${head}${end}; ${manage}`;
+    return `${head}: it no longer holds the paid plan`;
+}
+/** The team, its plan and limit, its subscription, then where its upgrade stands. */
 function describe(team, f, t) {
     const { s, timedOut, readError } = f;
-    const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}`;
+    const sub = subscriptionText(s.subscription, t);
+    const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}` + (sub === null ? "" : `\n${sub}`);
     const u = s.upgrade;
     if (!u)
         return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
@@ -194,8 +223,16 @@ export async function upgrade(io, args, json) {
     else
         throw new LookoutError("usage", USAGE);
 }
-/** POST /billing-portal: a person's link to cancel, update the card or see invoices. Team tokens are refused. */
+/**
+ * POST /billing-portal: a person's link to cancel, update the card or see invoices. Owners only; team tokens are
+ * refused. `billing status` reads the plan and subscription instead, which any member or team token may do.
+ */
 export async function billing(io, args, json) {
+    const [sub, ...rest] = args;
+    if (sub === "status")
+        return status(io, rest, json);
+    if (sub !== undefined && !sub.startsWith("-"))
+        throw new LookoutError("usage", BILLING_USAGE);
     const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
     const { base, team } = await target(io, values);
     const r = await api(io, "POST", `${base}/billing-portal`);

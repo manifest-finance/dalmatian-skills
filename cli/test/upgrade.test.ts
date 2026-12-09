@@ -76,7 +76,7 @@ test("upgrade prints the link, follows the attempt every 5 seconds and reports t
   onFirstSleep(() => pay());
   assert.equal(await ctx.lookout("upgrade"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link on any device/);
-  assert.match(ctx.out(), /\nteam acme: plan pro, 100 monitors\nupgraded: the team is on plan pro with 100 monitors\n$/);
+  assert.match(ctx.out(), /\nteam acme: plan pro, 100 monitors\nsubscription: pro, active; .+\nupgraded: the team is on plan pro with 100 monitors\n$/);
   assert.match(ctx.err(), /waiting for the upgrade \(pending\)/);
   assert.deepEqual(ctx.sleeps, [5000]);
   assert.equal(await ctx.lookout("whoami"), 0);
@@ -89,7 +89,9 @@ test("upgrade --json prints the attempt, then the final status, one JSON line ea
   const [attempt, final] = ctx.out().trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(attempt.state, "pending");
   const { team, link_expired, ...upgrade } = attempt;
-  assert.deepEqual(final, { team, upgrade: { ...upgrade, state: "complete" }, plan: "pro", limit: 100, timed_out: false });
+  assert.deepEqual(final, { team, upgrade: { ...upgrade, state: "complete" }, plan: "pro", limit: 100, timed_out: false,
+    subscription: { plan: "pro", status: "active", current_period_end: final.subscription.current_period_end } });
+  assert.match(final.subscription.current_period_end, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(ctx.err(), "");
 });
 
@@ -97,7 +99,7 @@ test("upgrade status reports the team, its plan and that no upgrade was started"
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
   assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to start one, run: lookout upgrade\n");
   assert.equal(await ctx.lookout("upgrade", "status", "--json"), 0);
-  assert.deepEqual(JSON.parse(ctx.out()), { team: "acme", upgrade: null, plan: "starter", limit: 10 });
+  assert.deepEqual(JSON.parse(ctx.out()), { team: "acme", upgrade: null, plan: "starter", limit: 10, subscription: null });
 });
 
 // --- Finding 2 of review 6233469237: a wall-clock deadline, and transient failures retried -------------------------
@@ -314,7 +316,83 @@ test("the next command names the team when --team chose it", async () => {
   assert.equal(await ctx.lookout("upgrade", "--team", "acme"), EXIT.already_subscribed);
   assert.match(ctx.err(), /run: lookout billing --team acme; /);
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0);
-  assert.equal(ctx.out(), "team acme: plan pro, 100 monitors\nupgraded: the team is on plan pro with 100 monitors\n");
+  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, active; the current period ends at .+ UTC; to cancel, update the card or see invoices, a team owner runs: lookout billing --team acme\nupgraded: the team is on plan pro with 100 monitors\n$/);
+});
+
+// --- lookout-api #71: the subscription's billing state, and the portal named where an agent reads the status -------
+
+/** The team's subscription in Stripe changes, and Stripe tells the webhook. */
+function subscriptionBecomes(status: string, team = "acme"): void {
+  const sub = billingOf(team).owner_subscription_id!;
+  ctx.mock.stripe.setStatus(sub, status);
+  deliver("customer.subscription.updated", { id: sub, metadata: { team } });
+}
+
+test("upgrade status names the subscription, when its period ends, and lookout billing for cancel, card and invoices", async () => {
+  await ctx.lookout("upgrade", "--start");
+  pay();
+  assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
+  const end = billingOf().current_period_end!;
+  const at = new Date(end).toISOString().slice(0, 16).replace("T", " ");
+  assert.equal(ctx.out(), "team acme: plan pro, 100 monitors\n"
+    + `subscription: pro, active; the current period ends at ${at} UTC; to cancel, update the card or see invoices, a team owner runs: lookout billing\n`
+    + "upgraded: the team is on plan pro with 100 monitors\n");
+  assert.doesNotMatch(ctx.out(), /renew/);   // a subscription canceled in the portal stays active until the period ends
+});
+
+test("a failed renewal says the card can be updated with lookout billing, and the team keeps its plan", async () => {
+  await ctx.lookout("upgrade", "--start");
+  pay();
+  subscriptionBecomes("past_due");
+  assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0, ctx.err());
+  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, past_due: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile; the current period ends at .+ UTC; to update the card, a team owner runs: lookout billing --team acme\n/);
+});
+
+test("after the subscription ends, status no longer says upgraded: it names the ended subscription and the plan the team is back on", async () => {
+  await ctx.lookout("upgrade", "--start");
+  pay();
+  subscriptionBecomes("canceled");
+  assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
+  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nsubscription: pro, canceled: it no longer holds the paid plan\n"
+    + "the upgrade to pro completed earlier, but its subscription is now canceled, so the team is on plan starter with 10 monitors; "
+    + "to subscribe again, run: lookout upgrade\n");
+  assert.doesNotMatch(ctx.out(), /upgraded:/);
+  assert.equal(await ctx.lookout("upgrade", "status", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()).subscription, { plan: "pro", status: "canceled", current_period_end: new Date(billingOf().current_period_end!).toISOString() });
+});
+
+test("billing status reads the plan and subscription, for a member or a team token, without opening the portal", async () => {
+  await ctx.lookout("upgrade", "--start");
+  pay();
+  assert.equal(await ctx.lookout("upgrade", "status"), 0);
+  const upgradeStatus = ctx.out();
+  assert.equal(await ctx.lookout("billing", "status"), 0, ctx.err());
+  assert.equal(ctx.out(), upgradeStatus);
+  await ctx.lookout("token", "issue", "ci");
+  ctx.io.env.LOOKOUT_TOKEN = ctx.out().trim();
+  assert.equal(await ctx.lookout("billing", "status", "--team", "acme", "--json"), 0, ctx.err());
+  const s = JSON.parse(ctx.out());
+  assert.deepEqual([s.team, s.plan, s.subscription.status], ["acme", "pro", "active"]);
+  assert.equal(s.url, undefined, "no portal link");
+  assert.equal(await ctx.lookout("billing", "cancel"), EXIT.usage);
+  assert.equal(ctx.err(), "error[usage]: usage: lookout billing | billing status\n");
+});
+
+test("an API without the subscription field (before lookout-api #71) prints the status as before", async () => {
+  intercept((method) => method === "GET"
+    ? json(200, { upgrade: null, plan: "starter", limit: 10 }) : undefined);
+  assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
+  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to start one, run: lookout upgrade\n");
+});
+
+test("lookout <command> --help prints that command's usage, so billing's cancel, card and invoices are found from the CLI", async () => {
+  assert.equal(await ctx.lookout("billing", "--help"), 0);
+  assert.equal(ctx.out(), "usage: lookout billing [--json]\n  billing | billing status: a team owner's link to cancel, update the card or see invoices; "
+    + "status shows the plan and subscription\n");
+  assert.equal(await ctx.lookout("upgrade", "status", "-h"), 0);
+  assert.match(ctx.out(), /^usage: lookout upgrade \[--json\]\n {2}upgrade \[--plan <plan>\]/);
+  assert.equal(await ctx.lookout("--help"), 0);
+  assert.match(ctx.out(), /\n {2}billing {3}billing \| billing status: a team owner's link to cancel, update the card or see invoices/);
 });
 
 test("upgrade usage errors and an unknown team", async () => {

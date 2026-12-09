@@ -747,12 +747,16 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
     get:
       description: >-
-        The team's current upgrade attempt and the team's current plan and limit. A pending attempt past its
-        expires_at is resolved from Stripe, never from the clock alone, so a paid link is never reported expired.
-        Poll until the state is terminal (complete, failed, expired, abandoned or duplicate).
+        The team's current upgrade attempt, the team's current plan and limit, and its subscription's billing
+        state. A pending attempt past its expires_at is resolved from Stripe, never from the clock alone, so a paid
+        link is never reported expired. Poll until the state is terminal (complete, failed, expired, abandoned or
+        duplicate). Any member identity may read it, team tokens included; it shows no card or invoice detail.
+        To cancel, update the card or see invoices, an owner opens POST /billing-portal.
       responses:
         "200":
-          description: The current attempt, or null if the team never started one, and the team's plan and limit
+          description: >-
+            The current attempt, or null if the team never started one; the team's plan and limit; and the
+            subscription that owns, or last owned, the team's paid plan, or null if none ever did
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UpgradeStatus" }
@@ -963,7 +967,7 @@ components:
                   dependentRequired: { upgrade_id: [state], state: [upgrade_id] }
     UpgradeStatus:
       type: object
-      required: [upgrade, plan, limit]
+      required: [upgrade, plan, limit, subscription]
       additionalProperties: false
       properties:
         upgrade:
@@ -972,6 +976,35 @@ components:
             - type: "null"
         plan: { type: string, description: The team's current plan }
         limit: { type: [integer, "null"], minimum: 0, description: "The team's current monitor limit; null is unlimited" }
+        subscription:
+          oneOf:
+            - $ref: "#/components/schemas/Subscription"
+            - type: "null"
+    Subscription:
+      type: object
+      description: >-
+        The Stripe subscription that owns, or last owned, the team's paid plan (lookout-api #71). It is kept after it
+        stops being live, so a canceled one still shows here while the team is back on its earlier plan; the team's
+        plan and limit are the top-level fields, never this one's. A second subscription that was canceled and
+        refunded as a duplicate never shows here.
+      required: [plan, status, current_period_end]
+      additionalProperties: false
+      properties:
+        plan: { type: [string, "null"], description: "The catalogue plan the subscription's price stands for, such as pro" }
+        status:
+          description: >-
+            Stripe's subscription status as of the last webhook sync. active and trialing hold the paid plan.
+            past_due: a renewal payment failed and Stripe is retrying it; the team keeps the paid plan meanwhile, and
+            the card can be updated in the billing portal. canceled, unpaid, paused, incomplete and
+            incomplete_expired do not hold it.
+          enum: [incomplete, incomplete_expired, trialing, active, past_due, canceled, unpaid, paused]
+        current_period_end:
+          type: [string, "null"]
+          pattern: "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$"
+          description: >-
+            ISO 8601 UTC; the end of the period already paid for, as of the last sync. It is not a promise of renewal:
+            a subscription canceled in the portal stays active until this time and then ends. Null when Stripe did
+            not report one.
     BillingPortal:
       type: object
       required: [url]
