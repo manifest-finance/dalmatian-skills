@@ -271,6 +271,8 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 | 19 | `unavailable` | The API or identity provider could not be reached, or the API answered 503. For `upgrade`, `error.details.reason` says which: `billing_disabled` (billing is not configured on the deployment, as on staging for now; nothing was started) or `outcome_unknown` (no clear answer; check `upgrade status`) |
 | 20 | `already_subscribed` | `upgrade`: the team already has a paid subscription; manage it with `lookout billing` |
 | 21 | `upgrade_in_progress` | `upgrade`: an upgrade for the team is already under way; follow it with `lookout upgrade status --wait` |
+| 22 | `forbidden` | Only a team owner may do this, such as `billing` |
+| 23 | `team_not_empty` | The team still has monitors, a live subscription or an upgrade in progress, so it cannot be deleted |
 
 ## Agent skills
 

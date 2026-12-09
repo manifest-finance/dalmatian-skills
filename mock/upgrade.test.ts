@@ -87,7 +87,7 @@ test("starting an upgrade returns a pending Checkout link that expires in an hou
   assert.match(r.body.url, /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_/);
   assert.equal(r.body.expires_at, "2026-12-07T19:00:00.000Z");
   assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "starter", limit: 10 });
-  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 } });
+  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 }, role: "owner" });
 });
 
 test("a team that never started an upgrade polls as null with its plan and limit", async () => {
@@ -342,7 +342,7 @@ test("an event without Lookout's metadata, for an unknown team or of an unhandle
   assert.equal(attempt(up.upgrade_id).state, "pending");
 });
 
-test("the billing portal gives a member a portal URL, and refuses a team token and a non-member", async () => {
+test("the billing portal gives an owner a portal URL, and refuses a member, a team token and a non-member", async () => {
   await start();   // the first upgrade creates the team's Customer
   const r = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
   assert.equal(r.status, 200);
@@ -353,6 +353,13 @@ test("the billing portal gives a member a portal URL, and refuses a team token a
   assert.equal(refused.body.error.code, "validation_failed");
   assert.equal((await call("POST", "/v1/teams/globex/billing-portal", PORTAL)).status, 404);
   assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL, { token: null })).status, 401);
+  // A member who is not an owner may start an upgrade (ADR-0009) but not open the portal (ADR-0012).
+  const inv = (await call("POST", "/v1/teams/acme/invites", "/v1/teams/{team}/invites", { body: {} })).body;
+  await call("POST", "/v1/invites/accept", "/v1/invites/accept", { body: { code: inv.code }, token: "new-token" });
+  const member = await call("POST", "/v1/teams/acme/billing-portal", PORTAL, { token: "new-token" });
+  assert.equal(member.status, 403);
+  assert.equal(member.body.error.code, "forbidden");
+  assert.equal((await poll("new-token")).status, 200);
 });
 
 // --- Regressions from review 6230347934, one per confirmed finding ------------------------------------------------

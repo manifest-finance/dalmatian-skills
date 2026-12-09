@@ -27,6 +27,325 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams:
+    post:
+      description: >-
+        Creates a team (lookout-api ADR-0012). The caller becomes its owner, and the team starts on the personal
+        plan's limit. A person's bearer only. A person may have created at most 10 teams that still exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamCreate" }
+      responses:
+        "201":
+          description: Team created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller has created the most teams allowed (quota_exceeded)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, the slug is taken or reserved, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    patch:
+      description: Renames the team; the slug does not change. Owners only, with a person's bearer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamUpdate" }
+      responses:
+        "200":
+          description: Team renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      description: >-
+        Deletes the team, its members, invites, channels and tokens. Refused while the team has any monitor, a live
+        subscription or an upgrade in progress: prune the monitors, cancel through the billing portal, or let the
+        upgrade finish first. The slug is not reused. A personal team cannot be deleted. Owners only, with a
+        person's bearer.
+      responses:
+        "204":
+          description: Team deleted
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The team still has monitors, a live subscription or an upgrade in progress (team_not_empty)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The team is the caller's personal team (slug u-…), or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/members:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    get:
+      description: >-
+        The team's people and organizations, ordered by principal. Team tokens are listed under /tokens, not here.
+        Any member, team tokens included. Organization members are added by operators and can be removed here.
+      responses:
+        "200":
+          description: Members of the team
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Members" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/members/{principal}:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/principal"
+    patch:
+      description: >-
+        Changes a member's role. A team always keeps at least one person as owner; an organization member's role
+        does not count. Owners only, with a person's bearer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MemberUpdate" }
+      responses:
+        "200":
+          description: Role changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, the caller is not a member, or no member has this principal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, the change would leave no owner, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      description: >-
+        Removes a member, a person or an organization. An owner may remove anyone; any person may remove
+        themselves, which is leaving the team. A team always keeps at least one person as owner. A person's bearer
+        only.
+      responses:
+        "204":
+          description: Member removed
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is not an owner and the principal is not their own (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, the caller is not a member, or no member has this principal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The removal would leave no owner, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/invites:
+    parameters:
+      - $ref: "#/components/parameters/team"
+    get:
+      description: The team's invites that are neither redeemed, revoked nor expired, never their codes. Owners only, with a person's bearer.
+      responses:
+        "200":
+          description: Open invites of the team
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invites" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      description: >-
+        Creates a one-time invite. The code is returned once; whoever redeems it with POST /v1/invites/accept joins
+        the team with the invite's role. It expires after 7 days. A team holds at most 50 open invites. Owners
+        only, with a person's bearer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InviteCreate" }
+      responses:
+        "201":
+          description: Invite created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteIssued" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is not an owner (forbidden), or the team has its maximum number of open invites (quota_exceeded)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or the caller is not a member
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/inviteId"
+    delete:
+      description: Revokes an open invite; its code stops working. Owners only, with a person's bearer.
+      responses:
+        "204":
+          description: Invite revoked
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or no open invite with this id in the team
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: The caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/invites/accept:
+    post:
+      description: >-
+        Redeems an invite code: the caller joins its team with the invite's role and label, and the code stops
+        working. A caller who is already a member gets the team back, and the code stays open. The code goes in the
+        body, never the URL. A person's bearer only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InviteAccept" }
+      responses:
+        "200":
+          description: The team the caller now belongs to
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No open invite has this code (unknown, redeemed, revoked or expired); the message never repeats the code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/schema:
     get:
       responses:
@@ -453,9 +772,10 @@ paths:
     post:
       description: >-
         Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
-        subscription, updates the card or views invoices; plan changes are not offered. A person's bearer only;
-        a team token is refused, because the portal shows the card's last four digits and can cancel the
-        subscription.
+        subscription, updates the card or views invoices; plan changes are not offered. Owners only (lookout-api
+        ADR-0012), with a person's bearer; a team token is refused, because the portal shows the card's last four
+        digits and can cancel the subscription. Starting an upgrade stays open to any member (ADR-0009): only a
+        person on Stripe's page can pay.
       responses:
         "200":
           description: Portal session created
@@ -464,6 +784,11 @@ paths:
               schema: { $ref: "#/components/schemas/BillingPortal" }
         "401":
           description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller is a member but not an owner (forbidden)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -536,6 +861,8 @@ components:
     team: { name: team, in: path, required: true, description: Team slug, schema: { type: string } }
     name: { name: name, in: path, required: true, description: Channel name, schema: { type: string } }
     tokenId: { name: id, in: path, required: true, description: Team token id, schema: { type: string } }
+    principal: { name: principal, in: path, required: true, description: "A member's principal, user:<id> or org:<id>, URL-encoded", schema: { type: string } }
+    inviteId: { name: id, in: path, required: true, description: Invite id, schema: { type: string } }
   schemas:
     UpgradeRequest:
       type: object
@@ -783,7 +1110,7 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty]
             message: { type: string }
             details:
               type: object
@@ -826,23 +1153,111 @@ components:
           properties:
             id: { type: string }
             email: { type: string }
-        teams:
-          type: array
-          items:
-            type: object
-            required: [slug, name, plan, monitors]
-            additionalProperties: false
-            properties:
-              slug: { type: string }
-              name: { type: string }
-              plan: { type: string }
-              monitors:
-                type: object
-                required: [current, limit]
-                additionalProperties: false
-                properties:
-                  current: { type: integer, minimum: 0 }
-                  limit: { type: [integer, "null"], minimum: 0 }
+        teams: { type: array, items: { $ref: "#/components/schemas/TeamSummary" } }
+    Role:
+      description: owner renames and deletes the team, manages members and invites, and manages billing; member does everything else.
+      enum: [owner, member]
+    TeamSummary:
+      type: object
+      required: [slug, name, plan, monitors, role]
+      additionalProperties: false
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        plan: { type: string }
+        monitors:
+          type: object
+          required: [current, limit]
+          additionalProperties: false
+          properties:
+            current: { type: integer, minimum: 0 }
+            limit: { type: [integer, "null"], minimum: 0 }
+        role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
+    TeamCreate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64, description: "1 to 64 printable characters, no leading or trailing space" }
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]*$"
+          maxLength: 64
+          description: Derived from the name when omitted. The u- prefix is reserved for personal teams.
+    TeamUpdate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    Member:
+      type: object
+      required: [principal, kind, role, label, added_at]
+      additionalProperties: false
+      properties:
+        principal: { type: string, description: "user:<user id> or org:<organization id>" }
+        kind: { enum: [user, org] }
+        role: { $ref: "#/components/schemas/Role" }
+        label: { type: [string, "null"], description: "The invite's label, such as the email the owner typed; null when none was given" }
+        added_at: { type: [string, "null"], description: "ISO 8601 UTC; null for a member added before team management" }
+    Members:
+      type: object
+      required: [members]
+      additionalProperties: false
+      properties:
+        members: { type: array, items: { $ref: "#/components/schemas/Member" } }
+    MemberUpdate:
+      type: object
+      required: [role]
+      additionalProperties: false
+      properties:
+        role: { $ref: "#/components/schemas/Role" }
+    InviteCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        role: { $ref: "#/components/schemas/Role", description: "Defaults to member" }
+        label: { type: string, minLength: 1, maxLength: 128, description: "A note shown on the member once redeemed, such as the invitee's email" }
+    Invite:
+      type: object
+      required: [id, role, label, created_by, created_at, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        label: { type: [string, "null"] }
+        created_by: { type: string, description: The user id of the owner who created the invite }
+        created_at: { type: string, description: "ISO 8601 UTC" }
+        expires_at: { type: string, description: "ISO 8601 UTC" }
+    InviteIssued:
+      type: object
+      required: [id, role, label, created_by, created_at, expires_at, code]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        label: { type: [string, "null"] }
+        created_by: { type: string }
+        created_at: { type: string, description: "ISO 8601 UTC" }
+        expires_at: { type: string, description: "ISO 8601 UTC" }
+        code:
+          type: string
+          description: >-
+            The one-time code, lki_<id>_<secret>, returned only here. The secret is 32 cryptographically random
+            bytes (base64url); the id alone grants nothing. The server stores only a hash of the secret and never
+            logs the code.
+    Invites:
+      type: object
+      required: [invites]
+      additionalProperties: false
+      properties:
+        invites: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+    InviteAccept:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1 }
     Schema:
       type: object
       required: [version, fields, networks, severities, channel_types, checks]
