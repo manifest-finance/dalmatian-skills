@@ -11,7 +11,7 @@ afterEach(async () => { await ctx.close(); });
 /** Sign in as new@example.com, the seeded person who belongs to no team. */
 const signInNew = (c: Ctx) => writeCredentials(c.io, { api_url: c.mock.url, token_endpoint: `${c.mock.url}/oauth/token`, access_token: "new-token", refresh_token: "" });
 
-const NO_TEAM_TEXT = "you are in no team yet; create one with: lookout team create <name>, or ask a team owner for an invite code and run: lookout team join <code>";
+const NO_TEAM_TEXT = "you are in no team yet; create one with: lookout team create <name>, or ask a team owner for an invite code and run: lookout team join (it asks for the code)";
 
 test("a person in no team is told how to create or join one, by whoami and by commands that need a team", async () => {
   signInNew(ctx);
@@ -54,7 +54,7 @@ test("team invite prints the code alone on stdout; team join redeems it once", a
   const code = ctx.out().trim();
   assert.match(code, /^lki_[0-9a-f]{32}_[A-Za-z0-9_-]{43}$/);
   assert.match(ctx.err(), /^invite [0-9a-f]{32} to team acme as member, expires \d{4}-/);
-  assert.match(ctx.err(), /they run: lookout team join <code>/);
+  assert.match(ctx.err(), /they run lookout team join and type it at the prompt/);
   assert.ok(!ctx.err().includes(code), "the notes repeat the code");
 
   signInNew(ctx);
@@ -96,11 +96,17 @@ test("team join refuses what is not an invite code, such as a team token, and ne
   signIn(ctx);
   await ctx.lookout("token", "issue", "ci");
   const tok = ctx.out().trim();
-  for (const arg of [tok, "hello", "lki_", "lki_a b"]) {
-    assert.equal(await ctx.lookout("team", "join", arg), EXIT.usage, arg);
-    assert.match(ctx.err(), /takes an invite code starting lki_/);
-    assert.ok(!ctx.err().includes(arg) || arg === "lki_", "the argument is echoed");
-  }
+  const real = globalThis.fetch;
+  const sent: string[] = [];
+  globalThis.fetch = ((...a: Parameters<typeof fetch>) => { sent.push(String(a[0])); return real(...a); }) as typeof fetch;
+  try {
+    for (const arg of [tok, "hello", "lki_", "lki_a b"]) {
+      assert.equal(await ctx.lookout("team", "join", arg), EXIT.usage, arg);
+      assert.match(ctx.err(), /takes an invite code starting lki_/);
+      assert.ok(!ctx.err().includes(arg) || arg === "lki_", "the argument is echoed");
+    }
+  } finally { globalThis.fetch = real; }
+  assert.deepEqual(sent, [], "a refused value reached the network");
 });
 
 test("team join without a code asks for it at a hidden prompt", async () => {
@@ -126,7 +132,16 @@ test("usage errors: no subcommand, no name, extra arguments", async () => {
 test("a team token cannot create or join teams", async () => {
   signIn(ctx);
   await ctx.lookout("token", "issue", "ci");
-  ctx.io.env.LOOKOUT_TOKEN = ctx.out().trim();
+  const teamToken = ctx.out().trim();
+  await ctx.lookout("team", "invite");
+  const code = ctx.out().trim();
+  ctx.io.env.LOOKOUT_TOKEN = teamToken;
   assert.equal(await ctx.lookout("team", "create", "x"), EXIT.validation_failed);
   assert.match(ctx.err(), /team tokens cannot create teams/);
+  assert.equal(await ctx.lookout("team", "join", code), EXIT.validation_failed);
+  assert.match(ctx.err(), /team tokens cannot accept invites/);
+  // The refusal did not spend the code: a person can still redeem it.
+  delete ctx.io.env.LOOKOUT_TOKEN;
+  signInNew(ctx);
+  assert.equal(await ctx.lookout("team", "join", code), 0, ctx.err());
 });

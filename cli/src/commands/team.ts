@@ -55,7 +55,7 @@ export async function team(io: Io, args: string[], json: boolean): Promise<void>
       // The code alone goes to stdout, like a token, so it can be passed on; the notes go to stderr and never repeat it.
       io.stdout(r.code + "\n");
       io.stderr(`invite ${p(r.id)} to team ${p(slug)} as ${p(r.role)}, expires ${p(r.expires_at)}\n`
-        + "It works once and is not shown again. Give it to one person; they run: lookout team join <code>\n");
+        + "It works once and is not shown again. Pass it privately to one person; they run lookout team join and type it at the prompt.\n");
     }
   } else throw new LookoutError("usage", USAGE);
 }

@@ -75,13 +75,13 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
    lookout whoami      # e2e  staging-e2e  <n> of 10 monitors
    ```
 
-   If `whoami` prints `you are in no team yet` instead of a team, ask an owner of `e2e` for an invite code and join with it. The code works once:
+   If `whoami` prints `you are in no team yet` instead of a team, ask an owner of `e2e` for an invite code and join with it. The command asks for the code at a hidden prompt, so it stays out of your shell history. The code works once:
 
    ```sh
-   lookout team join lki_...
+   lookout team join
    ```
 
-   The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-get-started` skill starts the same sign-in from inside the agent, shows you the link and code, and offers to join a team with your invite code.
+   The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-get-started` skill starts the same sign-in from inside the agent, shows you the link and code, and walks you through joining a team.
 
 ### With an agent
 
@@ -241,8 +241,8 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | --- | --- |
 | `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. |
 | `team create <name>` | Create a team (`--slug <slug>`, otherwise derived from the name). You become its owner, and it starts on the `personal` plan. A team token cannot create teams. |
-| `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
-| `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. A member who is not an owner gets exit 22. |
+| `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt; prefer that, because shell history and command logs keep arguments. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
+| `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. Pass it to that person privately. A team holds at most 50 open invites (exit 18); the CLI cannot list or revoke them yet. A member who is not an owner gets exit 22. |
 | `pull` | Write the server's monitors to a file (`--team`, `--force`, `--file`). |
 | `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). |
 | `apply` | Apply the planned changes (`--team`, `--prune` allows deletions, `--file`). |
@@ -290,7 +290,7 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 
 Six skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
 
-- `lookout-get-started`: the entry point for a new user, or for "set up Lookout for me". It finds the first step not done yet (installed and configured, signed in, in a team, an alert channel, a first monitor, a first alert) and does or offers the next one: it signs you in through `lookout-setup`, joins a team with your invite code or creates one when you ask, asks you to add a channel in your own terminal, and hands the first monitor to `lookout-monitor`. It never applies monitors itself.
+- `lookout-get-started`: the entry point for a new user, or for "set up Lookout for me". It finds the first step not done yet (installed and configured, signed in, in a team, an alert channel, a first monitor, a first alert) and does or offers the next one: it signs you in through `lookout-setup`, has you join a team by typing your invite code at a hidden prompt in your own terminal, or creates one when you ask, asks you to add a channel in your own terminal, and hands the first monitor to `lookout-monitor`. It never applies monitors itself.
 - `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `lookout-get-started`. It never writes or applies monitors.
 - `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
 - `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.

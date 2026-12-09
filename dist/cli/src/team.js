@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import { assertTeamSlug, filePath, readFile } from "./file.js";
 /** What to do when the signed-in person belongs to no team yet. */
 export const NO_TEAM = "you are in no team yet; create one with: lookout team create <name>, "
-    + "or ask a team owner for an invite code and run: lookout team join <code>";
+    + "or ask a team owner for an invite code and run: lookout team join (it asks for the code)";
 /** The `--team` and `--file` options shared by the commands that act on one team. */
 export const TEAM_OPTS = { team: { type: "string" }, file: { type: "string" } };
 /** The API path prefix of a team. */

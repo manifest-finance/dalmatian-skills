@@ -48,14 +48,22 @@ test("lookout-get-started routes every gate to a next step and never acts unaske
   const s = skill("lookout-get-started");
   // Val's onboarding: signed in, then `teams: []` with no guidance.
   assert.match(s, /\*\*No team\*\* \(`teams` is `\[\]`\)/);
-  assert.match(s, /`lookout team join <code>`/);
+  assert.match(s, /```sh\n {7}lookout team join\n {7}```/);
+  assert.match(s, /do not run `lookout team join` yourself with the code as an argument/);
   assert.match(s, /`lookout team create "<name>"`. Never create a team unasked, and never invent its name/);
-  assert.match(s, /never write it into a file, commit, memory or another service, and do not repeat it back/);
+  assert.match(s, /Never read, ask for, echo or store a token, a webhook URL, a channel secret or an invite code/);
+  // Alerts record a match, not a delivery; paused monitors never fire.
+  assert.match(s, /Never say an alert reached a channel/);
+  assert.match(s, /Report delivery as unconfirmed until they say it is/);
+  assert.match(s, /\*\*Paused\.\*\*[^\n]*Do not tell the user to wait for a matching transaction/);
+  assert.match(s, /No alerts in 7 days, active monitors/);
+  assert.match(s, /\| 18, from `team invite` \|/);
+  assert.match(s, /\*\*A write with an unclear outcome\.\*\*[^\n]*Run `lookout whoami --json` before anything else/);
   assert.match(s, /Never run `channel add` yourself and never ask for the secret/);
   assert.match(s, /follow the `lookout-monitor` skill with the same `--team <slug>`/);
   assert.match(s, /never writes monitors, runs `lookout plan` or runs `lookout apply`/);
   assert.match(s, /There is no test alert/);
-  for (const code of ["2, `you are in no team yet`", "10", "11", "18", "19", "22"]) assert.ok(s.includes(`| ${code} |`), `exit ${code}`);
+  for (const code of ["1 (`internal`)", "2, `you are in no team yet`", "10", "11", "18, from `team create`", "18, from `plan` or `apply`", "19", "22"]) assert.ok(s.includes(`| ${code} |`), `exit ${code}`);
 });
 
 test("the other skills hand a person in no team to lookout-get-started", () => {
