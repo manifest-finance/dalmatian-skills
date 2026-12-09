@@ -4,6 +4,7 @@ import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sa
 import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
+import { NO_TEAM } from "../team.js";
 
 const PENDING = "pending-login.json";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -92,5 +93,6 @@ export async function whoami(io: Io, args: string[], json: boolean): Promise<voi
   parseArgs({ args, options: {}, allowPositionals: false });
   const me = await api<Me>(io, "GET", "/v1/me");
   const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
+  if (!me.teams.length) lines.push(NO_TEAM);
   emit(io, json, me, lines.join("\n"));
 }

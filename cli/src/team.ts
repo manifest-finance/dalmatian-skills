@@ -3,6 +3,10 @@ import { api } from "./api.js";
 import { assertTeamSlug, filePath, readFile } from "./file.js";
 import type { Io } from "./main.js";
 
+/** What to do when the signed-in person belongs to no team yet. */
+export const NO_TEAM = "you are in no team yet; create one with: lookout team create <name>, "
+  + "or ask a team owner for an invite code and run: lookout team join <code>";
+
 /** The `--team` and `--file` options shared by the commands that act on one team. */
 export const TEAM_OPTS = { team: { type: "string" }, file: { type: "string" } } as const;
 
@@ -17,7 +21,8 @@ export async function resolveTeam(io: Io, flag?: string, fileTeam?: string): Pro
   }
   if (flag) return flag;
   const me = await api<{ teams: { slug: string }[] }>(io, "GET", "/v1/me");
-  if (me.teams.length !== 1) throw new LookoutError("usage", `choose a team with --team: ${me.teams.map((t) => t.slug).join(", ") || "(you are in no team)"}`);
+  if (!me.teams.length) throw new LookoutError("usage", NO_TEAM);
+  if (me.teams.length !== 1) throw new LookoutError("usage", `choose a team with --team: ${me.teams.map((t) => t.slug).join(", ")}`);
   return me.teams[0].slug;
 }
 

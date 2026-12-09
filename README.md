@@ -75,7 +75,13 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
    lookout whoami      # e2e  staging-e2e  <n> of 10 monitors
    ```
 
-   The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-setup` skill starts the same sign-in from inside the agent and shows you the link and code.
+   If `whoami` prints `you are in no team yet` instead of a team, ask an owner of `e2e` for an invite code and join with it. The code works once:
+
+   ```sh
+   lookout team join lki_...
+   ```
+
+   The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-get-started` skill starts the same sign-in from inside the agent, shows you the link and code, and offers to join a team with your invite code.
 
 ### With an agent
 
@@ -84,7 +90,9 @@ Start the agent in a directory where it sees the skills and where no `lookout.ya
 - Claude Code: a plugin installed at user scope, the default, is available wherever you start Claude Code, so any such directory works, including a new, empty one. If you installed it at project scope, start Claude Code in that project.
 - Codex or opencode: the agent reads skills from `.agents/skills/` of the directory it starts in, so start it in the repository you copied them into in step 2. If that repository already has a `lookout.yaml`, use a separate project for this walkthrough instead, such as a new directory with its own `.agents/skills/` copy, so the existing file is neither overwritten nor mixed with the staging team.
 
-Then tell it what you want in plain words. For example:
+If you are not sure where you stand, say `get me started with Lookout`. The `lookout-get-started` skill checks each step in turn (installed, signed in, in a team, an alert channel, a first monitor, a first alert) and tells you the next one.
+
+Otherwise tell it what you want in plain words. For example:
 
 ```text
 Monitor USDC transfers of 1,000,000,000 USDC or more on ethereum mainnet and
@@ -231,7 +239,10 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 | Command | What it does |
 | --- | --- |
-| `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. |
+| `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. |
+| `team create <name>` | Create a team (`--slug <slug>`, otherwise derived from the name). You become its owner, and it starts on the `personal` plan. A team token cannot create teams. |
+| `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
+| `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. A member who is not an owner gets exit 22. |
 | `pull` | Write the server's monitors to a file (`--team`, `--force`, `--file`). |
 | `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). |
 | `apply` | Apply the planned changes (`--team`, `--prune` allows deletions, `--file`). |
@@ -249,7 +260,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `feedback <bug\|feature\|feedback> "<message>"` | Send a bug report, feature request or feedback to the Lookout team (`--monitor <name>` and `--command "<command>"` add context; `--team`, `--file`). It prints a reference id once the submission is recorded. Never include a secret: the API refuses a message that looks like it carries a token, webhook URL, private key or API key. A team may send 20 per UTC day. |
 | `billing` | Print a Stripe link where a signed-in person cancels the subscription, updates the card or sees invoices; it does not change plans. A team token is refused, and so is a team that never started an upgrade. It exits 1 (`internal`) when the deployment's portal is not set up. |
 
-A command with neither `--team` nor `--file` behaves as before: it uses `lookout.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `lookout.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `lookout.yaml`), while `status`, `alerts`, `channel`, `token`, `upgrade`, `billing` and `feedback` act on the team without reading a file. A `lookout.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
+A command with neither `--team` nor `--file` behaves as before: it uses `lookout.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. With no team at all it exits 2 and says to run `lookout team create` or `lookout team join`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `lookout.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `lookout.yaml`), while `status`, `alerts`, `channel`, `token`, `team invite`, `upgrade`, `billing` and `feedback` act on the team without reading a file. A `lookout.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
 
 `lookout.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 
@@ -277,9 +288,10 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 
 ## Agent skills
 
-Five skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
+Six skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
 
-- `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. It never writes or applies monitors.
+- `lookout-get-started`: the entry point for a new user, or for "set up Lookout for me". It finds the first step not done yet (installed and configured, signed in, in a team, an alert channel, a first monitor, a first alert) and does or offers the next one: it signs you in through `lookout-setup`, joins a team with your invite code or creates one when you ask, asks you to add a channel in your own terminal, and hands the first monitor to `lookout-monitor`. It never applies monitors itself.
+- `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `lookout-get-started`. It never writes or applies monitors.
 - `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
 - `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
 - `lookout-upgrade`: buys a paid plan when the team is at its monitor limit and you agree, or when you ask. It shows you the Stripe Checkout link to pay, follows the payment, and on success goes back to the plan that did not fit. `lookout-monitor` and `lookout-tune` ask before handing over; none of the skills upgrades unasked. It also gives you the billing link to cancel or update the card. It keeps the team or file of the plan that did not fit, so it never upgrades a different team. While billing is off on a deployment, it says upgrades are unavailable and stops.
@@ -294,20 +306,20 @@ Claude Code:
 /plugin install lookout@manifest-lookout
 ```
 
-Codex and opencode: copy the five directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
+Codex and opencode: copy the six directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
 
 ```sh
 REPO="/path/to/your/repo"
 mkdir -p "$REPO/.agents/skills"
-rm -rf "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune" "$REPO/.agents/skills/lookout-upgrade" "$REPO/.agents/skills/lookout-feedback"
-cp -R skills/lookout-setup skills/lookout-monitor skills/lookout-tune skills/lookout-upgrade skills/lookout-feedback "$REPO/.agents/skills/"
+rm -rf "$REPO/.agents/skills/lookout-get-started" "$REPO/.agents/skills/lookout-setup" "$REPO/.agents/skills/lookout-monitor" "$REPO/.agents/skills/lookout-tune" "$REPO/.agents/skills/lookout-upgrade" "$REPO/.agents/skills/lookout-feedback"
+cp -R skills/lookout-get-started skills/lookout-setup skills/lookout-monitor skills/lookout-tune skills/lookout-upgrade skills/lookout-feedback "$REPO/.agents/skills/"
 ```
 
-This touches only the five `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these five, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
+This touches only the six `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these six, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
 Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
 
-The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill. The `lookout-upgrade` skill has been checked only against the mock: billing is off on staging, so no agent has yet paid a real Stripe sandbox link through it.
+The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run. On staging, three blind Claude Code runs on 2026-12-03 created, tuned and removed a monitor through the skills alone. Those runs authenticated with a team `LOOKOUT_TOKEN`, so they did not exercise `lookout login` or the `lookout-setup` skill. The `lookout-upgrade` skill has been checked only against the mock: billing is off on staging, so no agent has yet paid a real Stripe sandbox link through it. The `lookout-get-started` skill and the `team` commands have been checked only against the mock; no agent has run them on staging yet.
 
 This version is distributed from GitHub only, runs against the staging API or the mock, and is not on npm. `npx` distribution follows once the package name and licence are decided.
 
