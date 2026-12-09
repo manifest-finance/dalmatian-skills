@@ -2,6 +2,8 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EXIT } from "../src/errors.js";
 import { writeCredentials } from "../src/config.js";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setup, signIn, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -144,4 +146,18 @@ test("a team token cannot create or join teams", async () => {
   delete ctx.io.env.LOOKOUT_TOKEN;
   signInNew(ctx);
   assert.equal(await ctx.lookout("team", "join", code), 0, ctx.err());
+});
+
+test("get-started's delivery check: a pull into a new --file works while the team file has local edits", async () => {
+  signIn(ctx);
+  assert.equal(await ctx.lookout("pull", "--team", "acme"), 0, ctx.err());
+  const edited = readFileSync(join(ctx.cwd, "lookout.acme.yaml"), "utf8").replace("monitors: []", "monitors:\n  - name: draft\n    network: ethereum_mainnet\n    address: \"0x0000000000000000000000000000000000000001\"\n    events: [\"event Upgraded(address indexed implementation)\"]\n    severity: HIGH\n    channels: [security]\n    enabled: true");
+  writeFileSync(join(ctx.cwd, "lookout.acme.yaml"), edited);
+  // The team file has an edit the server lacks, so a plain pull refuses (exit 15) and leaves it alone.
+  assert.equal(await ctx.lookout("pull", "--team", "acme"), EXIT.local_changes);
+  // A pull into a path in a new directory has nothing to compare with, so it writes.
+  const tmp = mkdtempSync(join(ctx.cwd, "deliver-"));
+  assert.equal(await ctx.lookout("pull", "--team", "acme", "--file", join(tmp, "lookout.acme.yaml")), 0, ctx.err());
+  assert.match(ctx.out(), /^wrote .*lookout\.acme\.yaml \(revision \d+, 0 monitors\)\n$/);
+  assert.equal(readFileSync(join(ctx.cwd, "lookout.acme.yaml"), "utf8"), edited, "the user's edits were touched");
 });

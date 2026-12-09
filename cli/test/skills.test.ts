@@ -58,6 +58,8 @@ test("lookout-get-started routes every gate to a next step and never acts unaske
   assert.match(s, /\*\*Paused\.\*\*[^\n]*Do not tell the user to wait for a matching transaction/);
   assert.match(s, /No alerts in 7 days, active monitors/);
   assert.match(s, /\| 18, from `team invite` \|/);
+  assert.match(s, /run `lookout pull --team <slug> --file <that directory>\/lookout\.<slug>\.yaml`/);
+  assert.match(s, /\| 15 \(`local_changes`\) \|[^\n]*Never run `--force` from this flow and never ask the user to discard edits/);
   assert.match(s, /\*\*A write with an unclear outcome\.\*\*[^\n]*Run `lookout whoami --json` before anything else/);
   assert.match(s, /Never run `channel add` yourself and never ask for the secret/);
   assert.match(s, /follow the `lookout-monitor` skill with the same `--team <slug>`/);
