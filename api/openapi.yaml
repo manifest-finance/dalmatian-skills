@@ -820,8 +820,9 @@ paths:
     post:
       description: >-
         Sends feedback, a bug report or a feature request to the people who build Lookout. Any member may send it,
-        team tokens included, so an agent can report a problem it or its user hit. The submission is stored and
-        forwarded to the Lookout team; no reply comes back through the API. Never include secrets: a message or
+        team tokens included, so an agent can report a problem it or its user hit. A 201 means the submission is
+        recorded; delivery to the Lookout team is best effort, and a submission that could not be delivered stays
+        recorded for the team to read later. No reply comes back through the API. Never include secrets: a message or
         context that contains a recognisable credential (a team token, a webhook URL, a private key block, a
         cloud, payment or code-host API key, a bearer token or JWT, an RPC URL with its key) is refused with
         validation_failed and is not stored. Transaction hashes and contract addresses are fine. A team may send
@@ -833,7 +834,7 @@ paths:
             schema: { $ref: "#/components/schemas/FeedbackCreate" }
       responses:
         "201":
-          description: Submission stored and queued for the Lookout team
+          description: Submission recorded; the id is its reference. Delivery to the Lookout team is best effort.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Feedback" }

@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { startMock, type MockHandle } from "./server.js";
+import { startMock, MAX_BODY_BYTES, type MockHandle } from "./server.js";
 import { assertMatchesContract } from "./contract.js";
 
 let mock: MockHandle;
@@ -63,6 +63,25 @@ test("refuses a malformed or oversized body", async () => {
   assert.equal((await send({ type: "bug", message: "x".repeat(4000) })).status, 201);
   assert.equal((await call("POST", "/v1/teams/acme/feedback", FEEDBACK, { raw: "{" })).status, 422);
   assert.equal(mock.state.teams.acme.feedback!.length, 1);
+});
+
+test("an unknown field is refused without repeating its name", async () => {
+  for (const b of [{ type: "bug", message: "x", "lkt_sneaky": 1 }, { type: "bug", message: "x", context: { "lkt_sneaky": "y" } }]) {
+    const r = await send(b);
+    assert.equal(r.status, 422);
+    assert.doesNotMatch(r.body.error.message, /sneaky/);
+  }
+});
+
+test("refuses a body over the API's 1 MiB raw limit before parsing it, even when the report itself is small", async () => {
+  const padded = JSON.stringify({ type: "bug", message: "x" }).replace("{", "{" + " ".repeat(MAX_BODY_BYTES));
+  const r = await call("POST", "/v1/teams/acme/feedback", FEEDBACK, { raw: padded });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, "validation_failed");
+  assert.equal(r.body.error.message, `body exceeds ${MAX_BODY_BYTES} bytes`);
+  assert.equal(mock.state.teams.acme.feedback?.length ?? 0, 0);
+  const fits = JSON.stringify({ type: "bug", message: "x" }).replace("{", "{" + " ".repeat(MAX_BODY_BYTES - 40));
+  assert.equal((await call("POST", "/v1/teams/acme/feedback", FEEDBACK, { raw: fits })).status, 201);
 });
 
 test("refuses a submission that carries a credential, naming the kind and never the value", async () => {

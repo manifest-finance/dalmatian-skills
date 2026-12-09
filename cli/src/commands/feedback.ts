@@ -23,5 +23,5 @@ export async function feedback(io: Io, args: string[], json: boolean): Promise<v
   const r = await api<{ id: string; type: string; created_at: string }>(
     io, "POST", `${await teamPath(io, values)}/feedback`, { body: { type, message, context } },
   );
-  emit(io, json, r, `sent ${p(r.type)} ${p(r.id)} to the Lookout team; thank you`);
+  emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Lookout team; thank you`);
 }

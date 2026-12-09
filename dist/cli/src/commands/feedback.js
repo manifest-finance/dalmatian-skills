@@ -22,5 +22,5 @@ export async function feedback(io, args, json) {
     if (values.command !== undefined)
         context.command = values.command;
     const r = await api(io, "POST", `${await teamPath(io, values)}/feedback`, { body: { type, message, context } });
-    emit(io, json, r, `sent ${p(r.type)} ${p(r.id)} to the Lookout team; thank you`);
+    emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Lookout team; thank you`);
 }

@@ -52,7 +52,8 @@ const bad = (m: string) => new ApiError("validation_failed", m);
 export function parseFeedback(body: unknown): Pick<MockFeedback, "type" | "message" | "context"> {
   if (body === null || typeof body !== "object" || Array.isArray(body)) throw bad("a JSON object body is required");
   const { type, message, context, ...extra } = body as Record<string, unknown>;
-  if (Object.keys(extra).length) throw bad(`unknown field ${Object.keys(extra)[0]}`);
+  // Like the API, the message never repeats a supplied key: property names are caller input too.
+  if (Object.keys(extra).length) throw bad("body must NOT have additional properties");
   if (!FEEDBACK_TYPES.includes(type as FeedbackType)) throw bad(`type must be one of ${FEEDBACK_TYPES.join(", ")}`);
   if (typeof message !== "string" || [...message].length > MAX_MESSAGE_LENGTH || !MESSAGE.test(message)) {
     throw bad(`message must be 1 to ${MAX_MESSAGE_LENGTH} characters, not only whitespace, with no control characters but line breaks and tabs`);
@@ -61,7 +62,7 @@ export function parseFeedback(body: unknown): Pick<MockFeedback, "type" | "messa
   if (context !== undefined) {
     if (context === null || typeof context !== "object" || Array.isArray(context)) throw bad("context must be an object");
     for (const [k, v] of Object.entries(context)) {
-      if (!Object.hasOwn(CONTEXT_LIMITS, k)) throw bad(`unknown field context/${k}`);
+      if (!Object.hasOwn(CONTEXT_LIMITS, k)) throw bad("body/context must NOT have additional properties");
       const max = CONTEXT_LIMITS[k as keyof typeof CONTEXT_LIMITS];
       if (typeof v !== "string" || [...v].length > max || !ONE_LINE.test(v)) throw bad(`context/${k} must be one line of 1 to ${max} characters`);
       ctx[k as keyof typeof CONTEXT_LIMITS] = v;

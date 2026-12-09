@@ -149,6 +149,9 @@ function seedState(): MockState {
   };
 }
 
+/** The API's raw request-body limit: 1 MiB (lookout-api src/app.ts MAX_BODY_BYTES). */
+export const MAX_BODY_BYTES = 1024 * 1024;
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
@@ -649,6 +652,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           }
           let body: any;
           if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT" || r.method === "PATCH")) {
+            // lookout-api createApp refuses an oversized body before parsing it (MAX_BODY_BYTES there).
+            if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
           reply = r.handler({ params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });

@@ -5,14 +5,14 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
 
 # Lookout feedback
 
-`lookout feedback` sends a bug report, a feature request or general feedback to the people who build Lookout. It is stored and forwarded to them; no reply comes back through the CLI.
+`lookout feedback` sends a bug report, a feature request or general feedback to the people who build Lookout. Lookout records it for them to read; no reply comes back through the CLI.
 
 ## Flow
 
 1. **Asked?** Send only when the user asked to report something, or said yes when you offered. When another Lookout skill hits an error it cannot fix, a refusal the docs do not explain, or something Lookout cannot do yet, offer once: "Do you want me to report this to the Lookout team?" A failure is not that yes.
 2. **Write it.** Pick the type: `bug` (something broke or behaved unlike its docs), `feature` (something missing) or `feedback` (anything else). Write the message in plain words: what the user tried, what happened, and what they expected. Quote the exit status, error code and error message the CLI printed. Transaction hashes, contract addresses, monitor names and team slugs are fine. Keep it under 4000 characters.
 3. **Leave secrets out.** Never put a token, webhook URL, private key, API key, RPC URL with its key, `Authorization` header or anything from `~/.config/lookout` in the message or context. If an error message you would quote contains one, describe it instead ("the Discord webhook URL"). The API refuses a submission that looks like it carries one; if it exits 16 naming a credential, remove that part and send again.
-4. **Confirm.** Show the user the type and the message you will send, and ask "Send this to the Lookout team?". Send only after a yes.
+4. **Confirm.** Show the user everything that will be sent: the team it is sent from, the type, the message, and any `--monitor` or `--command` value (they go to the Lookout team with the message). Ask "Send this to the Lookout team?" and send only after a yes.
 5. **Send.** Run:
 
    ```sh
@@ -20,7 +20,7 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
    ```
 
    Use the same `--team` or `--file` as the command it is about; otherwise a bare command picks the team as every `lookout` command does, and exits 2 asking for `--team` when the user has several. `--monitor` names the monitor it is about; `--command` is the `lookout` command that failed, without any secret.
-6. **Report.** On exit 0, tell the user it was sent and give the `id` as its reference. By exit status otherwise:
+6. **Report.** On exit 0, tell the user it was recorded for the Lookout team and give the `id` as its reference. By exit status otherwise:
    - 16 (`validation_failed`): quote the message; fix what it names (a credential, an empty or overlong message) and go back to step 4.
    - 18 (`quota_exceeded`): the team has sent its 20 submissions for today (UTC). Say so and offer to send it tomorrow.
    - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill, then come back.
