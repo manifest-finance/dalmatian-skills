@@ -23,7 +23,7 @@ const COMMANDS = {
     channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
     token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
     upgrade: { summary: "upgrade [--plan <plan>] [--start] | upgrade status [--wait]: buy a paid plan through Stripe", run: upgrade },
-    billing: { summary: "print a link to manage the team's subscription (cancel, card, invoices)", run: billing },
+    billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
     feedback: { summary: 'feedback <bug|feature|feedback> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Lookout team', run: feedback },
 };
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
@@ -39,6 +39,14 @@ export async function run(argv, io) {
         }
         if (!Object.hasOwn(COMMANDS, name))
             throw new LookoutError("usage", `unknown command: ${name}`);
+        // `lookout <command> --help` prints that command's line of the help, so an agent finds it without the docs. Only
+        // options before a `--` count: after it, `--help` is a value, such as a feedback message, and is passed through.
+        const end = rest.indexOf("--");
+        const options = end === -1 ? rest : rest.slice(0, end);
+        if (options.includes("--help") || options.includes("-h")) {
+            io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`);
+            return 0;
+        }
         await COMMANDS[name].run(io, rest, json);
         return 0;
     }

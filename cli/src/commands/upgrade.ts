@@ -16,7 +16,10 @@ import { teamTarget } from "./sync.js";
 
 type State = "reserving" | "pending" | "processing" | "complete" | "failed" | "expired" | "abandoned" | "duplicate";
 interface Upgrade { upgrade_id: string; plan: string; url: string | null; expires_at: string | null; state: State }
-interface UpgradeStatus { upgrade: Upgrade | null; plan: string; limit: number | null }
+/** The subscription that owns, or last owned, the team's paid plan (lookout-api #71). */
+interface Subscription { plan: string | null; status: string; current_period_end: string | null }
+/** `subscription` is absent from an API that predates lookout-api #71; the CLI then says nothing about it. */
+interface UpgradeStatus { upgrade: Upgrade | null; plan: string; limit: number | null; subscription?: Subscription | null }
 
 const TERMINAL: State[] = ["complete", "failed", "expired", "abandoned", "duplicate"];
 /** The plan `lookout upgrade` buys when `--plan` is not given: the only paid plan in the catalogue. */
@@ -33,6 +36,10 @@ const RESERVING_WAIT_MS = 2000;
 export const BILLING_OFF = "billing is not configured on this deployment";
 
 const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
+const BILLING_USAGE = "usage: lookout billing | billing status";
+/** Statuses under which a subscription holds the paid plan, as lookout-api's LIVE_STATUSES. */
+const LIVE = ["active", "trialing", "past_due"];
+const ended = (sub: Subscription | null | undefined) => !!sub && !LIVE.includes(sub.status);
 
 const at = (iso: string | null) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
 const limitText = (limit: number | null) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
@@ -58,7 +65,7 @@ const linkText = (team: string, u: Upgrade) => [
 ].join("\n");
 
 /** Where the attempt stands and what to run next. `team` is the team's plan and limit, when the response has them. */
-function stateText(u: Upgrade, t: string, team?: { plan: string; limit: number | null }): string {
+function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">): string {
   const plan = p(u.plan);
   const again = `run: lookout upgrade${t}`, follow = `run: lookout upgrade status${t} --wait`;
   switch (u.state) {
@@ -68,7 +75,13 @@ function stateText(u: Upgrade, t: string, team?: { plan: string; limit: number |
         + `it was paid; do not use the link or start another upgrade; later, ${follow}`
       : `waiting for payment of the upgrade to ${plan}; the link expires at ${at(u.expires_at)}:\n  ${p(u.url ?? "")}\nthen ${follow}`;
     case "processing": return `the upgrade to ${plan} is processing: Stripe has not yet confirmed it; ${follow}`;
-    case "complete": return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
+    case "complete":
+      // The attempt stays complete after its subscription ends; then the team is back on its earlier plan.
+      if (team && ended(team.subscription)) {
+        return `the upgrade to ${plan} completed earlier, but its subscription is now ${p(team.subscription!.status)}, so the team `
+          + `is on plan ${p(team.plan)} with ${limitText(team.limit)}; to subscribe again, ${again}`;
+      }
+      return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
     case "failed": return `the upgrade to ${plan} failed: the subscription ended before it became active, so the plan did not `
       + `change; to try again, ${again}`;
     case "expired": return `the checkout link for ${plan} expired before it was paid, so nothing was charged; for a new link, ${again}`;
@@ -80,10 +93,29 @@ function stateText(u: Upgrade, t: string, team?: { plan: string; limit: number |
   }
 }
 
-/** The team, its plan and limit, then where its upgrade stands. */
+/**
+ * The subscription's billing state and where to manage it (lookout-api #71), or null when no subscription ever owned
+ * the team. The portal is named here so that an agent reading the status finds cancel, card and invoices.
+ */
+function subscriptionText(sub: Subscription | null | undefined, t: string): string | null {
+  if (!sub) return null;
+  const head = `subscription: ${p(sub.plan ?? "unknown plan")}, ${p(sub.status)}`;
+  const manage = `to cancel, update the card or see invoices, a team owner runs: lookout billing${t}`;
+  const end = sub.current_period_end === null ? "" : `; the current period ends at ${at(sub.current_period_end)}`;
+  if (sub.status === "past_due") {
+    return `${head}: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile${end}; `
+      + `to update the card or see invoices, a team owner runs: lookout billing${t}`;
+  }
+  if (LIVE.includes(sub.status)) return `${head}${end}; ${manage}`;
+  // The team keeps its Stripe Customer after the subscription ends, so the portal still shows its past invoices.
+  return `${head}: it no longer holds the paid plan; to see past invoices, a team owner runs: lookout billing${t}`;
+}
+
+/** The team, its plan and limit, its subscription, then where its upgrade stands. */
 function describe(team: string, f: Followed, t: string): string {
   const { s, timedOut, readError } = f;
-  const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}`;
+  const sub = subscriptionText(s.subscription, t);
+  const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}` + (sub === null ? "" : `\n${sub}`);
   const u = s.upgrade;
   if (!u) return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
   const stale = readError === undefined ? ""
@@ -207,11 +239,38 @@ export async function upgrade(io: Io, args: string[], json: boolean): Promise<vo
   else throw new LookoutError("usage", USAGE);
 }
 
-/** POST /billing-portal: a person's link to cancel, update the card or see invoices. Team tokens are refused. */
+/** The portal's refusals and failures, with the next step that applies. */
+function explainPortal(io: Io, e: LookoutError): LookoutError {
+  if (e.code === "validation_failed" && io.env.LOOKOUT_TOKEN) {
+    // The team token wins over a stored login for as long as LOOKOUT_TOKEN is set, so signing in alone changes nothing.
+    return new LookoutError(e.code, `${e.message}; LOOKOUT_TOKEN is set, and the CLI uses it even after lookout login: `
+      + "a team owner runs lookout billing in a shell where LOOKOUT_TOKEN is not set, signed in with lookout login", e.details);
+  }
+  if (e.code === "internal" && e.http?.status === 500) {
+    // The API answers the same 500 for a portal that is not configured and for a Stripe call that failed.
+    return new LookoutError(e.code, `the billing portal could not be opened (${p(e.message)}): the deployment's portal may not `
+      + "be set up, or a call to Stripe failed; no change was made; try again later, and if it keeps failing, report it with "
+      + "lookout feedback", e.details);
+  }
+  return e;
+}
+
+/**
+ * POST /billing-portal: a person's link to cancel, update the card or see invoices. Owners only; team tokens are
+ * refused. `billing status` reads the plan and subscription instead, which any member or team token may do.
+ */
 export async function billing(io: Io, args: string[], json: boolean): Promise<void> {
+  const [sub, ...rest] = args;
+  if (sub === "status") return status(io, rest, json);
+  if (sub !== undefined && !sub.startsWith("-")) throw new LookoutError("usage", BILLING_USAGE);
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
   const { base, team } = await target(io, values);
-  const r = await api<{ url: string }>(io, "POST", `${base}/billing-portal`);
+  let r: { url: string };
+  try {
+    r = await api<{ url: string }>(io, "POST", `${base}/billing-portal`);
+  } catch (e) {
+    throw e instanceof LookoutError ? explainPortal(io, e) : e;
+  }
   emit(io, json, { team, ...r }, () => [
     `Open this link to manage team ${p(team)}'s subscription: cancel it, update the card or see invoices.`,
     `  ${p(r.url)}`,

@@ -64,9 +64,20 @@ test("the contract describes the upgrade attempt, its states and both new error 
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, state: "paid" }));
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, upgrade_id: "1" }));
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, extra: 1 }));
-  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10 });
-  assertMatchesContract("GET", UPGRADE, 200, { upgrade: null, plan: "enterprise", limit: null });
-  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { plan: "personal", limit: 10 }));
+  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10, subscription: null });
+  assertMatchesContract("GET", UPGRADE, 200, { upgrade: null, plan: "enterprise", limit: null, subscription: null });
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { plan: "personal", limit: 10, subscription: null }));
+  // lookout-api #71: the owner subscription's billing state, required, null when none ever owned the team.
+  const subscription = { plan: "pro", status: "active", current_period_end: "2027-01-07T18:00:00Z" };
+  for (const status of ["incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused"]) {
+    assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, status } });
+  }
+  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10, subscription: { plan: null, status: "canceled", current_period_end: null } });
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10 }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, status: "ended" } }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, cancel_at_period_end: true } }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, current_period_end: "2027-01-07" } }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { plan: "pro", status: "active" } }));
   for (const code of ["already_subscribed", "upgrade_in_progress"]) assertMatchesContract("POST", UPGRADE, 409, { error: { code, message: "m" } });
   assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: UPG, state: "processing" } } });
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { state: "paid" } } }));
@@ -86,12 +97,12 @@ test("starting an upgrade returns a pending Checkout link that expires in an hou
   assert.match(r.body.upgrade_id, /^upg_/);
   assert.match(r.body.url, /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_/);
   assert.equal(r.body.expires_at, "2026-12-07T19:00:00.000Z");
-  assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "starter", limit: 10 });
+  assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "starter", limit: 10, subscription: null });
   assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 }, role: "owner" });
 });
 
 test("a team that never started an upgrade polls as null with its plan and limit", async () => {
-  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10 });
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10, subscription: null });
 });
 
 test("asking twice for the same plan returns the same link until it is within 5 minutes of expiring", async () => {
@@ -144,6 +155,8 @@ test("a paid checkout completes the attempt and upgrades the team; a second upgr
   const p = (await poll()).body;
   assert.equal(p.upgrade.state, "complete");
   assert.deepEqual([p.plan, p.limit], ["pro", 100]);
+  // The session was created at 18:00; the fake subscription's period runs 30 days from then.
+  assert.deepEqual(p.subscription, { plan: "pro", status: "active", current_period_end: "2027-01-06T18:00:00.000Z" });
   assert.deepEqual((await me()).monitors, { current: 0, limit: 100 });
   const again = await start();
   assert.equal(again.status, 409);
@@ -253,11 +266,15 @@ test("the owner keeps the paid plan while past_due, and returns the team to its 
   mock.stripe.setStatus(sub, "past_due");
   await deliver("invoice.payment_failed", { id: "in_1", subscription: sub });
   assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["pro", 100]);
+  assert.equal((await poll()).body.subscription.status, "past_due");   // lookout-api #71: the failed renewal shows
   assert.equal((await start()).body.error.code, "already_subscribed");
   mock.stripe.setStatus(sub, "canceled");
   await subscriptionEvent(sub, "customer.subscription.deleted");
   assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["starter", 10]);
-  assert.equal((await poll()).body.upgrade.state, "complete");   // the attempt stays complete
+  const ended = (await poll()).body;
+  assert.equal(ended.upgrade.state, "complete");   // the attempt stays complete,
+  // while the subscription shows it ended and the team's own plan is back to its base (lookout-api #71).
+  assert.deepEqual([ended.plan, ended.subscription.plan, ended.subscription.status], ["starter", "pro", "canceled"]);
   assert.equal((await start()).status, 201);                     // and a new checkout is allowed
 });
 
@@ -287,6 +304,9 @@ test("a second paid link while the team is subscribed is a duplicate: canceled, 
   assert.equal(mock.stripe.subscriptions.get(dup)!.status, "canceled");
   assert.deepEqual(mock.state.teams.acme.billing!.duplicates, [dup]);
   assert.equal((await me()).plan, "pro");
+  // The subscription shown is the owner, never the duplicate (lookout-api #71).
+  assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, attempt(second.upgrade_id).subscription_id);
+  assert.deepEqual((await poll()).body.subscription.status, "active");
 });
 
 test("a takeover by an older link expires the team's current pending link", async () => {
@@ -583,7 +603,7 @@ test("the contract rejects a malformed checkout URL or an impossible expiry, and
     assert.throws(() => assertMatchesContract("POST", UPGRADE, 201, { ...upgrade, expires_at }), expires_at);
   }
   // The same rules apply when the attempt is past pending and the fields are set.
-  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100 }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100, subscription: null }));
 });
 
 // --- Billing off: lookout-api with no Stripe configuration (staging until lookout-api #64 deploys) -----------------
@@ -596,7 +616,7 @@ test("with billing off, starting an upgrade is a 503 that stores nothing, after 
   assert.deepEqual(r.body, { error: { code: "internal", message: "billing is not configured on this deployment" } });
   assert.equal(mock.state.teams.acme.billing, undefined);
   assert.equal(mock.stripe.sessions.size, 0);
-  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10 });
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10, subscription: null });
   // No Customer exists, so the portal has nothing to manage.
   const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
   assert.equal(portal.status, 422);
