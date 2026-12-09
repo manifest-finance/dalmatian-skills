@@ -808,8 +808,8 @@ paths:
           description: >-
             internal, with the message "internal error", when the team has a Customer but the portal cannot be
             opened: the deployment has no Stripe configuration, the API could not establish exactly one active
-            non-default portal configuration marked lookout_portal=api (lookout-api #65, which never falls back to
-            the account's default configuration), or a Stripe call failed. No portal URL is returned. A failed
+            portal configuration marked lookout_portal=api (lookout-api #65 and #81: the account's default counts
+            only when it carries the marker, and an unmarked configuration is never used), or a Stripe call failed. No portal URL is returned. A failed
             session-creation call may still have created a portal session in Stripe if its response was lost.
           content:
             application/json:
