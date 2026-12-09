@@ -5,6 +5,7 @@ import { apply, plan, pull } from "./commands/sync.js";
 import { alerts, schema, status } from "./commands/info.js";
 import { channel } from "./commands/channel.js";
 import { token } from "./commands/token.js";
+import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { feedback } from "./commands/feedback.js";
 // Register new commands here.
@@ -12,6 +13,7 @@ const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
     logout: { summary: "forget the stored credentials", run: logout },
     whoami: { summary: "show the signed-in user and team usage", run: whoami },
+    team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>]", run: team },
     pull: { summary: "write the server's monitors to a file (--team, --force, --file)", run: pull },
     plan: { summary: "preview the file's changes (--team, --lookback, --file)", run: plan },
     apply: { summary: "apply the planned changes (--team, --prune, --file)", run: apply },

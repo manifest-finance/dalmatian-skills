@@ -3,6 +3,7 @@ import { LookoutError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
 import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import { emit } from "../output.js";
+import { NO_TEAM } from "../team.js";
 const PENDING = "pending-login.json";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN_STEP_MS = 5000;
@@ -86,5 +87,7 @@ export async function whoami(io, args, json) {
     parseArgs({ args, options: {}, allowPositionals: false });
     const me = await api(io, "GET", "/v1/me");
     const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
+    if (!me.teams.length)
+        lines.push(NO_TEAM);
     emit(io, json, me, lines.join("\n"));
 }
