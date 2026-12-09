@@ -7,6 +7,8 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
 
 `lookout feedback` sends a bug report, a feature request or general feedback to the people who build Lookout. Lookout records it for them to read; no reply comes back through the CLI.
 
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-feedback` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-feedback lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+
 ## Flow
 
 1. **Asked?** Send only when the user asked to report something, or said yes when you offered. When another Lookout skill hits an error it cannot fix, a refusal the docs do not explain, or something Lookout cannot do yet, offer once: "Do you want me to report this to the Lookout team?" A failure is not that yes.

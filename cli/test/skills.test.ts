@@ -93,3 +93,9 @@ test("the other skills hand a person in no team to lookout-get-started", () => {
   assert.match(skill("lookout-setup"), /If `teams` is `\[\]`[^\n]*follow step 3 of the `lookout-get-started` skill/);
   assert.match(skill("lookout-upgrade"), /with none, hand over to the `lookout-get-started` skill/);
 });
+
+test("every skill attributes its commands with LOOKOUT_SKILL set to its own name (lookout-api ADR-0013)", () => {
+  for (const name of ["lookout-feedback", "lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade"]) {
+    assert.match(skill(name), new RegExp(`Put \`LOOKOUT_SKILL=${name}\` in front of every \`lookout\` command`), name);
+  }
+});

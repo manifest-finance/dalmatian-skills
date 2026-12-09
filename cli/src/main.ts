@@ -8,6 +8,7 @@ import { token } from "./commands/token.js";
 import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { feedback } from "./commands/feedback.js";
+import { usageHeaders } from "./usage.js";
 
 export interface Io {
   stdout(s: string): void; stderr(s: string): void;
@@ -17,6 +18,8 @@ export interface Io {
   timeoutMs?: number;
   /** A monotonic clock in milliseconds, for deadlines such as `upgrade status --wait`; defaults to performance.now. */
   now?(): number;
+  /** Headers every API call carries to attribute usage (usage.ts); run sets them for the command it runs. */
+  usage?: Record<string, string>;
 }
 
 /** A command receives its own arguments (without the command name and `--json`) and whether to print JSON. */
@@ -56,7 +59,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const end = rest.indexOf("--");
     const options = end === -1 ? rest : rest.slice(0, end);
     if (options.includes("--help") || options.includes("-h")) { io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`); return 0; }
-    await COMMANDS[name].run(io, rest, json);
+    await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json);
     return 0;
   } catch (e) {
     let err: LookoutError;

@@ -7,6 +7,8 @@ description: Use on first use of Manifest Lookout in a repository, when the look
 
 Monitors go live when applied and nobody at Manifest reviews them first, so setup never writes monitors or runs `lookout plan` or `lookout apply`. Monitors are chosen with the `lookout-monitor` skill, which asks the user before applying.
 
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-setup` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-setup lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+
 If another Lookout skill sent you here because a command exited 10, or exited 2 naming `LOOKOUT_API_URL`, stop as soon as `lookout whoami` or `lookout login --wait` succeeds, go back to that skill and rerun the command that failed.
 
 ## Flow

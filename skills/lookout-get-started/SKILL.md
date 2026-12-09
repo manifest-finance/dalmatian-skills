@@ -7,6 +7,8 @@ description: 'Use when someone is new to Manifest Lookout or asks to get started
 
 This is the entry point for a new user. It finds the first gate that is not passed yet, says what it is, and does or offers the next step for it. Every gate ends in a next step, never a bare error.
 
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-get-started` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-get-started lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+
 The gates, in order:
 
 1. the `lookout` command is installed and configured;

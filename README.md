@@ -25,7 +25,12 @@ When you change the sources under `cli/src`, run `npm run compile` and commit th
 | `LOOKOUT_API_URL` | The API to use. Required; there is no default. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
 | `LOOKOUT_CLIENT_ID` | The OAuth client id `lookout login` sends to the identity provider. Required for `login`; there is no default, because the provider issues it and the discovery document at `$LOOKOUT_API_URL/.well-known/oauth-authorization-server` names the provider but not the id. The local mock accepts `lookout-cli`. A session keeps the id it was issued to for refreshes. |
 | `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
+| `LOOKOUT_SKILL` | The agent skill running the command, such as `lookout-monitor`. Each skill sets it on the commands it runs; leave it unset when you run the CLI yourself. A value that is not a lowercase skill name is not sent. |
 | `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
+
+### Usage data
+
+Every API call the CLI makes carries three headers so the Lookout operators can count which commands and skills are used (lookout-api ADR-0013): `Lookout-Client` (`cli/<version>`), `Lookout-Command` (the command and its subcommand, such as `token issue`) and `Lookout-Skill` (from `LOOKOUT_SKILL`, when set). They name the command only, never its arguments, flags, files or output. The API counts them per team; it does not track individual people.
 
 ## Staging quick start
 
