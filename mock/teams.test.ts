@@ -65,9 +65,11 @@ test("an owner renames the team; the slug stays", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.body.slug, "acme");
   assert.equal(r.body.name, "Acme Inc");
-  for (const b of [{}, { name: "" }, { name: "x", slug: "y" }]) {
+  for (const b of [{}, { name: "" }, { name: "x", slug: "y" }, { name: "Renamed", extra: 1 }]) {
     assert.equal((await call("PATCH", "/v1/teams/acme", TEAM, { body: b })).status, 422, JSON.stringify(b));
   }
+  // A refused rename changes nothing.
+  assert.equal((await me()).teams.find((t: any) => t.slug === "acme").name, "Acme Inc");
   assert.equal((await call("PATCH", "/v1/teams/globex", TEAM, { body: { name: "x" } })).status, 404);
 });
 
@@ -105,25 +107,45 @@ test("an invite code joins the invitee once with its role and label, and lists t
   assert.equal(byToken.status, 422);
 });
 
-test("a used, revoked, expired or unknown code is a 404 with a fixed message", async () => {
+test("a used, revoked or unknown code is a 404 with a fixed message while it would still be valid", async () => {
   await mock.close();
   let now = Date.parse("2026-12-08T00:00:00Z");
   mock = await startMock({ now: () => now });
   await create({ name: "Solo" });
+  const notFound = async (code: string) => {
+    const r = await accept(code, "other-token");
+    assert.equal(r.status, 404, code);
+    assert.deepEqual(r.body.error, { code: "not_found", message: "invite not found" });
+  };
+  // Used: redeemed once, then a replay by a different person is refused a minute later.
   const used = await invite("solo");
-  await accept(used.body.code);
+  assert.equal((await accept(used.body.code)).status, 200);
+  now += 60_000;
+  await notFound(used.body.code);
+  assert.ok(!(await me("other-token")).teams.some((t: any) => t.slug === "solo"));
+  // Revoked: refused at once, and revoking twice is a 404.
   const revoked = await invite("solo");
   assert.equal((await call("DELETE", `/v1/teams/solo/invites/${revoked.body.id}`, INVITE)).status, 204);
   assert.equal((await call("DELETE", `/v1/teams/solo/invites/${revoked.body.id}`, INVITE)).status, 404);
-  const expiring = await invite("solo");
-  assert.equal(expiring.body.expires_at, "2026-12-15T00:00:00.000Z");
-  now += 7 * 86_400_000;
-  for (const code of [used.body.code, revoked.body.code, expiring.body.code, "lki_nope"]) {
-    const r = await accept(code, "other-token");
-    assert.equal(r.status, 404);
-    assert.equal(r.body.error.message, "invite not found");
-  }
+  await notFound(revoked.body.code);
+  await notFound("lki_nope");
   assert.deepEqual((await call("GET", "/v1/teams/solo/invites", INVITES)).body.invites, []);
+});
+
+test("a code expires 7 days after it was created", async () => {
+  await mock.close();
+  let now = Date.parse("2026-12-08T00:00:00Z");
+  mock = await startMock({ now: () => now });
+  await create({ name: "Solo" });
+  const a = await invite("solo"), b = await invite("solo");
+  assert.equal(a.body.expires_at, "2026-12-15T00:00:00.000Z");
+  now += 7 * 86_400_000 - 1;
+  assert.equal((await accept(a.body.code)).status, 200);
+  now += 1;   // expires_at itself is past
+  const r = await accept(b.body.code, "other-token");
+  assert.deepEqual([r.status, r.body.error.message], [404, "invite not found"]);
+  assert.deepEqual((await call("GET", "/v1/teams/solo/invites", INVITES)).body.invites, []);
+  assert.equal((await call("DELETE", `/v1/teams/solo/invites/${b.body.id}`, INVITE)).status, 404);
 });
 
 test("an owner invite makes an owner; invite bodies are checked", async () => {
@@ -151,19 +173,21 @@ test("a team holds at most 50 open invites", async () => {
 
 test("a member who is not an owner cannot manage the team, but can use it and leave it", async () => {
   await accept((await invite("acme")).body.code);
+  const open = (await invite("acme")).body;
   const asMember = { token: "new-token" };
   for (const r of [
     await call("PATCH", "/v1/teams/acme", TEAM, { ...asMember, body: { name: "x" } }),
     await call("DELETE", "/v1/teams/acme", TEAM, asMember),
     await invite("acme", {}, "new-token"),
     await call("GET", "/v1/teams/acme/invites", INVITES, asMember),
-    await call("DELETE", "/v1/teams/acme/invites/0", INVITE, asMember),
+    await call("DELETE", `/v1/teams/acme/invites/${open.id}`, INVITE, asMember),
     await call("PATCH", member("acme", "user:user_3"), MEMBER, { ...asMember, body: { role: "owner" } }),
     await call("DELETE", member("acme", "user:user_2"), MEMBER, asMember),
   ]) {
     assert.equal(r.status, 403);
     assert.equal(r.body.error.code, "forbidden");
   }
+  assert.deepEqual((await call("GET", "/v1/teams/acme/invites", INVITES)).body.invites.map((i: any) => i.id), [open.id]);
   assert.equal((await call("GET", "/v1/teams/acme/members", MEMBERS, asMember)).status, 200);
   assert.equal((await call("GET", "/v1/teams/acme/channels", "/v1/teams/{team}/channels", asMember)).status, 200);
   assert.equal((await call("DELETE", member("acme", "user:user_3"), MEMBER, asMember)).status, 204);
@@ -172,6 +196,7 @@ test("a member who is not an owner cannot manage the team, but can use it and le
 
 test("a team token may list members and nothing else in team management", async () => {
   const tok = (await tokenFor("acme")).token;
+  const open = (await invite("acme")).body;
   assert.equal((await call("GET", "/v1/teams/acme/members", MEMBERS, { token: tok })).status, 200);
   assert.ok(!JSON.stringify((await call("GET", "/v1/teams/acme/members", MEMBERS)).body).includes("token:"));
   assert.equal((await me(tok)).teams[0].role, "member");
@@ -180,9 +205,11 @@ test("a team token may list members and nothing else in team management", async 
     await call("DELETE", "/v1/teams/acme", TEAM, { token: tok }),
     await invite("acme", {}, tok),
     await call("GET", "/v1/teams/acme/invites", INVITES, { token: tok }),
+    await call("DELETE", `/v1/teams/acme/invites/${open.id}`, INVITE, { token: tok }),
     await call("PATCH", member("acme", "user:user_2"), MEMBER, { token: tok, body: { role: "member" } }),
     await call("DELETE", member("acme", "user:user_2"), MEMBER, { token: tok }),
   ]) assert.equal(r.status, 422);
+  assert.equal((await call("GET", "/v1/teams/acme/invites", INVITES)).body.invites.length, 1);
 });
 
 test("roles change, and a team always keeps an owner", async () => {
@@ -218,11 +245,48 @@ test("delete is refused while the team has monitors or a live subscription, and 
 
   mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "active" } as any;
   assert.equal((await call("DELETE", "/v1/teams/solo", TEAM)).status, 409);
-  mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "canceled" } as any;
+  mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "canceled", current_attempt_id: "upg_1",
+    attempts: { upg_1: { state: "pending" } } } as any;
+  const upgrading = await call("DELETE", "/v1/teams/solo", TEAM);
+  assert.equal(upgrading.status, 409);
+  assert.match(upgrading.body.error.message, /upgrade/);
+  mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "canceled", current_attempt_id: "upg_1",
+    attempts: { upg_1: { state: "expired" } } } as any;
 
   assert.equal((await call("DELETE", "/v1/teams/solo", TEAM)).status, 204);
   assert.equal((await call("GET", "/v1/teams/solo/members", MEMBERS)).status, 404);
   assert.equal((await call("GET", "/v1/me", "/v1/me", { token: tok.token })).status, 401);
   assert.equal((await accept(inv.body.code)).status, 404);
   assert.deepEqual((await me()).teams.map((t: any) => t.slug), ["acme"]);
+  // The slug is not reused.
+  assert.equal((await create({ name: "Solo" })).status, 422);
+});
+
+test("organization members are listed with kind org, can be removed by an owner, and never count as the last owner", async () => {
+  await create({ name: "Solo" });
+  mock.state.teams.solo.members.push("org:org_01ACME");   // operators add organizations; the API cannot
+  const list = (await call("GET", "/v1/teams/solo/members", MEMBERS)).body.members;
+  assert.deepEqual(list.map((m: any) => [m.principal, m.kind, m.role, m.label, m.added_at]), [
+    ["org:org_01ACME", "org", "owner", null, null], ["user:user_1", "user", "owner", null, list[1].added_at],
+  ]);
+  // The organization reads as an owner (no stored role), but the only person who owns the team still cannot leave.
+  assert.equal((await call("DELETE", member("solo", "user:user_1"), MEMBER)).status, 422);
+  assert.equal((await call("PATCH", member("solo", "org:org_01ACME"), MEMBER, { body: { role: "member" } })).body.kind, "org");
+  assert.equal((await call("DELETE", member("solo", "org:org_01ACME"), MEMBER)).status, 204);
+  assert.deepEqual((await call("GET", "/v1/teams/solo/members", MEMBERS)).body.members.map((m: any) => m.principal), ["user:user_1"]);
+  assert.equal((await call("DELETE", member("solo", "org:org_01ACME"), MEMBER)).status, 404);
+});
+
+test("a personal team cannot be deleted, while a created team on the personal plan can", async () => {
+  // Personal teams are implicit in the API (u-<hash of the user id>); here one stands stored for the person.
+  mock.state.teams["u-0123abcd"] = {
+    slug: "u-0123abcd", name: "Personal", plan: "personal", members: ["new@example.com"], revision: 0, monitors: [],
+    channels: [], limit: 10, alerts: [], backtest: {}, notRunning: {},
+  };
+  const r = await call("DELETE", "/v1/teams/u-0123abcd", TEAM, { token: "new-token" });
+  assert.deepEqual([r.status, r.body.error.code, r.body.error.message], [422, "validation_failed", "a personal team cannot be deleted"]);
+  assert.ok(mock.state.teams["u-0123abcd"]);
+  const shared = await create({ name: "Shared" }, "new-token");
+  assert.equal(shared.body.plan, "personal");
+  assert.equal((await call("DELETE", "/v1/teams/shared", TEAM, { token: "new-token" })).status, 204);
 });

@@ -165,6 +165,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const refreshTokens = new Map<string, string>();
   const teamTokens = new Map<string, MockToken>();
   const invites = new Map<string, MockInvite>();
+  /** Deleted teams' slugs, which are never reused (lookout-api keeps a tombstone). */
+  const deletedSlugs = new Set<string>();
   type Device = { userCode: string; status: "pending" | "approved" | "denied" | "expired" | "used" };
   const devices = new Map<string, Device>();
   let slowDown = false;
@@ -274,13 +276,17 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const noExtra = (extra: object) => {
     if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
   };
-  const principalOf = (who: string) => `user:${state.users[who].id}`;
+  // Members are emails for people, "org:<id>" for organizations (added by operators) and "token:<id>" for team tokens.
+  const isOrg = (who: string) => who.startsWith("org:");
+  const principalOf = (who: string) => isOrg(who) ? who : `user:${state.users[who].id}`;
   const setRole = (t: MockTeam, who: string, role: Role, label: string | null) => {
     t.roles = { ...t.roles, [who]: { role, label, added_at: new Date(now()).toISOString() } };
   };
-  const owners = (t: MockTeam) => t.members.filter((m) => !m.startsWith("token:") && roleOf(t, m) === "owner").length;
+  /** People who are owners; an organization's role does not count toward keeping an owner. */
+  const owners = (t: MockTeam) => t.members.filter((m) => !m.startsWith("token:") && !isOrg(m) && roleOf(t, m) === "owner").length;
+  const lastOwner = (t: MockTeam, who: string) => !isOrg(who) && roleOf(t, who) === "owner" && owners(t) === 1;
   const memberView = (t: MockTeam, who: string) => ({
-    principal: principalOf(who), kind: "user", role: roleOf(t, who),
+    principal: principalOf(who), kind: isOrg(who) ? "org" : "user", role: roleOf(t, who),
     label: t.roles?.[who]?.label ?? null, added_at: t.roles?.[who]?.added_at ?? null,
   });
   const memberParam = (t: MockTeam, c: Ctx) => {
@@ -305,7 +311,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       throw new ApiError("validation_failed", slug === undefined ? "the name gives no usable slug; pass slug" : "slug must be lowercase letters, digits and hyphens, starting with a letter or digit, at most 64");
     }
     if (s.startsWith("u-")) throw new ApiError("validation_failed", "slugs starting u- are reserved for personal teams");
-    if (findTeam(s) || Object.hasOwn(Object.prototype, s)) throw new ApiError("validation_failed", `slug ${s} is taken`);
+    if (findTeam(s) || deletedSlugs.has(s) || Object.hasOwn(Object.prototype, s)) throw new ApiError("validation_failed", `slug ${s} is taken`);
     if (Object.values(state.teams).filter((t) => t.createdBy === c.email).length >= 10) {
       throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
     }
@@ -321,23 +327,30 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     owner(t, c, "rename the team");
     const { name, ...extra } = c.body ?? {};
-    t.name = teamName(name);
+    teamName(name);
     noExtra(extra);
+    t.name = name;
     return { status: 200, body: summary(t, c.email!) };
   });
   route("DELETE", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     owner(t, c, "delete the team");
+    // A personal team (u-<hash of the user id>) is implicit in the API: it exists for everyone in no team.
+    if (t.slug.startsWith("u-")) throw new ApiError("validation_failed", "a personal team cannot be deleted");
     const b = t.billing;
     const subscribed = b?.owner_subscription_id != null && ["active", "trialing", "past_due"].includes(b.owner_status ?? "");
-    if (t.monitors.length || subscribed) {
+    const attempt = b?.current_attempt_id ? b.attempts[b.current_attempt_id] : undefined;
+    const upgrading = attempt !== undefined && ["reserving", "pending", "processing"].includes(attempt.state);
+    if (t.monitors.length || subscribed || upgrading) {
       throw new ApiError("team_not_empty", t.monitors.length
         ? `the team has ${t.monitors.length} monitor(s); prune them first`
-        : "the team has a live subscription; cancel it in the billing portal first");
+        : subscribed ? "the team has a live subscription; cancel it in the billing portal first"
+          : "an upgrade is in progress; let it finish first");
     }
     for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
     for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
     delete state.teams[t.slug];
+    deletedSlugs.add(t.slug);
     return { status: 204 };
   });
   route("GET", "/v1/teams/{team}/members", true, (c) => {
@@ -353,7 +366,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const { role, ...extra } = c.body ?? {};
     if (role !== "owner" && role !== "member") throw new ApiError("validation_failed", "role must be owner or member");
     noExtra(extra);
-    if (role === "member" && roleOf(t, who) === "owner" && owners(t) === 1) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
+    if (role === "member" && lastOwner(t, who)) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
     t.roles = { ...t.roles, [who]: { label: null, added_at: new Date(now()).toISOString(), ...t.roles?.[who], role } };
     return { status: 200, body: memberView(t, who) };
   });
@@ -362,7 +375,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     person(c, "remove members");
     const who = memberParam(t, c);
     if (who !== c.email && roleOf(t, c.email!) !== "owner") throw new ApiError("forbidden", "only an owner can remove another member");
-    if (roleOf(t, who) === "owner" && owners(t) === 1) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
+    if (lastOwner(t, who)) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
     t.members = t.members.filter((m) => m !== who);
     if (t.roles) delete t.roles[who];
     return { status: 204 };
@@ -538,7 +551,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
   route("POST", "/v1/teams/{team}/billing-portal", true, (c) => {
     const t = teamParam(c);
-    if (c.email!.startsWith("token:")) throw new ApiError("validation_failed", "team tokens cannot open the billing portal; sign in as a person");
+    owner(t, c, "open the billing portal");
     return billing.portal(t);
   });
   route("POST", "/webhooks/stripe", false, (c) => billing.webhook(c.raw, c.headers["stripe-signature"] as string | undefined), true);
