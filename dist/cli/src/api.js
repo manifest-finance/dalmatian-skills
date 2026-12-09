@@ -109,6 +109,7 @@ async function request(io, method, path, token, opts) {
         method,
         headers: {
             ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
+            ...io.usage,
             ...opts.headers,
             authorization: `Bearer ${token}`,
         },

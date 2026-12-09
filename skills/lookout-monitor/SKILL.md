@@ -7,6 +7,8 @@ description: 'Use when the user wants on-chain monitoring or alerts for a smart 
 
 Monitors go live when `lookout apply` runs; nobody at Manifest reviews them first. The user is the only review, so they read the `lookout plan` output itself and say yes before you apply.
 
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-monitor` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-monitor lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+
 ## Flow
 
 1. **Reconcile.** If no monitor file is present, run `lookout pull`; if it exits 2 asking for `--team`, ask the user which team, never pick one; if it exits 2 saying `you are in no team yet`, hand over to the `lookout-get-started` skill, which offers to join or create a team. Once a team is named, pass that `--team <slug>` to every `lookout` command in this flow (`pull`, `plan`, `apply`, `status`, `channel`); it acts on `lookout.<slug>.yaml`. With a single team and no `--team`, the file is `lookout.yaml`. Otherwise run `lookout plan`; if it lists changes, ask the user what to do with those unapplied edits. On exit 12 run `lookout pull`; ask before `--force`, which discards local edits. If `lookout` is not found, any command exits 10 (`unauthorized`), or a command exits 2 with a message naming `LOOKOUT_API_URL`, stop and hand over to the `lookout-setup` skill.

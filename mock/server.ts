@@ -52,6 +52,8 @@ export interface MockState { users: Record<string, { id: string; email: string }
 /** `now` is the clock team-token expiry is read from (default Date.now), so tests can move it. */
 /** `billing` false starts the mock as lookout-api runs with no Stripe configuration (staging until lookout-api #64). */
 export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number; billing?: boolean }
+export interface UsageSeen { method: string; template: string; client?: string; command?: string; skill?: string }
+
 export interface MockHandle {
   url: string; state: MockState; close(): Promise<void>;
   approve(userCode: string): void; deny(userCode: string): void;
@@ -60,6 +62,8 @@ export interface MockHandle {
   expireDevice(userCode: string): void;
   slowDownNext(): void;
   seen: Set<string>;
+  /** The usage-attribution headers (lookout-api ADR-0013) of each API route call, in order; absent headers are omitted. */
+  usage: UsageSeen[];
   /** The in-memory Stripe the upgrade routes use; tests pay or expire its Checkout Sessions. */
   stripe: FakeStripe;
   /** The signing secret POST /webhooks/stripe verifies Stripe-Signature with. */
@@ -161,6 +165,7 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
 export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const state = seedState();
   const seen = new Set<string>();
+  const usage: UsageSeen[] = [];
   const now = opts.now ?? Date.now;
   // expiresAt (epoch ms) is set for team tokens, which stop at their expiry as in the API.
   const accessTokens = new Map<string, { email: string; expired: boolean; expiresAt?: number }>([
@@ -642,6 +647,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       if (!match) reply = { status: 404, body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
       else {
         const { r, m } = match;
+        // Like the API, the mock accepts the optional usage headers on any route and never fails a request over them.
+        const header = (h: string) => (typeof req.headers[h] === "string" ? { [h.slice("lookout-".length)]: req.headers[h] as string } : {});
+        usage.push({ method, template: r.template, ...header("lookout-client"), ...header("lookout-command"), ...header("lookout-skill") });
         try {
           let email: string | null = null;
           if (r.auth) {
@@ -678,7 +686,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   return {
-    url, state, seen, stripe, webhookSecret,
+    url, state, seen, usage, stripe, webhookSecret,
     stripeWebhook: (raw, signature) => billing.webhook(Buffer.from(raw), signature).status,
     setBilling: (enabled) => { billingOn = enabled; },
     close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),

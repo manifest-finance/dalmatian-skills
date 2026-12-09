@@ -15,6 +15,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthMetadata" }
   /v1/me:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       responses:
         "200":
@@ -28,6 +32,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/teams:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
         Creates a team (lookout-api ADR-0012). The caller becomes its owner, and the team starts on the personal
@@ -61,6 +69,9 @@ paths:
   /v1/teams/{team}:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     patch:
       description: Renames the team; the slug does not change. Owners only, with a person's bearer.
       requestBody:
@@ -131,6 +142,9 @@ paths:
   /v1/teams/{team}/members:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       description: >-
         The team's people and organizations, ordered by principal. Team tokens are listed under /tokens, not here.
@@ -155,6 +169,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/principal"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     patch:
       description: >-
         Changes a member's role. A team always keeps at least one person as owner; an organization member's role
@@ -221,6 +238,9 @@ paths:
   /v1/teams/{team}/invites:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       description: The team's invites that are neither redeemed, revoked nor expired, never their codes. Owners only, with a person's bearer.
       responses:
@@ -289,6 +309,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/inviteId"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     delete:
       description: Revokes an open invite; its code stops working. Owners only, with a person's bearer.
       responses:
@@ -315,6 +338,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/invites/accept:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
         Redeems an invite code: the caller joins its team with the invite's role and label, and the code stops
@@ -347,6 +374,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/schema:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       responses:
         "200":
@@ -362,6 +393,9 @@ paths:
   /v1/teams/{team}/channels:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       responses:
         "200":
@@ -410,6 +444,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     delete:
       responses:
         "204":
@@ -432,6 +469,9 @@ paths:
   /v1/teams/{team}/tokens:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       description: The team's unrevoked tokens, never their secrets. A person's bearer only; a team token is refused.
       responses:
@@ -492,6 +532,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/tokenId"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     delete:
       description: Revokes the token; the next request that presents it is refused. A person's bearer only.
       responses:
@@ -515,6 +558,9 @@ paths:
   /v1/teams/{team}/monitors:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       responses:
         "200":
@@ -597,6 +643,9 @@ paths:
   /v1/teams/{team}/plan:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       requestBody:
         required: true
@@ -632,6 +681,9 @@ paths:
   /v1/teams/{team}/status:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       responses:
         "200":
@@ -652,6 +704,9 @@ paths:
   /v1/teams/{team}/alerts:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     get:
       parameters:
         - { name: monitor, in: query, required: false, schema: { type: string } }
@@ -682,6 +737,9 @@ paths:
   /v1/teams/{team}/upgrade:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
         Starts a paid-plan upgrade and returns a Stripe-hosted Checkout URL for a person to open and pay. Any member
@@ -773,6 +831,9 @@ paths:
   /v1/teams/{team}/billing-portal:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
         Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
@@ -821,6 +882,9 @@ paths:
   /v1/teams/{team}/feedback:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
         Sends feedback, a bug report or a feature request to the people who build Lookout. Any member may send it,
@@ -913,6 +977,27 @@ components:
     tokenId: { name: id, in: path, required: true, description: Team token id, schema: { type: string } }
     principal: { name: principal, in: path, required: true, description: "A member's principal, user:<id> or org:<id>, URL-encoded", schema: { type: string } }
     inviteId: { name: id, in: path, required: true, description: Invite id, schema: { type: string } }
+    # Usage attribution (lookout-api ADR-0013, section 6). Optional on every /v1 route; the lookout CLI sends all three.
+    # The API treats them as labels, not facts: a value outside its allowlist is counted as `other`, a missing or
+    # malformed one never fails a request, and none is echoed back.
+    lookoutClient:
+      name: Lookout-Client
+      in: header
+      required: false
+      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor."
+      schema: { type: string, maxLength: 64, examples: ["cli/0.2.0"] }
+    lookoutCommand:
+      name: Lookout-Command
+      in: header
+      required: false
+      description: "The CLI command that made the call, with its subcommand: `apply`, `plan`, `token issue`. Never its arguments or flags."
+      schema: { type: string, maxLength: 64, examples: ["token issue"] }
+    lookoutSkill:
+      name: Lookout-Skill
+      in: header
+      required: false
+      description: "The agent skill that ran the command, from the CLI's `LOOKOUT_SKILL` environment variable: `lookout-monitor`. Absent when a person runs the CLI directly."
+      schema: { type: string, maxLength: 64, examples: ["lookout-monitor"] }
   schemas:
     UpgradeRequest:
       type: object

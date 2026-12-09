@@ -8,6 +8,7 @@ import { token } from "./commands/token.js";
 import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { feedback } from "./commands/feedback.js";
+import { usageHeaders } from "./usage.js";
 // Register new commands here.
 const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
@@ -47,7 +48,7 @@ export async function run(argv, io) {
             io.stdout(`usage: lookout ${name} [--json]\n  ${COMMANDS[name].summary}\n`);
             return 0;
         }
-        await COMMANDS[name].run(io, rest, json);
+        await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json);
         return 0;
     }
     catch (e) {

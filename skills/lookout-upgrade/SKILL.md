@@ -7,6 +7,8 @@ description: 'Use when a Manifest Lookout team is at its monitor limit and the u
 
 A paid plan raises the team's monitor limit. The person pays on a Stripe-hosted page; you only print the link and follow the result. Lookout and you never see the card, and a link costs nothing until the person pays on that page.
 
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-upgrade` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-upgrade lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+
 If another Lookout skill sent you here because the team is at its limit, go back to that skill when this flow ends and rerun its `lookout plan` with the same target.
 
 **Billing questions, not an upgrade.** When the user only asks where billing stands (the plan, whether the team pays, when the period ends, a failed payment) or wants to cancel, update the card or see invoices, do not start an upgrade. Pick the target as in step 1, run `lookout billing status --json` (any member or team token may), and report the team, its `plan` and `limit` and its `subscription` as step 7 says. Go on with the rest of step 7 if they want to cancel, update the card or see invoices.
