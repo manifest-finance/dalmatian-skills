@@ -33,7 +33,16 @@ export interface MockTeam {
   notRunning: Record<string, string>;
   /** The team's billing item and upgrade attempts (lookout-api ADR-0009), created by its first upgrade or portal request. */
   billing?: MockBilling;
+  /**
+   * Roles by member (lookout-api ADR-0012). A person with no entry is an owner, as members added before team
+   * management are read in the API; a team token is always a member.
+   */
+  roles?: Record<string, { role: Role; label: string | null; added_at: string }>;
+  /** The person who created the team through POST /v1/teams; counts toward their cap. */
+  createdBy?: string;
 }
+export type Role = "owner" | "member";
+interface MockInvite { id: string; team: string; role: Role; label: string | null; code: string; created_by: string; created_at: string; expiresAt: number }
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
@@ -121,6 +130,7 @@ function seedState(): MockState {
     users: {
       "dev@example.com": { id: "user_1", email: "dev@example.com" },
       "ops@example.com": { id: "user_2", email: "ops@example.com" },
+      "new@example.com": { id: "user_3", email: "new@example.com" },
     },
     teams: {
       acme: {
@@ -150,9 +160,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const accessTokens = new Map<string, { email: string; expired: boolean; expiresAt?: number }>([
     ["test-token", { email: "dev@example.com", expired: false }],
     ["other-token", { email: "ops@example.com", expired: false }],
+    ["new-token", { email: "new@example.com", expired: false }],
   ]);
   const refreshTokens = new Map<string, string>();
   const teamTokens = new Map<string, MockToken>();
+  const invites = new Map<string, MockInvite>();
   type Device = { userCode: string; status: "pending" | "approved" | "denied" | "expired" | "used" };
   const devices = new Map<string, Device>();
   let slowDown = false;
@@ -193,9 +205,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const u = state.users[c.email!];
     return { status: 200, body: {
       user: { id: u.id, email: u.email },
-      teams: Object.values(state.teams).filter((t) => t.members.includes(c.email!)).map((t) => ({
-        slug: t.slug, name: t.name, plan: t.plan, monitors: { current: t.monitors.length, limit: t.limit },
-      })),
+      teams: Object.values(state.teams).filter((t) => t.members.includes(c.email!)).map((t) => summary(t, c.email!)),
     } };
   });
   // Team tokens: issued by a person, scoped to one team through a "token:<id>" member.
@@ -242,6 +252,168 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     accessTokens.delete(rec.token);
     t.members = t.members.filter((m) => m !== `token:${id}`);
     return { status: 204 };
+  });
+
+  // Team management (lookout-api ADR-0012): owners and members, one-time invite codes, delete only when empty.
+  const roleOf = (t: MockTeam, who: string): Role => who.startsWith("token:") ? "member" : t.roles?.[who]?.role ?? "owner";
+  const summary = (t: MockTeam, who: string) => ({
+    slug: t.slug, name: t.name, plan: t.plan, monitors: { current: t.monitors.length, limit: t.limit }, role: roleOf(t, who),
+  });
+  const person = (c: Ctx, what: string) => {
+    if (c.email!.startsWith("token:")) throw new ApiError("validation_failed", `team tokens cannot ${what}; sign in as a person`);
+  };
+  const owner = (t: MockTeam, c: Ctx, what: string) => {
+    person(c, what);
+    if (roleOf(t, c.email!) !== "owner") throw new ApiError("forbidden", `only an owner can ${what}`);
+  };
+  const PRINTABLE = /^[!-~](?:[ -~]*[!-~])?$/;
+  const teamName = (name: unknown) => {
+    if (typeof name !== "string" || !PRINTABLE.test(name) || name.length > 64) throw new ApiError("validation_failed", "name must be 1 to 64 printable characters");
+    return name;
+  };
+  const noExtra = (extra: object) => {
+    if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
+  };
+  const principalOf = (who: string) => `user:${state.users[who].id}`;
+  const setRole = (t: MockTeam, who: string, role: Role, label: string | null) => {
+    t.roles = { ...t.roles, [who]: { role, label, added_at: new Date(now()).toISOString() } };
+  };
+  const owners = (t: MockTeam) => t.members.filter((m) => !m.startsWith("token:") && roleOf(t, m) === "owner").length;
+  const memberView = (t: MockTeam, who: string) => ({
+    principal: principalOf(who), kind: "user", role: roleOf(t, who),
+    label: t.roles?.[who]?.label ?? null, added_at: t.roles?.[who]?.added_at ?? null,
+  });
+  const memberParam = (t: MockTeam, c: Ctx) => {
+    const principal = decodeURIComponent(c.params[1]);
+    const who = t.members.find((m) => !m.startsWith("token:") && principalOf(m) === principal);
+    if (!who) throw new ApiError("not_found", "member not found");
+    return who;
+  };
+  const openInvites = (t: MockTeam) => [...invites.values()].filter((i) => i.team === t.slug && i.expiresAt > now());
+  const inviteView = ({ id, role, label, created_by, created_at, expiresAt }: MockInvite) =>
+    ({ id, role, label, created_by, created_at, expires_at: new Date(expiresAt).toISOString() });
+
+  route("POST", "/v1/teams", true, (c) => {
+    person(c, "create teams");
+    const { name, slug, ...extra } = c.body ?? {};
+    teamName(name);
+    noExtra(extra);
+    const s = slug === undefined
+      ? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "")
+      : slug;
+    if (typeof s !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(s) || s.length > 64) {
+      throw new ApiError("validation_failed", slug === undefined ? "the name gives no usable slug; pass slug" : "slug must be lowercase letters, digits and hyphens, starting with a letter or digit, at most 64");
+    }
+    if (s.startsWith("u-")) throw new ApiError("validation_failed", "slugs starting u- are reserved for personal teams");
+    if (findTeam(s) || Object.hasOwn(Object.prototype, s)) throw new ApiError("validation_failed", `slug ${s} is taken`);
+    if (Object.values(state.teams).filter((t) => t.createdBy === c.email).length >= 10) {
+      throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
+    }
+    const t: MockTeam = {
+      slug: s, name, plan: "personal", members: [c.email!], revision: 0, monitors: [], channels: [], limit: 10,
+      alerts: [], backtest: {}, notRunning: {}, createdBy: c.email!,
+    };
+    setRole(t, c.email!, "owner", null);
+    state.teams[s] = t;
+    return { status: 201, body: summary(t, c.email!) };
+  });
+  route("PATCH", "/v1/teams/{team}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "rename the team");
+    const { name, ...extra } = c.body ?? {};
+    t.name = teamName(name);
+    noExtra(extra);
+    return { status: 200, body: summary(t, c.email!) };
+  });
+  route("DELETE", "/v1/teams/{team}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "delete the team");
+    const b = t.billing;
+    const subscribed = b?.owner_subscription_id != null && ["active", "trialing", "past_due"].includes(b.owner_status ?? "");
+    if (t.monitors.length || subscribed) {
+      throw new ApiError("team_not_empty", t.monitors.length
+        ? `the team has ${t.monitors.length} monitor(s); prune them first`
+        : "the team has a live subscription; cancel it in the billing portal first");
+    }
+    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
+    for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
+    delete state.teams[t.slug];
+    return { status: 204 };
+  });
+  route("GET", "/v1/teams/{team}/members", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    const members = t.members.filter((m) => !m.startsWith("token:")).map((m) => memberView(t, m))
+      .sort((a, b) => a.principal < b.principal ? -1 : a.principal > b.principal ? 1 : 0);
+    return { status: 200, body: { members } };
+  });
+  route("PATCH", "/v1/teams/{team}/members/{principal}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "change roles");
+    const who = memberParam(t, c);
+    const { role, ...extra } = c.body ?? {};
+    if (role !== "owner" && role !== "member") throw new ApiError("validation_failed", "role must be owner or member");
+    noExtra(extra);
+    if (role === "member" && roleOf(t, who) === "owner" && owners(t) === 1) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
+    t.roles = { ...t.roles, [who]: { label: null, added_at: new Date(now()).toISOString(), ...t.roles?.[who], role } };
+    return { status: 200, body: memberView(t, who) };
+  });
+  route("DELETE", "/v1/teams/{team}/members/{principal}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    person(c, "remove members");
+    const who = memberParam(t, c);
+    if (who !== c.email && roleOf(t, c.email!) !== "owner") throw new ApiError("forbidden", "only an owner can remove another member");
+    if (roleOf(t, who) === "owner" && owners(t) === 1) throw new ApiError("validation_failed", "a team keeps at least one owner; make someone else an owner first");
+    t.members = t.members.filter((m) => m !== who);
+    if (t.roles) delete t.roles[who];
+    return { status: 204 };
+  });
+  route("GET", "/v1/teams/{team}/invites", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "list invites");
+    return { status: 200, body: { invites: openInvites(t).map(inviteView) } };
+  });
+  route("POST", "/v1/teams/{team}/invites", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "invite people");
+    const { role = "member", label, ...extra } = c.body ?? {};
+    if (role !== "owner" && role !== "member") throw new ApiError("validation_failed", "role must be owner or member");
+    if (label !== undefined && (typeof label !== "string" || !PRINTABLE.test(label) || label.length > 128)) {
+      throw new ApiError("validation_failed", "label must be 1 to 128 printable characters");
+    }
+    noExtra(extra);
+    if (openInvites(t).length >= 50) throw new ApiError("quota_exceeded", "a team can have at most 50 open invites; revoke one first");
+    const id = randomBytes(16).toString("hex");
+    const createdAt = now();
+    const inv: MockInvite = {
+      id, team: t.slug, role, label: label ?? null, code: `lki_${id}_${randomBytes(32).toString("base64url")}`,
+      created_by: state.users[c.email!].id, created_at: new Date(createdAt).toISOString(), expiresAt: createdAt + 7 * 86_400_000,
+    };
+    invites.set(id, inv);
+    return { status: 201, body: { ...inviteView(inv), code: inv.code } };
+  });
+  route("DELETE", "/v1/teams/{team}/invites/{id}", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    owner(t, c, "revoke invites");
+    const inv = invites.get(decodeURIComponent(c.params[1]));
+    // A fixed message: the id could be a pasted code.
+    if (!inv || inv.team !== t.slug || inv.expiresAt <= now()) throw new ApiError("not_found", "invite not found");
+    invites.delete(inv.id);
+    return { status: 204 };
+  });
+  route("POST", "/v1/invites/accept", true, (c) => {
+    person(c, "accept invites");
+    const { code, ...extra } = c.body ?? {};
+    if (typeof code !== "string" || !code) throw new ApiError("validation_failed", "code is required");
+    noExtra(extra);
+    const inv = [...invites.values()].find((i) => i.code === code && i.expiresAt > now());
+    const t = inv && findTeam(inv.team);
+    if (!inv || !t) throw new ApiError("not_found", "invite not found");
+    if (!t.members.includes(c.email!)) {
+      t.members.push(c.email!);
+      setRole(t, c.email!, inv.role, inv.label);
+      invites.delete(inv.id);
+    }
+    return { status: 200, body: summary(t, c.email!) };
   });
   route("GET", "/v1/schema", true, () => ({ status: 200, body: SCHEMA }));
   route("GET", "/v1/teams/{team}/channels", true, (c) => ({
@@ -454,7 +626,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             email = entry.email;
           }
           let body: any;
-          if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT")) {
+          if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT" || r.method === "PATCH")) {
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
           reply = r.handler({ params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });

@@ -87,7 +87,7 @@ test("starting an upgrade returns a pending Checkout link that expires in an hou
   assert.match(r.body.url, /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_/);
   assert.equal(r.body.expires_at, "2026-12-07T19:00:00.000Z");
   assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "starter", limit: 10 });
-  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 } });
+  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 }, role: "owner" });
 });
 
 test("a team that never started an upgrade polls as null with its plan and limit", async () => {
