@@ -1,6 +1,6 @@
 {
   "name": "@manifest-finance/lookout",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The lookout command line tool, a mock API server and agent skills for Manifest Lookout.",
   "repository": "github:manifest-finance/lookout-skills",
   "private": true,
@@ -17,8 +17,8 @@
     "lookout": "dist/cli/src/bin.js"
   },
   "scripts": {
-    "compile": "tsc -p tsconfig.json",
-    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run compile && git status --porcelain -- dist/cli/src | (! grep .)",
+    "compile": "tsc -p tsconfig.json && node scripts/sync-version.mjs",
+    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run compile && git status --porcelain -- dist/cli/src skills .claude-plugin | (! grep .)",
     "test": "npm run compile && node --test \"dist/**/*.test.js\"",
     "mock": "npm run compile && node dist/mock/bin.js"
   },

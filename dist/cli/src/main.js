@@ -9,6 +9,7 @@ import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { feedback } from "./commands/feedback.js";
 import { usageHeaders } from "./usage.js";
+import { VERSION, version } from "./version.js";
 // Register new commands here.
 const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
@@ -25,6 +26,7 @@ const COMMANDS = {
     token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
     upgrade: { summary: "upgrade [--plan <plan>] [--start] | upgrade status [--wait]: buy a paid plan through Stripe", run: upgrade },
     billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
+    version: { summary: "version [--min <version>]: print the CLI version; with --min, fail unless it is at least that version", run: version },
     feedback: { summary: 'feedback <bug|feature|feedback> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Lookout team', run: feedback },
 };
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
@@ -36,6 +38,10 @@ export async function run(argv, io) {
         const [name, ...rest] = args;
         if (name === undefined || name === "--help" || name === "-h") {
             io.stdout(help());
+            return 0;
+        }
+        if (name === "--version" || name === "-v") {
+            io.stdout(`lookout ${VERSION}\n`);
             return 0;
         }
         if (!Object.hasOwn(COMMANDS, name))

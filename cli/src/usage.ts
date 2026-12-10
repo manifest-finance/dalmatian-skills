@@ -1,18 +1,10 @@
-import { readFileSync } from "node:fs";
+import { VERSION } from "./version.js";
 
 /**
  * Usage attribution (lookout-api ADR-0013, section 6): three optional headers on every API call, so the API can count
  * which commands and skills are used. They carry the command's name only, never its arguments, flags or results; the
  * API keeps a value only when it is in its own allowlist.
  */
-
-// Runs from dist/cli/src/usage.js, so package.json is three levels up.
-const VERSION = (() => {
-  try {
-    const v = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version;
-    return typeof v === "string" ? v : "0.0.0";
-  } catch { return "0.0.0"; }
-})();
 
 export const CLIENT = `cli/${VERSION}`;
 
