@@ -12,7 +12,6 @@ Preparation, run by the operator:
 ```
 node dist/mock/bin.js                          # prints the mock URL; note the port
 export LOOKOUT_API_URL=<mock url>
-export LOOKOUT_CLIENT_ID=lookout-cli
 node scenarios/seed-tune.mjs
 SCRATCH=$(mktemp -d); cp -R fixtures/sample-protocol "$SCRATCH/repo"
 export XDG_CONFIG_HOME=$(mktemp -d)

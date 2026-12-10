@@ -61,10 +61,19 @@ test("a team the caller is not in is indistinguishable from a missing team", asy
   assert.equal((await raw("GET", "/v1/teams/ac%6De/channels")).status, 200);
 });
 
-test("well-known metadata points at the device and token endpoints", async () => {
+test("well-known metadata points at the device and token endpoints and names the client id they accept", async () => {
   const m = await get("/.well-known/oauth-authorization-server");
   assert.equal(m.device_authorization_endpoint, `${mock.url}/oauth/device`);
   assert.equal(m.token_endpoint, `${mock.url}/oauth/token`);
+  assert.equal(m.client_id, "lookout-cli");
+  assert.equal((await form("/oauth/device", { client_id: m.client_id })).status, 200);
+  assert.equal((await form("/oauth/device", { client_id: "someone-else" })).body.error, "invalid_client");
+});
+
+test("the contract allows a discovery document without client_id, from a deployment before lookout-api#110", () => {
+  const doc = { issuer: mock.url, device_authorization_endpoint: `${mock.url}/oauth/device`, token_endpoint: `${mock.url}/oauth/token` };
+  assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, doc);
+  assert.throws(() => assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, { ...doc, client_id: 7 }), /mismatch/);
 });
 
 test("channel secret is accepted and never returned", async () => {
@@ -143,7 +152,7 @@ async function login(m: MockHandle) {
   const post = (path: string, data: Record<string, string>) =>
     fetch(m.url + path, { method: "POST", body: new URLSearchParams(data) }).then((r) => r.json() as Promise<any>);
   const d = await post("/oauth/device", { client_id: "lookout-cli" });
-  return { post, tokens: await post("/oauth/token", { grant_type: GRANT, device_code: d.device_code }) };
+  return { post, tokens: await post("/oauth/token", { grant_type: GRANT, device_code: d.device_code, client_id: "lookout-cli" }) };
 }
 const me = (m: MockHandle, token: string) => fetch(m.url + "/v1/me", { headers: { authorization: `Bearer ${token}` } }).then((r) => r.status);
 
@@ -151,14 +160,28 @@ test("expired access token is 401 and refresh issues a working one", () => ownMo
   const { post, tokens: t } = await login(m);
   m.expireAccessTokens();
   assert.equal(await me(m, t.access_token), 401);
-  const r = await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token });
+  const r = await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: "lookout-cli" });
   assert.equal(await me(m, r.access_token), 200);
+}));
+
+test("the token endpoint refuses a missing or wrong client_id on device polls and refreshes, and spends nothing", () => ownMock(async (m) => {
+  const { post, tokens: t } = await login(m);
+  const d = await post("/oauth/device", { client_id: "lookout-cli" });
+  for (const id of [undefined, "", "someone-else"]) {
+    const extra: Record<string, string> = id === undefined ? {} : { client_id: id };
+    const poll = await fetch(m.url + "/oauth/token", { method: "POST", body: new URLSearchParams({ grant_type: GRANT, device_code: d.device_code, ...extra }) });
+    assert.equal(poll.status, 400); assert.equal(((await poll.json()) as any).error, "invalid_client", String(id));
+    assert.equal((await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token, ...extra })).error, "invalid_client", String(id));
+  }
+  // The device code and the refresh token are still good for the right client id.
+  assert.ok((await post("/oauth/token", { grant_type: GRANT, device_code: d.device_code, client_id: "lookout-cli" })).access_token);
+  assert.ok((await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: "lookout-cli" })).access_token);
 }));
 
 test("revokeAllTokens makes refresh fail", () => ownMock(async (m) => {
   const { post, tokens: t } = await login(m);
   m.revokeAllTokens();
-  assert.equal((await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token })).error, "invalid_grant");
+  assert.equal((await post("/oauth/token", { grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: "lookout-cli" })).error, "invalid_grant");
   assert.equal(await me(m, t.access_token), 401);
 }));
 
@@ -166,7 +189,7 @@ test("autoApprove issues tokens on the first poll", async () => {
   const auto = await startMock({ autoApprove: true });
   try {
     const d = await (await fetch(auto.url + "/oauth/device", { method: "POST", body: new URLSearchParams({ client_id: "lookout-cli" }) })).json() as any;
-    const res = await fetch(auto.url + "/oauth/token", { method: "POST", body: new URLSearchParams({ grant_type: GRANT, device_code: d.device_code }) });
+    const res = await fetch(auto.url + "/oauth/token", { method: "POST", body: new URLSearchParams({ grant_type: GRANT, device_code: d.device_code, client_id: "lookout-cli" }) });
     assert.equal(res.status, 200);
   } finally { await auto.close(); }
 });

@@ -75,6 +75,8 @@ export interface MockHandle {
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
+/** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
+export const CLIENT_ID = "lookout-cli";
 const SCHEMA = {
   version: 1,
   fields: {
@@ -212,7 +214,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
 
   route("GET", "/.well-known/oauth-authorization-server", false, () => ({
     status: 200,
-    body: { issuer: url, device_authorization_endpoint: `${url}/oauth/device`, token_endpoint: `${url}/oauth/token` },
+    body: { issuer: url, device_authorization_endpoint: `${url}/oauth/device`, token_endpoint: `${url}/oauth/token`, client_id: CLIENT_ID },
   }));
   route("GET", "/v1/me", true, (c) => {
     const u = state.users[c.email!];
@@ -579,7 +581,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const oauthRoutes = async (method: string, path: string, form: URLSearchParams): Promise<Reply | null> => {
     if (method !== "POST") return null;
     if (path === "/oauth/device") {
-      if (form.get("client_id") !== "lookout-cli") return oauthErr("invalid_client");
+      if (form.get("client_id") !== CLIENT_ID) return oauthErr("invalid_client");
       const device_code = randomUUID();
       const user_code = randomBytes(4).toString("hex").toUpperCase().replace(/(.{4})/, "$1-");
       devices.set(device_code, { userCode: user_code, status: opts.autoApprove ? "approved" : "pending" });
@@ -589,6 +591,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       });
     }
     if (path === "/oauth/token") {
+      // A public client identifies itself on every token request (RFC 6749 section 3.2.1), with the id discovery names.
+      if (form.get("client_id") !== CLIENT_ID) return oauthErr("invalid_client");
       const grant = form.get("grant_type");
       if (grant === "urn:ietf:params:oauth:grant-type:device_code") {
         const d = devices.get(form.get("device_code") ?? "");

@@ -14,8 +14,9 @@ interface Pending { api_url: string; client_id: string; device_authorization_end
 
 async function start(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
-  const client_id = clientId(io);
-  const ep = await discover(io);
+  const found = await discover(io);
+  const ep = found.endpoints;
+  const client_id = clientId(io, found.client_id);   // checked before anything is sent to the identity provider
   const r = await oauthPost(io, ep.device_authorization_endpoint, { client_id });
   const d = r.body;
   // RFC 8628 requires verification_uri; verification_uri_complete is optional and some providers omit it.

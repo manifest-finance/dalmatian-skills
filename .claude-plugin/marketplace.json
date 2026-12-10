@@ -6,7 +6,7 @@
     {
       "name": "lookout",
       "description": "Skills that let a coding agent get a new user started, set up, monitor and tune on-chain monitors, upgrade the team's plan and send feedback with Manifest Lookout.",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "source": "./"
     }
   ]

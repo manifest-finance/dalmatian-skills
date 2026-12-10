@@ -4,7 +4,7 @@ Manifest Lookout is managed on-chain monitoring. You choose which contract event
 
 This repository holds the tooling for it: a TypeScript command line tool named `lookout`, a mock API server for local development, and agent skills that drive the tool.
 
-The Lookout API runs on a staging deployment for internal testers (see [Staging quick start](#staging-quick-start)) and on the bundled mock server for local development. There is no production API yet, and `LOOKOUT_API_URL` has no default: you must set it.
+The Lookout API runs on a staging deployment for internal testers (see [Staging quick start](#staging-quick-start)) and on the bundled mock server for local development. There is no production API yet. Until the API has a stable domain, the CLI uses the staging API by default, so bare `lookout` commands need no configuration; `LOOKOUT_API_URL` points it at the mock or another deployment instead.
 
 ## Install
 
@@ -22,9 +22,9 @@ When you change the sources under `cli/src`, run `npm run compile` and commit th
 
 | Variable | Meaning |
 | --- | --- |
-| `LOOKOUT_API_URL` | The API to use. Required; there is no default. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
-| `LOOKOUT_CLIENT_ID` | The OAuth client id `lookout login` sends to the identity provider. Required for `login`; there is no default, because the provider issues it and the discovery document at `$LOOKOUT_API_URL/.well-known/oauth-authorization-server` names the provider but not the id. The local mock accepts `lookout-cli`. A session keeps the id it was issued to for refreshes. |
-| `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. |
+| `LOOKOUT_API_URL` | The API to use. Optional: when it is unset or empty, the CLI uses the staging API, `https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com` (a temporary default until the API has a stable domain). Set it for the local mock or another deployment. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
+| `LOOKOUT_CLIENT_ID` | The OAuth client id `lookout login` sends to the identity provider. Optional: when it is unset, `login` takes the `client_id` that the API's discovery document, `<API URL>/.well-known/oauth-authorization-server`, names. It is not a secret. Set it to override that id, or for a deployment whose discovery document names none (one from before lookout-api#110), where `login` otherwise exits 2 naming `LOOKOUT_CLIENT_ID`. The local mock names and accepts `lookout-cli`. A session keeps the id it was issued to for refreshes. |
+| `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. It needs `LOOKOUT_API_URL` set too, even for staging: the CLI never sends it to the default API, so a token meant for another deployment is not sent to staging by mistake (exit 2 instead). |
 | `LOOKOUT_SKILL` | The agent skill running the command, such as `lookout-monitor`. Each skill sets it on the commands it runs; leave it unset when you run the CLI yourself. A value that is not a lowercase skill name is not sent. |
 | `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
 
@@ -58,7 +58,7 @@ Read https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com/start.md and follow 
 
 An agent with a terminal, such as Claude Code or Codex, installs the command and the skills, signs you in and walks you to a first monitor. In a chat with no terminal, it tells you how to add the Lookout connector instead. The steps below do the same by hand.
 
-The agent puts the staging address and client id in front of each command it runs and does not set them in your shell: do step 3 below before you run `lookout` yourself or start another agent session. It installs the skills with the `skills` installer from npm, which asks for Node 22.20 or later.
+The command reaches staging with no configuration, so the agent runs plain `lookout` commands and you can run them yourself or from another agent session as well. The agent installs the skills with the `skills` installer from npm, which asks for Node 22.20 or later.
 
 1. Install the command:
 
@@ -76,10 +76,9 @@ The agent puts the staging address and client id in front of each command it run
 
    For Codex or opencode, copy the skill directories into `.agents/skills/` of the repository you will start the agent in, as described in [Agent skills](#agent-skills). Start the agent there in the next section.
 
-3. Point the command at staging. Set these in the shell you start the agent from, so the agent's `lookout` commands see them too:
+3. Nothing to configure: the command uses the staging API by default and takes the client id from it. If `lookout login` in the next step exits 2 naming `LOOKOUT_CLIENT_ID`, the staging deployment does not serve the client id yet (lookout-api#110). Set it in the shell you start the agent from, so the agent's `lookout` commands see it too:
 
    ```sh
-   export LOOKOUT_API_URL=https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com
    export LOOKOUT_CLIENT_ID=client_01M8TQRS80TAVHGXAX0HHF3M8D
    ```
 
@@ -241,8 +240,7 @@ In another shell:
 
 ```sh
 export LOOKOUT_API_URL=http://127.0.0.1:48611
-export LOOKOUT_CLIENT_ID=lookout-cli
-lookout login         # no browser step is needed against the mock
+lookout login         # no browser step is needed against the mock; the client id comes from its discovery document
 lookout whoami        # shows the signed-in user and the team acme
 ```
 
@@ -310,7 +308,7 @@ Six skills under `skills/` let a coding agent drive the `lookout` command. You d
 The sentence in [Setup](#setup) installs them from the page at `/start.md`, into `.agents/skills/` and `.claude/skills/` of the directory the agent runs in: that covers Claude Code, Codex and other agents that read `.agents/skills/`. The commands further down are the manual way.
 
 - `lookout-get-started`: the entry point for a new user, or for "set up Lookout for me". It finds the first step not done yet (installed and configured, signed in, in a team, an alert channel, a first monitor, a first alert) and does or offers the next one: it signs you in through `lookout-setup`, has you join a team by typing your invite code at a hidden prompt in your own terminal, or creates one when you ask, asks you to add a channel in your own terminal, and hands the first monitor to `lookout-monitor`. It never applies monitors itself.
-- `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `lookout-get-started`. It never writes or applies monitors.
+- `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for a corrected `LOOKOUT_API_URL` if the one set is refused, or for `LOOKOUT_CLIENT_ID` if the API names no client id, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `lookout-get-started`. It never writes or applies monitors.
 - `lookout-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `lookout channel add`, as `lookout-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `lookout-tune`.
 - `lookout-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
 - `lookout-upgrade`: buys a paid plan when the team is at its monitor limit and you agree, or when you ask. It shows you the Stripe Checkout link to pay, follows the payment, and on success goes back to the plan that did not fit. `lookout-monitor` and `lookout-tune` ask before handing over; none of the skills upgrades unasked. It also gives you the billing link to cancel or update the card. It keeps the team or file of the plan that did not fit, so it never upgrades a different team. While billing is off on a deployment, it says upgrades are unavailable and stops.
@@ -336,7 +334,7 @@ cp -R skills/lookout-get-started skills/lookout-setup skills/lookout-monitor ski
 
 This touches only the six `lookout-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these six, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
-Every agent needs the `lookout` command installed (see [Install](#install)) and `LOOKOUT_API_URL` set; for staging, follow the [Staging quick start](#staging-quick-start).
+Every agent needs the `lookout` command installed (see [Install](#install)). It reaches staging with no configuration; for the local mock, set `LOOKOUT_API_URL` (see [Run against the mock](#run-against-the-mock)). For staging, follow the [Staging quick start](#staging-quick-start).
 
 The skills and the command install separately (the plugin marketplace or a copy for the skills, `npm install -g` for the command), so one can be newer than the other. Each skill starts with `lookout version --min <version>`, where the version is the one in `package.json` when the skills were published. When the command is missing or older, the skill tells you to run `npm install -g github:manifest-finance/lookout-skills` and stops, rather than failing later on a command the older build does not have. Updating the skills therefore usually means reinstalling the command too.
 

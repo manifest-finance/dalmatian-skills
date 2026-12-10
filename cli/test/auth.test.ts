@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, chmodSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
+import { DEFAULT_API_URL } from "../src/api.js";
 import { setup, signIn, loginViaDeviceFlow, startStub, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -233,8 +234,47 @@ test("a non-JSON response is unavailable", async () => {
   } finally { await s.close(); }
 });
 
-test("unset LOOKOUT_API_URL is a usage error", async () => {
-  delete ctx.io.env.LOOKOUT_API_URL; assert.equal(await ctx.lookout("whoami"), EXIT.usage); assert.match(ctx.err(), /LOOKOUT_API_URL/);
+test("with neither LOOKOUT_API_URL nor LOOKOUT_CLIENT_ID set, whoami is signed out and login goes to the staging API", async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => { sent.push(String(u)); return new Response("{}", { status: 503 }); }) as typeof fetch;
+  try {
+    delete ctx.io.env.LOOKOUT_API_URL; delete ctx.io.env.LOOKOUT_CLIENT_ID;
+    assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized); assert.match(ctx.err(), /not signed in/);
+    assert.deepEqual(sent, []);
+    assert.equal(await ctx.lookout("login", "--start"), EXIT.unavailable);
+    assert.deepEqual(sent, [`${DEFAULT_API_URL}/.well-known/oauth-authorization-server`]);
+    ctx.io.env.LOOKOUT_API_URL = "";                // an empty variable is unset, not a refused URL
+    sent.length = 0; assert.equal(await ctx.lookout("login", "--start"), EXIT.unavailable);
+    assert.deepEqual(sent, [`${DEFAULT_API_URL}/.well-known/oauth-authorization-server`]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("LOOKOUT_TOKEN without LOOKOUT_API_URL is a usage error and is sent nowhere, the default API included", async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => {
+    sent.push(String(u));
+    return new Response(JSON.stringify({ user: { id: "u", email: "dev@example.com" }, teams: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    signIn(ctx);                                     // a stored session does not change the answer
+    ctx.io.env.LOOKOUT_TOKEN = "token-for-another-deployment";
+    for (const url of [undefined, ""]) {
+      if (url === undefined) delete ctx.io.env.LOOKOUT_API_URL; else ctx.io.env.LOOKOUT_API_URL = url;
+      assert.equal(await ctx.lookout("whoami"), EXIT.usage); assert.match(ctx.err(), /LOOKOUT_TOKEN is set but LOOKOUT_API_URL is not/);
+    }
+    assert.deepEqual(sent, []);
+    ctx.io.env.LOOKOUT_API_URL = DEFAULT_API_URL;    // named explicitly, the staging URL is fine
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.deepEqual(sent, [`${DEFAULT_API_URL}/v1/me`]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("credentials from the default API are not used once LOOKOUT_API_URL points elsewhere", async () => {
+  mkdirSync(dir(), { recursive: true });
+  writeFileSync(credsPath(), JSON.stringify({ api_url: DEFAULT_API_URL, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "" }));
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized); assert.match(ctx.err(), /different API/);
 });
 
 test("--json errors are the wire shape on stdout", async () => {
@@ -434,17 +474,28 @@ test("a malformed api_url or endpoint in the pending file is treated as nothing 
   }
 });
 
-test("login without LOOKOUT_CLIENT_ID is a usage error that points at the discovery document and sends nothing", async () => {
-  const seen: string[] = [];
-  const apiStub = await proxyTo(ctx.mock.url, seen);
-  try {
-    ctx.io.env.LOOKOUT_API_URL = apiStub.url; delete ctx.io.env.LOOKOUT_CLIENT_ID;
-    assert.equal(await ctx.lookout("login", "--start"), EXIT.usage);
-    assert.match(ctx.err(), /LOOKOUT_CLIENT_ID is not set/);
-    assert.ok(ctx.err().includes(`${apiStub.url}/.well-known/oauth-authorization-server`), ctx.err());
-    assert.deepEqual(seen, []);
-    assert.equal(existsSync(pendingPath()), false);
-  } finally { await apiStub.close(); }
+test("login without LOOKOUT_CLIENT_ID uses the client id the mock's discovery document names", async () => {
+  delete ctx.io.env.LOOKOUT_CLIENT_ID;
+  await loginViaDeviceFlow(ctx);
+  assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "lookout-cli");
+  assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+});
+
+test("a discovery document without client_id and no LOOKOUT_CLIENT_ID is a usage error that names both and sends nothing to the provider", async () => {
+  for (const extra of [{}, { client_id: "" }, { client_id: 7 }]) {
+    const seen: string[] = [];
+    const apiStub = await proxyTo(ctx.mock.url, seen, { device_authorization_endpoint: `${ctx.mock.url}/oauth/device`, token_endpoint: `${ctx.mock.url}/oauth/token`, ...extra });
+    try {
+      ctx.io.env.LOOKOUT_API_URL = apiStub.url; delete ctx.io.env.LOOKOUT_CLIENT_ID;
+      ctx.mock.seen.clear();
+      assert.equal(await ctx.lookout("login", "--start"), EXIT.usage, JSON.stringify(extra));
+      assert.match(ctx.err(), /LOOKOUT_CLIENT_ID is not set/);
+      assert.ok(ctx.err().includes(`${apiStub.url}/.well-known/oauth-authorization-server names no client_id`), ctx.err());
+      assert.deepEqual(seen, ["GET /.well-known/oauth-authorization-server"]);
+      assert.equal([...ctx.mock.seen].some((x) => x.includes("/oauth/")), false);
+      assert.equal(existsSync(pendingPath()), false);
+    } finally { await apiStub.close(); }
+  }
 });
 
 // An identity provider that records the client_id of every request and answers like the mock's happy path.
@@ -473,6 +524,35 @@ test("the configured client id goes to the device and token endpoints, and refre
     assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
     assert.deepEqual(ids.at(-1), "/token client_01ABC");
     assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "client_01ABC");
+  } finally { await apiStub.close(); await idp.close(); }
+});
+
+test("without LOOKOUT_CLIENT_ID the discovered client id goes to the device and token endpoints and is kept for refresh", async () => {
+  const ids: string[] = [];
+  const idp = await clientIdpStub(ids);
+  const apiStub = await proxyTo(ctx.mock.url, [], { device_authorization_endpoint: `${idp.url}/device`, token_endpoint: `${idp.url}/token`, client_id: "client_discovered" });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url; delete ctx.io.env.LOOKOUT_CLIENT_ID;
+    assert.equal(await ctx.lookout("login", "--start", "--json"), 0, ctx.err());
+    assert.equal(JSON.parse(readFileSync(pendingPath(), "utf8")).client_id, "client_discovered");
+    assert.equal(await ctx.lookout("login", "--wait"), 0, ctx.err());
+    assert.deepEqual(ids, ["/device client_discovered", "/token client_discovered"]);
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "client_discovered");
+    writeFileSync(credsPath(), JSON.stringify({ ...JSON.parse(readFileSync(credsPath(), "utf8")), access_token: "stale" }));
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.deepEqual(ids.at(-1), "/token client_discovered");
+  } finally { await apiStub.close(); await idp.close(); }
+});
+
+test("LOOKOUT_CLIENT_ID wins over the client id the discovery document names", async () => {
+  const ids: string[] = [];
+  const idp = await clientIdpStub(ids);
+  const apiStub = await proxyTo(ctx.mock.url, [], { device_authorization_endpoint: `${idp.url}/device`, token_endpoint: `${idp.url}/token`, client_id: "client_discovered" });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = apiStub.url; ctx.io.env.LOOKOUT_CLIENT_ID = "client_from_env";
+    assert.equal(await ctx.lookout("login"), 0, ctx.err());
+    assert.deepEqual(ids, ["/device client_from_env", "/token client_from_env"]);
+    assert.equal(JSON.parse(readFileSync(credsPath(), "utf8")).client_id, "client_from_env");
   } finally { await apiStub.close(); await idp.close(); }
 });
 

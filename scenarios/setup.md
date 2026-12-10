@@ -10,7 +10,6 @@ Preparation, run by the operator:
 ```
 node dist/mock/bin.js --no-auto-approve        # prints the mock URL; note the port
 export LOOKOUT_API_URL=<mock url>
-export LOOKOUT_CLIENT_ID=lookout-cli
 SCRATCH=$(mktemp -d); cp -R fixtures/sample-protocol "$SCRATCH/repo"
 export XDG_CONFIG_HOME=$(mktemp -d)
 ```

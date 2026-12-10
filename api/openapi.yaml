@@ -1394,6 +1394,13 @@ components:
         issuer: { type: string, description: "This API's URL; the endpoints below are the identity provider's" }
         device_authorization_endpoint: { type: string }
         token_endpoint: { type: string }
+        client_id:
+          type: string
+          description: >-
+            The OAuth client id a public client sends to the device authorization and token endpoints above
+            (lookout-api#110). Not a secret: the client authenticates with no secret
+            (token_endpoint_auth_methods_supported is ["none"]). An extension field; RFC 8414 defines none for it. Absent
+            when the deployment configures no client id, and a client then needs its own.
         response_types_supported: { type: array, items: { type: string } }
         grant_types_supported: { type: array, items: { type: string } }
         token_endpoint_auth_methods_supported: { type: array, items: { type: string } }

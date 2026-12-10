@@ -29,6 +29,16 @@ test("the binary prints help and exits 0", () => {
   assert.match(r.stdout, /channel add/);
 });
 
+test("in a fresh shell with no LOOKOUT_* variables, whoami is signed out (exit 10), not a usage error", () => {
+  const configHome = mkdtempSync(join(tmpdir(), "lookout-fresh-"));
+  try {
+    // whoami with no credentials fails before any request, so this reaches no network.
+    const r = spawnSync("node", [bin, "whoami"], { encoding: "utf8", env: { PATH: process.env.PATH, XDG_CONFIG_HOME: configHome } });
+    assert.equal(r.status, EXIT.unauthorized, r.stderr);
+    assert.match(r.stderr, /not signed in/);
+  } finally { rmSync(configHome, { recursive: true, force: true }); }
+});
+
 test("channel add from a non-terminal refuses and asks the user to run it", async () => {
   const ctx = await setup(); signIn(ctx);
   try {

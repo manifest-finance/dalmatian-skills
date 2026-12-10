@@ -10,7 +10,7 @@ This is the entry point for a new user. It finds the first gate that is not pass
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-get-started` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-get-started lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `lookout` 0.3.1 or later. Before any other `lookout` command, run `lookout version --min 0.3.1`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `lookout` 0.4.0 or later. Before any other `lookout` command, run `lookout version --min 0.4.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 The gates, in order:
@@ -38,10 +38,10 @@ Run the checks in order and stop at the first gate that fails. When the user has
 
 2. **Signed in.** Run `lookout whoami --json`.
    - Exit 0: go to step 3 with its result.
-   - Exit 2 with a message naming `LOOKOUT_API_URL`: ask the user for the API URL and set it for every later `lookout` command. Never guess one. Internal testers find the staging values in the README's "Staging quick start" of the lookout-skills repository.
+   - Exit 2 with a message naming `LOOKOUT_API_URL` (a refused URL, or `LOOKOUT_TOKEN` set without one): follow step 2 of the `lookout-setup` skill, which handles both, then come back here with the environment it agreed with the user.
    - Exit 10: follow steps 2 to 4 of the `lookout-setup` skill to sign in, then come back here. If it exits 10 with a message naming `LOOKOUT_TOKEN`, the token in the environment was rejected: tell the user to replace or unset it; signing in does not replace it.
    - If sign-in itself is refused, for example the sign-in page does not accept the user's email, or `lookout login --wait` reports the login was denied when the user did not deny it: sign-in is limited to people the Lookout operators have added. Tell the user to ask whoever runs their Lookout deployment to add their email address, and to use that same address when signing in. Stop until they say it is done.
-   - Exit 19 (`unavailable`): the API could not be reached. Say so, show the `LOOKOUT_API_URL` in use (it is not secret), and offer to try again; check that it is the URL the user meant.
+   - Exit 19 (`unavailable`): the API could not be reached. Say so, show the `LOOKOUT_API_URL` in use (it is not secret), or say the default staging API is in use when it is unset, and offer to try again; check that it is the API the user meant.
 
 3. **Team.** Read `teams` from the `lookout whoami --json` result. A `limit` of `null` means unlimited; `role` is `owner` or `member`.
    - **No team** (`teams` is `[]`): tell the user they are signed in but not in a team yet, and ask which they want:
@@ -98,7 +98,8 @@ Every error has a next step. Use this table; do not stop on a bare error.
 
 | Exit | Meaning here | Next step |
 | --- | --- | --- |
-| 2, naming `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` | Configuration missing | Ask the user for the value; never guess one |
+| 2, naming `LOOKOUT_API_URL` | A refused API URL, or `LOOKOUT_TOKEN` set without one | Step 2: the `lookout-setup` skill's step 2 handles it |
+| 2, naming `LOOKOUT_CLIENT_ID` | An API that names no client id | Ask the user for the value; never guess one |
 | 2, `you are in no team yet` | Gate 3 | Step 3: join with an invite code, or create a team |
 | 2, `choose a team with --team` | Several teams | Ask which one; pass its `--team` |
 | 10 | Not signed in, or the session ended | Step 2 |
