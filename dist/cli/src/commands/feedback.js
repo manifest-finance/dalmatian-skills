@@ -3,15 +3,15 @@ import { LookoutError } from "../errors.js";
 import { api } from "../api.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
-const TYPES = ["bug", "feature", "feedback", "gap"];
-const USAGE = 'usage: lookout feedback <bug|feature|feedback|gap> "<message>" [--monitor <name>] [--command "<command>"]';
+export const FEEDBACK_TYPES = ["bug", "feature", "feedback", "gap"];
+const USAGE = `usage: lookout feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<command>"]`;
 /** Sends a bug report, feature request or feedback to the Lookout team, or records a feature gap (lookout-api ADR-0014). */
 export async function feedback(io, args, json) {
     const { values, positionals } = parseArgs({
         args, options: { ...TEAM_OPTS, monitor: { type: "string" }, command: { type: "string" } }, allowPositionals: true,
     });
     const [type, ...words] = positionals;
-    if (!type || !TYPES.includes(type) || words.length === 0)
+    if (!type || !FEEDBACK_TYPES.includes(type) || words.length === 0)
         throw new LookoutError("usage", USAGE);
     const message = words.join(" ");
     if (!message.trim())
