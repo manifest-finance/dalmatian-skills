@@ -119,7 +119,7 @@ Every error has a next step. Use this table; do not stop on a bare error.
 
 - Never read, ask for, echo or store a token, a webhook URL, a channel secret or an invite code. The user types an invite code at the hidden prompt of `lookout team join` in their own terminal.
 - Never create, join or leave a team, add a channel or apply a monitor without the user asking for it in this conversation.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 - Never claim the user's contracts are monitored, safe or fully covered, or that Lookout responds automatically.
 
 ## When you are tempted

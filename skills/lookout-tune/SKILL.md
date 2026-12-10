@@ -61,7 +61,7 @@ A change goes live when `lookout apply` runs; nobody at Manifest reviews it firs
 - The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
 - Never claim a contract is safe or fully covered, or that Lookout responds automatically.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 
 ## When you are tempted
 

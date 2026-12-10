@@ -47,7 +47,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
 - Monitor an event whenever the function emits one. Use `functions` only for a function that emits no event of its own, or for reverted calls where `lookout schema` offers `failure` for a `functions` monitor; take the fragment from the ABI as `function name(type name, ...)`. Set `transaction.status` only to a value `lookout schema` offers for that kind of monitor. Where it does not offer `failure`, do not propose a monitor for reverted calls; list it under what is not covered.
 - Never claim the contract is safe or fully covered, or that Lookout responds automatically.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 
 ## Monitor shape
 

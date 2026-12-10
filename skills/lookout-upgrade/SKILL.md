@@ -60,7 +60,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
 - Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation. The one exception is a deployment whose `lookout plans` exits 11 (`not_found`) because its API does not list plans yet: there, the plan is the one that message names, you tell the user its price is not available here, and you still need a fresh yes to that plan by name before starting.
 - The checkout and billing links belong to the user: show them only in your reply to the user, never in a file, commit or another service.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 
 ## When you are tempted
 
