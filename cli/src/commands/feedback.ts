@@ -5,10 +5,10 @@ import type { Io } from "../main.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 
-const TYPES = ["bug", "feature", "feedback"];
-const USAGE = 'usage: lookout feedback <bug|feature|feedback> "<message>" [--monitor <name>] [--command "<command>"]';
+const TYPES = ["bug", "feature", "feedback", "gap"];
+const USAGE = 'usage: lookout feedback <bug|feature|feedback|gap> "<message>" [--monitor <name>] [--command "<command>"]';
 
-/** Sends a bug report, feature request or feedback to the Lookout team (lookout-api ADR-0014). */
+/** Sends a bug report, feature request or feedback to the Lookout team, or records a feature gap (lookout-api ADR-0014). */
 export async function feedback(io: Io, args: string[], json: boolean): Promise<void> {
   const { values, positionals } = parseArgs({
     args, options: { ...TEAM_OPTS, monitor: { type: "string" }, command: { type: "string" } }, allowPositionals: true,
