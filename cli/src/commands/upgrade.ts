@@ -217,7 +217,16 @@ async function choose(io: Io, values: { team?: string; file?: string }, json: bo
  * validation_failed) the API's own refusal has. An API without GET /v1/plans leaves the check to POST /upgrade.
  */
 async function checkPlan(io: Io, plan: string): Promise<void> {
-  const list = await readPlans(io);
+  let list: Awaited<ReturnType<typeof readPlans>>;
+  try {
+    list = await readPlans(io);
+  } catch (e) {
+    // Signed out or a rejected token: the usual message and exit status, which the skills hand to lookout-setup.
+    if (!(e instanceof LookoutError) || e.code === "unauthorized") throw e;
+    // Read before the upgrade request, so unlike a lost upgrade answer this one certainly started nothing.
+    throw new LookoutError(e.code, `could not read the plans (${p(e.message || "no answer")}), so no upgrade was started; `
+      + "try again shortly", { ...e.details, reason: "plans_unavailable" });
+  }
   if (list === null) return;
   const buyable = list.filter((x) => x.purchasable).map((x) => x.plan);
   if (buyable.includes(plan)) return;

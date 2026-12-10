@@ -44,9 +44,10 @@ paths:
         names no team and shows no subscription, customer or Stripe identifier. Any bearer the API accepts may read
         it, a person in no team and a team token included. The price is read from the Stripe price the plan's
         lookup_key names; when the deployment cannot read it (no Stripe configuration, no active price for the plan,
-        or a failed Stripe call) the plan is still listed with a null price, and this route never fails for that
-        reason. A null price does not make the plan unpurchasable in the listing, but POST /upgrade answers 503
-        until the deployment can price it.
+        a price that is not a flat recurring amount, such as a tiered price or one with no recurring interval, or a
+        failed Stripe call) the plan is still listed with a null price, and this route never fails for that reason.
+        A null price does not make the plan unpurchasable in the listing, but POST /upgrade answers 503 while the
+        deployment has no active price for it.
       responses:
         "200":
           description: The catalogue, in the order lookout-api lists it
@@ -1052,6 +1053,8 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Price"
             - type: "null"
+      if: { properties: { purchasable: { const: false } } }
+      then: { properties: { price: { type: "null" } } }
     Price:
       type: object
       description: The recurring price of the plan's Stripe price, as Stripe reports it; no Stripe identifier is exposed

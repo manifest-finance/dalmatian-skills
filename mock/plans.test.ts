@@ -65,15 +65,35 @@ test("GET /v1/plans answers a null price when Stripe has no active price or the 
   assert.equal(r.body.plans[1].price, null);
 });
 
-test("every plan POST /upgrade accepts is listed as purchasable, and a plan that is not purchasable is refused", async () => {
+const upgrade = async (plan: string) => {
+  const res = await fetch(mock.url + "/v1/teams/acme/upgrade", {
+    method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify({ plan }),
+  });
+  const body = await res.json();
+  assertMatchesContract("POST", "/v1/teams/{team}/upgrade", res.status, body);
+  return { status: res.status, body };
+};
+
+test("POST /upgrade accepts each plan listed as purchasable and refuses each plan listed as not", async () => {
   const { plans } = (await list()).body as { plans: { plan: string; purchasable: boolean }[] };
   for (const p of plans) {
-    const res = await fetch(mock.url + "/v1/teams/acme/upgrade", {
-      method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify({ plan: p.plan }),
-    });
-    assert.equal(res.status, p.purchasable ? 201 : 422, p.plan);
-    if (p.purchasable) break;   // one attempt per team at a time: a second plan would replace the first
+    // A pending attempt for another plan is expired and replaced, so each purchasable plan gets its own 201.
+    assert.equal((await upgrade(p.plan)).status, p.purchasable ? 201 : 422, p.plan);
   }
+  assert.equal((await upgrade("enterprise")).status, 422);   // not in the listing at all
+});
+
+test("POST /upgrade answers 503 and reserves nothing for a listed plan the deployment cannot price", async () => {
+  mock.stripe.prices.delete("lookout_pro_monthly");
+  assert.equal((await list()).body.plans[1].price, null);
+  const r = await upgrade("pro");
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.body, { error: { code: "internal", message: "plan pro cannot be bought yet" } });
+  assert.deepEqual(mock.state.teams.acme.billing?.attempts ?? {}, {});
+  assert.equal(mock.stripe.sessions.size, 0);
+  mock.stripe.failPrices = true;
+  assert.equal((await upgrade("pro")).status, 503);
+  assert.deepEqual(mock.state.teams.acme.billing?.attempts ?? {}, {});
 });
 
 test("the contract refuses a listing that leaks fields or misstates a price", () => {
@@ -86,6 +106,7 @@ test("the contract refuses a listing that leaks fields or misstates a price", ()
     { plans: [{ ...ok.plans[0], price: { ...PRO_PRICE, interval: "fortnight" } }] },
     { plans: [{ ...ok.plans[0], price: { ...PRO_PRICE, price_id: "price_123" } }] },
     { plans: [{ plan: "pro", limit: 100, price: null }] },
+    { plans: [{ plan: "personal", limit: 10, purchasable: false, price: PRO_PRICE }] },
   ];
   for (const body of bad) assert.throws(() => assertMatchesContract("GET", PLANS, 200, body), /mismatch/, JSON.stringify(body));
 });

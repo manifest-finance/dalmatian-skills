@@ -109,10 +109,24 @@ test("upgrade --plan against an API without GET /v1/plans leaves the check to th
   assert.match(ctx.err(), /^error\[validation_failed\]: plan must be one of pro; to see the plans, run: lookout plans\n$/);
 });
 
-test("a failed plans read stops upgrade --plan before any checkout", async () => {
+test("a failed plans read stops upgrade --plan before any checkout, and says nothing was started", async () => {
   globalThis.fetch = async (input, init) => /\/v1\/plans$/.test(String(input)) ? Promise.reject(new TypeError("fetch failed")) : realFetch(input, init);
-  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), EXIT.unavailable);
+  const { error } = JSON.parse(ctx.out());
+  assert.equal(error.details.reason, "plans_unavailable");
+  assert.match(error.message, /^could not read the plans \(.+\), so no upgrade was started; try again shortly$/);
   nothingStarted();
+});
+
+test("a signed-out plans read keeps its own exit status, so the skills send the user to sign in", async () => {
+  ctx.mock.revokeAllTokens();
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start"), EXIT.unauthorized);
+  assert.equal(await ctx.lookout("plans"), EXIT.unauthorized);
+});
+
+test("lookout plans accepts and ignores --team and --file: the listing names no team", async () => {
+  assert.equal(await ctx.lookout("plans", "--team", "acme"), 0, ctx.err());
+  assert.match(ctx.out(), /^PLAN {6}MONITORS {2}PRICE\n/);
 });
 
 test("priceText reads the amount in the currency's smallest unit and the billing period", () => {

@@ -30,6 +30,7 @@ test("lookout-upgrade presents the plans and gets a yes to one before any checko
   assert.match(s, /Go on only after the user says yes to that plan in this conversation\. Their earlier yes to upgrading is not this yes/);
   assert.match(s, /Run `lookout upgrade --plan <plan> --start --json` with the plan the user confirmed/);
   assert.match(s, /Never run `lookout upgrade` without `--plan`/);
+  assert.match(s, /`plans_unavailable`: the CLI could not read the plans to check the one you passed, so no upgrade was started/);
   assert.doesNotMatch(s, /which buys `pro`, the only paid plan/);
 });
 

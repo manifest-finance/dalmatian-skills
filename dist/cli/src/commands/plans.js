@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api } from "../api.js";
 import { emit, printable as p } from "../output.js";
+import { TEAM_OPTS } from "../team.js";
 /**
  * The catalogue, or null when the API has no GET /v1/plans yet (an API that predates lookout-api#102 answers 404).
  * Every other failure is thrown: the caller has not started anything yet, so it is safe to stop and report it.
@@ -48,9 +49,12 @@ export function plansTable(plans, t = "") {
         : "no plan can be bought on this deployment";
     return `${table}\n\n${how}`;
 }
-/** `lookout plans`: the plans, their monitor limits and prices. Names no team, so it needs no --team. */
+/**
+ * `lookout plans`: the plans, their monitor limits and prices. The listing names no team; --team and --file are
+ * accepted and ignored, so an agent that carries its target on every command of the upgrade flow is not refused.
+ */
 export async function plans(io, args, json) {
-    parseArgs({ args, options: {}, allowPositionals: false });
+    parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
     const list = await readPlans(io);
     if (list === null) {
         throw new LookoutError("not_found", "this deployment's API does not list plans yet (GET /v1/plans answered 404); "

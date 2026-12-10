@@ -363,6 +363,13 @@ export function createBilling(o: {
         if (!stale(c)) throw inProgress(c, 2);
         recover(b, c);   // then decide again from its new state, once only
       }
+      // lookout-api looks the price up by lookup_key just before reserving; without an active price the plan cannot
+      // be bought yet, and nothing is reserved (src/billing/upgrade.ts). GET /v1/plans shows that plan's price as null.
+      let price: FakePrice | null;
+      try { price = stripe.priceFor(CATALOGUE[plan].lookup_key); } catch {
+        return { status: 503, body: { error: { code: "internal", message: "could not look up the plan's price; try again shortly" } } };
+      }
+      if (!price) return { status: 503, body: { error: { code: "internal", message: `plan ${plan} cannot be bought yet` } } };
       const r = reserve(t, b, plan, principal);
       if (r !== "blocked") reserved = r;
     }
