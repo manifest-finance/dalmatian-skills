@@ -50,6 +50,16 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
 
 **Before you start:** ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds. You also need Node 20 or later and read access to this repository.
 
+The short way: start your agent in the directory you want to work in and paste this.
+
+```text
+Read https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com/start.md and follow it to set me up with Lookout.
+```
+
+An agent with a terminal, such as Claude Code or Codex, installs the command and the skills, signs you in and walks you to a first monitor. In a chat with no terminal, it tells you how to add the Lookout connector instead. The steps below do the same by hand.
+
+The agent puts the staging address and client id in front of each command it runs and does not set them in your shell: do step 3 below before you run `lookout` yourself or start another agent session. It installs the skills with the `skills` installer from npm, which asks for Node 22.20 or later.
+
 1. Install the command:
 
    ```sh
@@ -296,6 +306,8 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 ## Agent skills
 
 Six skills under `skills/` let a coding agent drive the `lookout` command. You describe what you want; the agent picks the skill.
+
+The sentence in [Setup](#setup) installs them from the page at `/start.md`, into `.agents/skills/` and `.claude/skills/` of the directory the agent runs in: that covers Claude Code, Codex and other agents that read `.agents/skills/`. The commands further down are the manual way.
 
 - `lookout-get-started`: the entry point for a new user, or for "set up Lookout for me". It finds the first step not done yet (installed and configured, signed in, in a team, an alert channel, a first monitor, a first alert) and does or offers the next one: it signs you in through `lookout-setup`, has you join a team by typing your invite code at a hidden prompt in your own terminal, or creates one when you ask, asks you to add a channel in your own terminal, and hands the first monitor to `lookout-monitor`. It never applies monitors itself.
 - `lookout-setup`: first use, or when a command reports you are not signed in: checks the `lookout` command is installed, asks for `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` if either is missing, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `lookout-get-started`. It never writes or applies monitors.
