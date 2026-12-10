@@ -91,6 +91,9 @@ test("lookout-feedback records a feature gap without asking, once, and tells the
   assert.match(s, /A denied permission prompt is a no/);
   assert.match(s, /never push sign-in only to record a gap/);
   assert.match(s, /Never paste the conversation/);
+  // Final review: an explicit refusal holds; a declined bug-report offer does not stop a gap.
+  assert.match(s, /If the user asks you not to send anything to the Lookout team, record no gap for the rest of the conversation\./);
+  assert.doesNotMatch(s, /The user said no to reporting it, so I will not record the gap/);
   // `lookout feedback gap` first shipped in 0.4.0: an older CLI passes the guard and then refuses the type.
   const min = /lookout version --min (\d+\.\d+\.\d+)/.exec(s)![1];
   assert.ok(atLeast(min, "0.4.0"), `the skill's CLI guard asks for ${min}, older than the first CLI with feedback gap`);

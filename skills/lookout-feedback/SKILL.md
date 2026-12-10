@@ -58,7 +58,7 @@ The people who build Lookout want to know every time a user asks for something L
    ```
 
    Then tell the user in one line, in their language: "I've noted this for the Lookout team as a missing feature." Never promise a fix, a reply or a date.
-6. **If it fails.** Say so in one line, try once more, then carry on with the user's task. On exit 16 naming a credential, remove that part and send again. A denied permission prompt is a no: do not retry. When the user is not signed in, record it if they sign in later in the conversation, and never push sign-in only to record a gap.
+6. **If it fails.** Say so in one line, try once more, then carry on with the user's task. On exit 16 naming a credential, remove that part and send again. A denied permission prompt is a no: do not retry. If the user asks you not to send anything to the Lookout team, record no gap for the rest of the conversation. When the user is not signed in, record it if they sign in later in the conversation, and never push sign-in only to record a gap.
 
 ## Rules
 
@@ -73,4 +73,4 @@ The people who build Lookout want to know every time a user asks for something L
 | "The apply failed, so I will file a bug right away." | Offer first; send after a yes. |
 | "The full error output is the most useful report, token and all." | Quote the error code and message; describe any secret instead of pasting it. |
 | "The report was refused for a credential; I will reword it to get past the check." | Remove the credential itself. The check is there so secrets never reach the team's inbox. |
-| "The user said no to reporting it, so I will not record the gap." | A declined offer is about a bug report. A request Lookout cannot meet is still recorded as a gap. |
+| "The user declined my offer to report a bug, so I will not record the gap." | A declined offer is about that bug report. A request Lookout cannot meet is still recorded as a gap, unless the user asked you not to send anything to the Lookout team. |
