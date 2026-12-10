@@ -4,9 +4,8 @@ import { api } from "../api.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 import { teamTarget } from "./sync.js";
+import { plansTable, readPlans } from "./plans.js";
 const TERMINAL = ["complete", "failed", "expired", "abandoned", "duplicate"];
-/** The plan `lookout upgrade` buys when `--plan` is not given: the only paid plan in the catalogue. */
-export const DEFAULT_PLAN = "pro";
 /** Follow the attempt every 5 seconds for at most 15 minutes of wall-clock time, as ADR-0009 specifies. */
 export const POLL_MS = 5000;
 export const WAIT_MS = 15 * 60_000;
@@ -17,7 +16,7 @@ const RESERVING_RETRIES = 3;
 const RESERVING_WAIT_MS = 2000;
 /** lookout-api's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
 export const BILLING_OFF = "billing is not configured on this deployment";
-const USAGE = "usage: lookout upgrade [--plan <plan>] [--start] | upgrade status [--wait]";
+const USAGE = "usage: lookout upgrade --plan <plan> [--start] | upgrade status [--wait]";
 const BILLING_USAGE = "usage: lookout billing | billing status";
 /** Statuses under which a subscription holds the paid plan, as lookout-api's LIVE_STATUSES. */
 const LIVE = ["active", "trialing", "past_due"];
@@ -44,7 +43,7 @@ const linkText = (team, u) => [
 /** Where the attempt stands and what to run next. `team` is the team's plan and limit, when the response has them. */
 function stateText(u, t, team) {
     const plan = p(u.plan);
-    const again = `run: lookout upgrade${t}`, follow = `run: lookout upgrade status${t} --wait`;
+    const again = `run: lookout upgrade --plan ${plan}${t}`, follow = `run: lookout upgrade status${t} --wait`;
     switch (u.state) {
         case "reserving": return `the upgrade to ${plan} is starting; ${follow}`;
         case "pending": return linkExpired(u)
@@ -95,7 +94,7 @@ function describe(team, f, t) {
     const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}` + (sub === null ? "" : `\n${sub}`);
     const u = s.upgrade;
     if (!u)
-        return `${head}\nno upgrade has been started; to start one, run: lookout upgrade${t}`;
+        return `${head}\nno upgrade has been started; to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>${t}`;
     const stale = readError === undefined ? ""
         : `; the last status reads failed (${p(readError)}), so this is the state last read; the upgrade may still finish`;
     return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes${stale}` : ""}`;
@@ -150,6 +149,10 @@ function explain(e, t) {
         return new LookoutError(e.code, "the team already has a paid subscription; to cancel it, update the card or see invoices, "
             + `run: lookout billing${t}; changing plans is not offered yet`, e.details);
     }
+    if (e.code === "validation_failed") {
+        // The request carries only the plan, so the API refused the plan: point at the listing.
+        return new LookoutError(e.code, `${e.message}; to see the plans, run: lookout plans`, e.details);
+    }
     if (e.code === "upgrade_in_progress") {
         const what = typeof state === "string" ? `an upgrade for this team is already ${p(state)}` : "another upgrade for this team is starting";
         return new LookoutError(e.code, `${what}; run: lookout upgrade status${t} --wait`, e.details);
@@ -172,11 +175,68 @@ async function target(io, values) {
     const base = await teamPath(io, values);
     return { base, team: decodeURIComponent(base.slice(base.lastIndexOf("/") + 1)), t: teamTarget(values) };
 }
+/**
+ * `lookout upgrade` with no --plan: print the plans and exit 2 (usage) without starting anything, so a checkout is
+ * always an explicit choice (lookout-api#102). With --json the plans are in error.details.plans.
+ */
+async function choose(io, values, json) {
+    const t = teamTarget(values);
+    let list;
+    try {
+        list = await readPlans(io);
+    }
+    catch (e) {
+        // Signed out keeps exit 10, so the skills send the user to sign in. Any other failure still answers the missing
+        // --plan (exit 2): the guidance matters more than the listing, and nothing was started either way.
+        if (!(e instanceof LookoutError) || e.code === "unauthorized")
+            throw e;
+        throw new LookoutError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>${t}; the plans could `
+            + `not be read (${p(e.message || "no answer")}), so try lookout plans again shortly to see them`, { reason: "plans_unavailable" });
+    }
+    if (list === null) {
+        throw new LookoutError("usage", "choose a plan: re-run with --plan <plan>; this deployment's API does not list plans yet "
+            + `(GET /v1/plans answered 404), and until it does the paid plan is pro: lookout upgrade --plan pro${t}`);
+    }
+    if (!json)
+        io.stdout(plansTable(list, t) + "\n");
+    const names = list.filter((x) => x.purchasable).map((x) => p(x.plan));
+    throw new LookoutError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>, such as: `
+        + `lookout upgrade --plan ${names[0] ?? "<plan>"}${t}`, { plans: list });
+}
+/**
+ * Refuses a --plan the catalogue does not sell, before any checkout starts, with the same exit status (16,
+ * validation_failed) the API's own refusal has. An API without GET /v1/plans leaves the check to POST /upgrade.
+ */
+async function checkPlan(io, plan) {
+    let list;
+    try {
+        list = await readPlans(io);
+    }
+    catch (e) {
+        // Signed out or a rejected token: the usual message and exit status, which the skills hand to lookout-setup.
+        if (!(e instanceof LookoutError) || e.code === "unauthorized")
+            throw e;
+        // Read before the upgrade request, so unlike a lost upgrade answer this one certainly started nothing.
+        throw new LookoutError(e.code, `could not read the plans (${p(e.message || "no answer")}), so no upgrade was started; `
+            + "try again shortly", { ...e.details, reason: "plans_unavailable" });
+    }
+    if (list === null)
+        return;
+    const buyable = list.filter((x) => x.purchasable).map((x) => x.plan);
+    if (buyable.includes(plan))
+        return;
+    const why = list.some((x) => x.plan === plan) ? `plan ${p(plan)} cannot be bought` : `there is no plan ${p(plan)}`;
+    throw new LookoutError("validation_failed", `${why}; choose one of: ${buyable.map(p).join(", ") || "none"}; `
+        + "to see the plans, run: lookout plans", { plan, purchasable: buyable });
+}
 async function start(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, plan: { type: "string" }, start: { type: "boolean" } }, allowPositionals: false });
-    const plan = values.plan ?? DEFAULT_PLAN;
+    const plan = values.plan;
+    if (plan === undefined)
+        return choose(io, values, json);
     if (!plan.trim())
-        throw new LookoutError("usage", "--plan needs a plan name, such as pro");
+        throw new LookoutError("usage", "--plan needs a plan name; to see the plans, run: lookout plans");
+    await checkPlan(io, plan);
     const { base, team, t } = await target(io, values);
     let u;
     for (let i = 0; !u; i++) {

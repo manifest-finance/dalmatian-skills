@@ -191,7 +191,7 @@ test("re-planning a shared file after another session changed it shows a differe
 test("over the limit: plan says it does not fit and apply is quota_exceeded", async () => {
   server().limit = 1; write(ctx, FILE(0, M("A"), M("B")));
   assert.equal(await ctx.lookout("plan"), 0);
-  assert.match(ctx.out(), /monitors: 0 -> 2 of 1/); assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, run: lookout upgrade\n$/);
+  assert.match(ctx.out(), /monitors: 0 -> 2 of 1/); assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, see the plans with lookout plans, then run: lookout upgrade --plan <plan>\n$/);
   assert.equal(await ctx.lookout("apply"), EXIT.quota_exceeded);
 });
 

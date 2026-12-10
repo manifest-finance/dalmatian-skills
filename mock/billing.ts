@@ -14,6 +14,18 @@ const isTerminal = (s: UpgradeState) => !NON_TERMINAL.includes(s);
 export const CATALOGUE: Record<string, { limit: number | null; lookup_key: string }> = {
   pro: { limit: 100, lookup_key: "lookout_pro_monthly" },
 };
+/** Every plan GET /v1/plans lists, in lookout-api's PLANS order: `personal` (nobody buys it) and then the paid plans. */
+export const PLAN_ORDER = ["personal", ...Object.keys(CATALOGUE)];
+export const PERSONAL_LIMIT = 10;
+
+/** A Stripe Price's recurring amount, as GET /v1/prices?lookup_keys[] returns it (the fields the listing shows). */
+export interface FakePrice {
+  /** null for a price with no flat amount, such as a tiered price (Stripe then sets unit_amount_decimal or tiers). */
+  unit_amount: number | null;
+  currency: string;
+  /** null for a one-time price. */
+  recurring: { interval: "day" | "week" | "month" | "year"; interval_count: number } | null;
+}
 
 /** The ADR's subscribed webhook events; any other type is answered 200 and changes nothing. */
 const SUBSCRIBED_EVENTS = new Set([
@@ -71,6 +83,18 @@ export class FakeStripe {
    * exactly one exists; with none or several it answers 500 and never falls back to the account's default.
    */
   portalConfigurations = 1;
+  /**
+   * Active prices by lookup_key. The amounts are sandbox placeholders, as on staging: pricing is a production-only
+   * decision (lookout-api ADR-0009). Delete one to model a plan with no active price.
+   */
+  prices = new Map<string, FakePrice>([["lookout_pro_monthly", { unit_amount: 2900, currency: "usd", recurring: { interval: "month", interval_count: 1 } }]]);
+  /** True makes every price lookup fail, as a Stripe outage would. */
+  failPrices = false;
+  /** GET /v1/prices?lookup_keys[]=key&active=true: the price, or null when none is active. Throws when Stripe fails. */
+  priceFor(lookupKey: string): FakePrice | null {
+    if (this.failPrices) throw new Error("stripe: price lookup failed");
+    return this.prices.get(lookupKey) ?? null;
+  }
   /** Runs after a session is created and before the route stores the response: the early-webhook window. */
   onCreate: ((s: FakeSession) => void) | null = null;
 
@@ -78,6 +102,10 @@ export class FakeStripe {
   createSession(key: string, params: Omit<FakeSession, "id" | "status" | "payment_status" | "subscription">): FakeSession {
     const failure = this.createFailures.shift();
     if (failure === "fail") throw new Error("stripe: create failed");
+    // lookout-api creates the session in mode=subscription with the plan's price as the only line item, and Stripe
+    // refuses that mode without a recurring price (an invalid_request_error, which is not retried). No session exists.
+    const price = Object.hasOwn(CATALOGUE, params.plan) ? this.prices.get(CATALOGUE[params.plan].lookup_key) : undefined;
+    if (price && !price.recurring) throw new Error("stripe: mode subscription needs at least one recurring price");
     let s = [...this.sessions.values()].find((x) => x.metadata.attempt_id === key);
     if (!s) {
       s = { ...params, id: "cs_test_" + randomBytes(12).toString("hex"), status: "open", payment_status: "unpaid", subscription: null };
@@ -345,6 +373,13 @@ export function createBilling(o: {
         if (!stale(c)) throw inProgress(c, 2);
         recover(b, c);   // then decide again from its new state, once only
       }
+      // lookout-api looks the price up by lookup_key just before reserving; without an active price the plan cannot
+      // be bought yet, and nothing is reserved (src/billing/upgrade.ts). GET /v1/plans shows that plan's price as null.
+      let price: FakePrice | null;
+      try { price = stripe.priceFor(CATALOGUE[plan].lookup_key); } catch {
+        return { status: 503, body: { error: { code: "internal", message: "could not look up the plan's price; try again shortly" } } };
+      }
+      if (!price) return { status: 503, body: { error: { code: "internal", message: `plan ${plan} cannot be bought yet` } } };
       const r = reserve(t, b, plan, principal);
       if (r !== "blocked") reserved = r;
     }
@@ -411,5 +446,25 @@ export function createBilling(o: {
     return { status: 200 };
   }
 
-  return { start, status, portal, webhook };
+  /**
+   * GET /v1/plans: the catalogue with each paid plan's price read from Stripe by its lookup_key. A price that cannot be
+   * read (billing off, no active price, a failed call) is null; the listing itself never fails for it.
+   */
+  function plans(): { status: number; body: unknown } {
+    const priceOf = (lookupKey: string) => {
+      if (!enabled()) return null;
+      let p: FakePrice | null;
+      try { p = stripe.priceFor(lookupKey); } catch { return null; }
+      // An active price the listing cannot state as a flat recurring amount is shown as null. A recurring one with no
+      // flat amount (tiered, metered) still checks out, since the upgrade route reads only its id; a one-time price
+      // does not, because Stripe refuses it in subscription-mode Checkout (createSession above).
+      if (!p || p.unit_amount === null || !p.recurring) return null;
+      return { amount: p.unit_amount, currency: p.currency, interval: p.recurring.interval, interval_count: p.recurring.interval_count };
+    };
+    return { status: 200, body: { plans: PLAN_ORDER.map((id) => Object.hasOwn(CATALOGUE, id)
+      ? { plan: id, limit: CATALOGUE[id].limit, purchasable: true, price: priceOf(CATALOGUE[id].lookup_key) }
+      : { plan: id, limit: PERSONAL_LIMIT, purchasable: false, price: null }) } };
+  }
+
+  return { start, status, portal, webhook, plans };
 }

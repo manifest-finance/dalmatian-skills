@@ -564,6 +564,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
   let billingOn = opts.billing ?? true;
   const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam, enabled: () => billingOn });
+  route("GET", "/v1/plans", true, () => billing.plans());
   route("POST", "/v1/teams/{team}/upgrade", true, (c) => billing.start(teamParam(c), c.body, c.email!));
   route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
   route("POST", "/v1/teams/{team}/billing-portal", true, (c) => {

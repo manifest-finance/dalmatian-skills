@@ -23,6 +23,17 @@ test("lookout-upgrade separates billing being off from an unknown outcome, and n
   assert.match(s, /`processing` means Stripe has not yet confirmed the upgrade, not that it was paid/);
 });
 
+test("lookout-upgrade presents the plans and gets a yes to one before any checkout (lookout-api#102)", () => {
+  const s = skill("lookout-upgrade");
+  assert.match(s, /Run `lookout plans --json`\. Show the user every plan whose `purchasable` is `true`/);
+  assert.match(s, /a `null` price means this deployment cannot price the plan yet: say "price not available", never guess one/);
+  assert.match(s, /Go on only after the user says yes to that plan in this conversation\. Their earlier yes to upgrading is not this yes/);
+  assert.match(s, /Run `lookout upgrade --plan <plan> --start --json` with the plan the user confirmed/);
+  assert.match(s, /Never run `lookout upgrade` without `--plan`/);
+  assert.match(s, /`plans_unavailable`: the CLI could not read the plans to check the one you passed, so no upgrade was started/);
+  assert.doesNotMatch(s, /which buys `pro`, the only paid plan/);
+});
+
 test("lookout-upgrade never shows a pending link past its deadline", () => {
   assert.match(skill("lookout-upgrade"), /If `link_expired` is `true`[^\n]*never show that link/);
 });
@@ -37,7 +48,7 @@ test("lookout-upgrade answers billing questions without starting an upgrade, and
   assert.doesNotMatch(s, /Billing is off on staging/);
   // Review 6252783163: the billing-question path reports the subscription, an omitted field is not "no subscription",
   // a 500 is not claimed to be setup alone, and a team token's next step works while LOOKOUT_TOKEN is set.
-  assert.match(s, /\*\*Billing questions, not an upgrade\.\*\*[^\n]*report the team, its `plan` and `limit` and its `subscription` as step 7 says/);
+  assert.match(s, /\*\*Billing questions, not an upgrade\.\*\*[^\n]*report the team, its `plan` and `limit` and its `subscription` as step 8 says/);
   assert.match(s, /no `subscription` key at all means this deployment's API predates the field[^\n]*never that the team has no subscription/);
   assert.match(s, /the same answer when the deployment's portal is not set up and when a call to Stripe failed, so do not say which/);
   assert.doesNotMatch(s, /the portal is not set up on this deployment; say so and stop/);
