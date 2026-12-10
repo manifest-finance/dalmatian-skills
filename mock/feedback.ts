@@ -80,7 +80,7 @@ export function submitFeedback(list: MockFeedback[], body: unknown, submittedBy:
   const f = parseFeedback(body);
   const day = new Date(now).toISOString().slice(0, 10);
   if (f.type !== "gap" && list.filter((x) => x.type !== "gap" && x.created_at.startsWith(day)).length >= MAX_FEEDBACK_PER_DAY) {
-    throw new ApiError("quota_exceeded", `a team can send at most ${MAX_FEEDBACK_PER_DAY} submissions per UTC day; try again tomorrow`, { limit: MAX_FEEDBACK_PER_DAY });
+    throw new ApiError("quota_exceeded", `a team can send at most ${MAX_FEEDBACK_PER_DAY} feedback, bug and feature submissions per UTC day; try again tomorrow`, { limit: MAX_FEEDBACK_PER_DAY });
   }
   const rec: MockFeedback = { id: randomBytes(16).toString("hex"), ...f, submitted_by: submittedBy, created_at: new Date(now).toISOString() };
   list.push(rec);
