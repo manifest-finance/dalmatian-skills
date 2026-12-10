@@ -1,9 +1,11 @@
 // POST /v1/teams/{team}/feedback (lookout-api ADR-0014): body checks, the credential scan and the daily limit,
-// as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes).
+// as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes). A gap
+// (something a person asked for that Lookout cannot do, recorded by their agent) is never refused for volume and
+// does not count toward the daily limit.
 import { randomBytes } from "node:crypto";
 import { ApiError } from "./errors.js";
 
-export const FEEDBACK_TYPES = ["feedback", "bug", "feature"] as const;
+export const FEEDBACK_TYPES = ["feedback", "bug", "feature", "gap"] as const;
 export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
 export const MAX_FEEDBACK_PER_DAY = 20;
 export const MAX_MESSAGE_LENGTH = 4000;
@@ -73,11 +75,11 @@ export function parseFeedback(body: unknown): Pick<MockFeedback, "type" | "messa
   return { type: type as FeedbackType, message, context: ctx };
 }
 
-/** Stores a submission on the team, refusing the one past the team's daily limit (UTC days). */
+/** Stores a submission on the team, refusing the one past the team's daily limit (UTC days); gaps have no limit. */
 export function submitFeedback(list: MockFeedback[], body: unknown, submittedBy: string, now: number) {
   const f = parseFeedback(body);
   const day = new Date(now).toISOString().slice(0, 10);
-  if (list.filter((x) => x.created_at.startsWith(day)).length >= MAX_FEEDBACK_PER_DAY) {
+  if (f.type !== "gap" && list.filter((x) => x.type !== "gap" && x.created_at.startsWith(day)).length >= MAX_FEEDBACK_PER_DAY) {
     throw new ApiError("quota_exceeded", `a team can send at most ${MAX_FEEDBACK_PER_DAY} submissions per UTC day; try again tomorrow`, { limit: MAX_FEEDBACK_PER_DAY });
   }
   const rec: MockFeedback = { id: randomBytes(16).toString("hex"), ...f, submitted_by: submittedBy, created_at: new Date(now).toISOString() };

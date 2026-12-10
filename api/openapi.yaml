@@ -915,14 +915,17 @@ paths:
       - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
-        Sends feedback, a bug report or a feature request to the people who build Lookout. Any member may send it,
-        team tokens included, so an agent can report a problem it or its user hit. A 201 means the submission is
+        Sends feedback, a bug report or a feature request to the people who build Lookout, or records a gap:
+        something a person asked for that Lookout cannot do, sent by their agent without a confirmation. Any member
+        may send it, team tokens included, so an agent can report a problem it or its user hit. A 201 means the submission is
         recorded; delivery to the Lookout team is best effort, and a submission that could not be delivered stays
         recorded for the team to read later. No reply comes back through the API. Never include secrets: a message or
         context that contains a recognisable credential (a team token, a webhook URL, a private key block, a
         cloud, payment or code-host API key, a bearer token or JWT, an RPC URL with its key) is refused with
         validation_failed and is not stored. Transaction hashes and contract addresses are fine. A team may send
-        at most 20 submissions per UTC day.
+        at most 20 feedback, bug and feature submissions per UTC day. A gap is never refused for volume, does not
+        count toward that limit and is kept indefinitely; the Lookout team is emailed about the first 50 gaps of a
+        team's UTC day, and later ones are stored only.
       requestBody:
         required: true
         content:
@@ -940,7 +943,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: quota_exceeded, carrying limit. The team has sent its 20 submissions for the current UTC day.
+          description: >-
+            quota_exceeded, carrying limit. The team has sent its 20 feedback, bug and feature submissions for the
+            current UTC day. Never answered for a gap.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1170,7 +1175,7 @@ components:
       required: [type, message]
       additionalProperties: false
       properties:
-        type: { enum: [feedback, bug, feature], description: "bug: something broke; feature: something missing; feedback: anything else" }
+        type: { enum: [feedback, bug, feature, gap], description: "bug: something broke; feature: something missing, written and sent by the person; feedback: anything else; gap: something the person asked for that Lookout cannot do, recorded by their agent without a confirmation" }
         message: { type: string, minLength: 1, maxLength: 4000, pattern: "^(?=[\\s\\S]*\\S)[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]+$", description: "What happened or what is wanted, in plain words; line breaks and tabs allowed, other control characters not, and not only whitespace. Never a secret." }
         context:
           type: object
@@ -1186,7 +1191,7 @@ components:
       additionalProperties: false
       properties:
         id: { type: string, description: Reference for the submission }
-        type: { enum: [feedback, bug, feature] }
+        type: { enum: [feedback, bug, feature, gap] }
         created_at: { type: string, description: "ISO 8601 UTC" }
     TokenCreate:
       type: object
