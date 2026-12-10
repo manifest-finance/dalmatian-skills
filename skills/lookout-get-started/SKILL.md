@@ -9,6 +9,10 @@ This is the entry point for a new user. It finds the first gate that is not pass
 
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-get-started` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-get-started lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
+<!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
+**CLI version.** These instructions assume `lookout` 0.2.0 or later. Before any other `lookout` command, run `lookout version --min 0.2.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+<!-- /cli-version-guard -->
+
 The gates, in order:
 
 1. the `lookout` command is installed and configured;
@@ -24,7 +28,7 @@ Monitors go live when applied and nobody at Manifest reviews them first. This sk
 
 Run the checks in order and stop at the first gate that fails. When the user has done what that gate needs, start again from step 1: later gates depend on earlier ones.
 
-1. **Command and configuration.** Run `lookout --help`. If `lookout` is not found, give the user the install command and stop until they say it is installed:
+1. **Command and configuration.** Run the CLI version check above. If `lookout` is not found or is too old, give the user the install command and stop until they say it is installed:
 
    ```sh
    npm install -g github:manifest-finance/lookout-skills
