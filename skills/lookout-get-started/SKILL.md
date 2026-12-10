@@ -38,7 +38,7 @@ Run the checks in order and stop at the first gate that fails. When the user has
 
 2. **Signed in.** Run `lookout whoami --json`.
    - Exit 0: go to step 3 with its result.
-   - Exit 2 with a message naming `LOOKOUT_API_URL`: `lookout` uses the staging API by default, so this means `LOOKOUT_API_URL` is set to a URL the CLI refuses. Show the user the message and ask for a corrected URL, or whether to unset it and use the default. Never guess one.
+   - Exit 2 with a message naming `LOOKOUT_API_URL` (a refused URL, or `LOOKOUT_TOKEN` set without one): follow step 2 of the `lookout-setup` skill, which handles both, then come back here with the environment it agreed with the user.
    - Exit 10: follow steps 2 to 4 of the `lookout-setup` skill to sign in, then come back here. If it exits 10 with a message naming `LOOKOUT_TOKEN`, the token in the environment was rejected: tell the user to replace or unset it; signing in does not replace it.
    - If sign-in itself is refused, for example the sign-in page does not accept the user's email, or `lookout login --wait` reports the login was denied when the user did not deny it: sign-in is limited to people the Lookout operators have added. Tell the user to ask whoever runs their Lookout deployment to add their email address, and to use that same address when signing in. Stop until they say it is done.
    - Exit 19 (`unavailable`): the API could not be reached. Say so, show the `LOOKOUT_API_URL` in use (it is not secret), or say the default staging API is in use when it is unset, and offer to try again; check that it is the API the user meant.
@@ -98,7 +98,8 @@ Every error has a next step. Use this table; do not stop on a bare error.
 
 | Exit | Meaning here | Next step |
 | --- | --- | --- |
-| 2, naming `LOOKOUT_API_URL` or `LOOKOUT_CLIENT_ID` | A refused API URL, or an API that names no client id | Ask the user for the value; never guess one |
+| 2, naming `LOOKOUT_API_URL` | A refused API URL, or `LOOKOUT_TOKEN` set without one | Step 2: the `lookout-setup` skill's step 2 handles it |
+| 2, naming `LOOKOUT_CLIENT_ID` | An API that names no client id | Ask the user for the value; never guess one |
 | 2, `you are in no team yet` | Gate 3 | Step 3: join with an invite code, or create a team |
 | 2, `choose a team with --team` | Several teams | Ask which one; pass its `--team` |
 | 10 | Not signed in, or the session ended | Step 2 |
