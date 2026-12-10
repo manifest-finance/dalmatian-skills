@@ -34,12 +34,16 @@ test("GET /v1/plans needs a bearer the API accepts", async () => {
 });
 
 test("GET /v1/plans is the same for a person in no team and for a team token: it carries no team data", async () => {
-  const issued = await fetch(mock.url + "/v1/teams/acme/tokens", {
+  const res = await fetch(mock.url + "/v1/teams/acme/tokens", {
     method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify({ name: "ci" }),
-  }).then((r) => r.json() as Promise<{ token: string }>);
+  });
+  assert.equal(res.status, 201);
+  const issued = await res.json() as { token: unknown };
+  // list() falls back to the person's token for a missing value, so the team token must be real for this to test anything.
+  assert.ok(typeof issued.token === "string" && issued.token.startsWith("lkt_"), "a team token was issued");
   const person = await list();
   const noTeam = await list("new-token");   // new@example.com belongs to no team in the seed state
-  const teamToken = await list(issued.token);
+  const teamToken = await list(issued.token as string);
   assert.equal(noTeam.status, 200);
   assert.equal(teamToken.status, 200);
   assert.deepEqual(noTeam.body, person.body);
@@ -81,6 +85,20 @@ test("POST /upgrade accepts each plan listed as purchasable and refuses each pla
     assert.equal((await upgrade(p.plan)).status, p.purchasable ? 201 : 422, p.plan);
   }
   assert.equal((await upgrade("enterprise")).status, 422);   // not in the listing at all
+});
+
+test("GET /v1/plans answers a null price for an active price that is not a flat recurring amount, and checkout still starts", async () => {
+  for (const unsupported of [
+    { unit_amount: null, currency: "usd", recurring: { interval: "month" as const, interval_count: 1 } },   // tiered or decimal-only
+    { unit_amount: 2900, currency: "usd", recurring: null },                                                 // one-time
+  ]) {
+    mock.stripe.prices.set("lookout_pro_monthly", unsupported);
+    const r = await list();
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.plans[1], { plan: "pro", limit: 100, purchasable: true, price: null });
+  }
+  // An active price exists, so the upgrade route can start a checkout even though the listing cannot price it.
+  assert.equal((await upgrade("pro")).status, 201);
 });
 
 test("POST /upgrade answers 503 and reserves nothing for a listed plan the deployment cannot price", async () => {

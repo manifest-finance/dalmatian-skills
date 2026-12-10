@@ -85,6 +85,23 @@ test("bare lookout upgrade against an API without GET /v1/plans still starts not
   nothingStarted();
 });
 
+test("bare lookout upgrade keeps exit 2 and the --plan guidance when the plans cannot be read", async () => {
+  globalThis.fetch = async (input, init) => /\/v1\/plans$/.test(String(input)) ? Promise.reject(new TypeError("fetch failed")) : realFetch(input, init);
+  assert.equal(await ctx.lookout("upgrade", "--json"), EXIT.usage);
+  const { error } = JSON.parse(ctx.out());
+  assert.equal(error.code, "usage");
+  assert.equal(error.details.reason, "plans_unavailable");
+  assert.match(error.message, /^choose a plan: no upgrade was started; re-run with --plan <plan>; the plans could not be read \(.+\)/);
+  assert.equal(await ctx.lookout("upgrade", "--team", "acme"), EXIT.usage);
+  assert.match(ctx.err(), /re-run with --plan <plan> --team acme; the plans could not be read/);
+  nothingStarted();
+});
+
+test("bare lookout upgrade while signed out exits 10, so the skills send the user to sign in", async () => {
+  ctx.mock.revokeAllTokens();
+  assert.equal(await ctx.lookout("upgrade"), EXIT.unauthorized);
+});
+
 test("upgrade --plan with a typo exits 16 before any checkout, naming the plans that can be bought", async () => {
   assert.equal(await ctx.lookout("upgrade", "--plan", "proo", "--start"), EXIT.validation_failed);
   assert.equal(ctx.err(), "error[validation_failed]: there is no plan proo; choose one of: pro; to see the plans, run: lookout plans\n");

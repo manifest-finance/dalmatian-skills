@@ -32,7 +32,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
    - 20 (`already_subscribed`): the team already pays. Say so. Changing plans is not offered yet; to cancel, update the card or see invoices, go to step 8.
    - 21 (`upgrade_in_progress`): an upgrade is already under way; go to step 6. Do not say it was paid: its state says only that it is not finished.
    - 16 (`validation_failed`): the plan is not one that can be bought, such as a typo; nothing was started. Report the message and go back to step 3 with the table; start only after a new yes.
-   - 2 (`usage`) without naming `LOOKOUT_API_URL`: the command had no `--plan`, so nothing was started. Go back to step 3.
+   - 2 (`usage`) without naming `LOOKOUT_API_URL`: the command had no `--plan`, so nothing was started, even when `error.details.reason` is `plans_unavailable`. Go back to step 3.
 5. **Show the link and wait.** The user must see the link in the last message of your turn; never wait in the foreground. You may try to open it in the user's browser (`open` on macOS, `xdg-open` on Linux) and ignore a failure. Then:
    - If you can start a command in the background and are told when it ends, start `lookout upgrade status --wait --json` that way and end your turn with the message below, adding that you will carry on by yourself once they have paid. When you are told it ended, go to step 7 with its result.
    - Otherwise end your turn with the message below and ask the user to reply once they have paid; then run `lookout upgrade status --wait --json` and go to step 7.
@@ -58,7 +58,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 - Never ask for, read or type card details, and never fill in the payment page.
 - Never say the team is upgraded until `lookout upgrade status` reports `complete`.
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
-- Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation.
+- Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation. The one exception is a deployment whose `lookout plans` exits 11 (`not_found`) because its API does not list plans yet: there, the plan is the one that message names, you tell the user its price is not available here, and you still need a fresh yes to that plan by name before starting.
 - The checkout and billing links belong to the user: show them only in your reply to the user, never in a file, commit or another service.
 - When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
 

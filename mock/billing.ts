@@ -19,7 +19,13 @@ export const PLAN_ORDER = ["personal", ...Object.keys(CATALOGUE)];
 export const PERSONAL_LIMIT = 10;
 
 /** A Stripe Price's recurring amount, as GET /v1/prices?lookup_keys[] returns it (the fields the listing shows). */
-export interface FakePrice { unit_amount: number; currency: string; interval: "day" | "week" | "month" | "year"; interval_count: number }
+export interface FakePrice {
+  /** null for a price with no flat amount, such as a tiered price (Stripe then sets unit_amount_decimal or tiers). */
+  unit_amount: number | null;
+  currency: string;
+  /** null for a one-time price. */
+  recurring: { interval: "day" | "week" | "month" | "year"; interval_count: number } | null;
+}
 
 /** The ADR's subscribed webhook events; any other type is answered 200 and changes nothing. */
 const SUBSCRIBED_EVENTS = new Set([
@@ -81,7 +87,7 @@ export class FakeStripe {
    * Active prices by lookup_key. The amounts are sandbox placeholders, as on staging: pricing is a production-only
    * decision (lookout-api ADR-0009). Delete one to model a plan with no active price.
    */
-  prices = new Map<string, FakePrice>([["lookout_pro_monthly", { unit_amount: 2900, currency: "usd", interval: "month", interval_count: 1 }]]);
+  prices = new Map<string, FakePrice>([["lookout_pro_monthly", { unit_amount: 2900, currency: "usd", recurring: { interval: "month", interval_count: 1 } }]]);
   /** True makes every price lookup fail, as a Stripe outage would. */
   failPrices = false;
   /** GET /v1/prices?lookup_keys[]=key&active=true: the price, or null when none is active. Throws when Stripe fails. */
@@ -445,7 +451,10 @@ export function createBilling(o: {
       if (!enabled()) return null;
       let p: FakePrice | null;
       try { p = stripe.priceFor(lookupKey); } catch { return null; }
-      return p && { amount: p.unit_amount, currency: p.currency, interval: p.interval, interval_count: p.interval_count };
+      // An active price the listing cannot state as a flat recurring amount is shown as null. Checkout still works
+      // with it: the upgrade route needs only the price to exist (lookout-api reads its id, not its amount).
+      if (!p || p.unit_amount === null || !p.recurring) return null;
+      return { amount: p.unit_amount, currency: p.currency, interval: p.recurring.interval, interval_count: p.recurring.interval_count };
     };
     return { status: 200, body: { plans: PLAN_ORDER.map((id) => Object.hasOwn(CATALOGUE, id)
       ? { plan: id, limit: CATALOGUE[id].limit, purchasable: true, price: priceOf(CATALOGUE[id].lookup_key) }

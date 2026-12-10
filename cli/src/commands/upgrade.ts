@@ -201,7 +201,17 @@ async function target(io: Io, values: { team?: string; file?: string }): Promise
  */
 async function choose(io: Io, values: { team?: string; file?: string }, json: boolean): Promise<never> {
   const t = teamTarget(values);
-  const list = await readPlans(io);
+  let list: Awaited<ReturnType<typeof readPlans>>;
+  try {
+    list = await readPlans(io);
+  } catch (e) {
+    // Signed out keeps exit 10, so the skills send the user to sign in. Any other failure still answers the missing
+    // --plan (exit 2): the guidance matters more than the listing, and nothing was started either way.
+    if (!(e instanceof LookoutError) || e.code === "unauthorized") throw e;
+    throw new LookoutError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>${t}; the plans could `
+      + `not be read (${p(e.message || "no answer")}), so try lookout plans again shortly to see them`,
+      { reason: "plans_unavailable" });
+  }
   if (list === null) {
     throw new LookoutError("usage", "choose a plan: re-run with --plan <plan>; this deployment's API does not list plans yet "
       + `(GET /v1/plans answered 404), and until it does the paid plan is pro: lookout upgrade --plan pro${t}`);
