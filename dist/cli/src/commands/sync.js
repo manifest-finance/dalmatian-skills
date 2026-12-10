@@ -114,7 +114,7 @@ export async function plan(io, args, json) {
         if (!r.changes.length)
             return "nothing to apply";
         if (!r.fits)
-            return `does not fit the team's monitor limit; to raise the limit, run: lookout upgrade${target}`;
+            return `does not fit the team's monitor limit; to raise the limit, see the plans with lookout plans, then run: lookout upgrade --plan <plan>${target}`;
         const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
         return `ready; run: lookout apply${target}${prune}`;
     };

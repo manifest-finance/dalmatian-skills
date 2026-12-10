@@ -31,6 +31,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  # The plan catalogue (lookout-api#102), so a person or agent can choose a plan before POST /upgrade starts a checkout.
+  /v1/plans:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
+    get:
+      description: >-
+        Every plan in the catalogue (lookout-api src/domain/plans.ts): its id, its monitor limit, whether it can be
+        bought with POST /v1/teams/{team}/upgrade, and the price of a plan that can. The same for every caller: it
+        names no team and shows no subscription, customer or Stripe identifier. Any bearer the API accepts may read
+        it, a person in no team and a team token included. The price is read from the Stripe price the plan's
+        lookup_key names; when the deployment cannot read it (no Stripe configuration, no active price for the plan,
+        or a failed Stripe call) the plan is still listed with a null price, and this route never fails for that
+        reason. A null price does not make the plan unpurchasable in the listing, but POST /upgrade answers 503
+        until the deployment can price it.
+      responses:
+        "200":
+          description: The catalogue, in the order lookout-api lists it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plans" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams:
     parameters:
       - $ref: "#/components/parameters/lookoutClient"
@@ -785,7 +812,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UpgradeConflict" }
         "422":
-          description: validation_failed; plan is not a paid plan in the catalogue, or the body is malformed
+          description: validation_failed; plan is not a purchasable plan in GET /v1/plans, or the body is malformed
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -999,12 +1026,51 @@ components:
       description: "The agent skill that ran the command, from the CLI's `LOOKOUT_SKILL` environment variable: `lookout-monitor`. Absent when a person runs the CLI directly."
       schema: { type: string, maxLength: 64, examples: ["lookout-monitor"] }
   schemas:
+    Plans:
+      type: object
+      required: [plans]
+      additionalProperties: false
+      properties:
+        plans: { type: array, items: { $ref: "#/components/schemas/CataloguePlan" } }
+    CataloguePlan:
+      type: object
+      required: [plan, limit, purchasable, price]
+      additionalProperties: false
+      properties:
+        plan:
+          type: string
+          pattern: "^[a-z][a-z0-9_-]{0,31}$"
+          description: "The plan id: the value of UpgradeRequest.plan, UpgradeStatus.plan and Subscription.plan, such as pro"
+        limit: { type: [integer, "null"], minimum: 0, description: "Monitors the plan admits; null is unlimited" }
+        purchasable:
+          type: boolean
+          description: >-
+            Whether POST /upgrade accepts this plan. false for a plan nobody can buy, such as personal, the plan a
+            person's team starts on.
+        price:
+          description: The price of a purchasable plan; always null for a plan that is not purchasable
+          oneOf:
+            - $ref: "#/components/schemas/Price"
+            - type: "null"
+    Price:
+      type: object
+      description: The recurring price of the plan's Stripe price, as Stripe reports it; no Stripe identifier is exposed
+      required: [amount, currency, interval, interval_count]
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          minimum: 0
+          description: "In the currency's smallest unit, as Stripe's unit_amount: 2900 with currency usd is 29.00 USD"
+        currency: { type: string, pattern: "^[a-z]{3}$", description: "ISO 4217 code in lower case, as Stripe reports it, such as usd" }
+        interval: { enum: [day, week, month, year], description: "The billing period's unit" }
+        interval_count: { type: integer, minimum: 1, description: "Periods per billing cycle: 1 with month is monthly" }
     UpgradeRequest:
       type: object
       required: [plan]
       additionalProperties: false
       properties:
-        plan: { type: string, minLength: 1, description: "A paid plan id from the catalogue, such as pro" }
+        plan: { type: string, minLength: 1, description: "A plan GET /v1/plans lists as purchasable, such as pro" }
     UpgradeState:
       description: >-
         reserving: the attempt is recorded and its Checkout Session may or may not exist. pending: the session is

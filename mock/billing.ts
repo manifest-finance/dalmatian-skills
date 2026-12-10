@@ -14,6 +14,12 @@ const isTerminal = (s: UpgradeState) => !NON_TERMINAL.includes(s);
 export const CATALOGUE: Record<string, { limit: number | null; lookup_key: string }> = {
   pro: { limit: 100, lookup_key: "lookout_pro_monthly" },
 };
+/** Every plan GET /v1/plans lists, in lookout-api's PLANS order: `personal` (nobody buys it) and then the paid plans. */
+export const PLAN_ORDER = ["personal", ...Object.keys(CATALOGUE)];
+export const PERSONAL_LIMIT = 10;
+
+/** A Stripe Price's recurring amount, as GET /v1/prices?lookup_keys[] returns it (the fields the listing shows). */
+export interface FakePrice { unit_amount: number; currency: string; interval: "day" | "week" | "month" | "year"; interval_count: number }
 
 /** The ADR's subscribed webhook events; any other type is answered 200 and changes nothing. */
 const SUBSCRIBED_EVENTS = new Set([
@@ -71,6 +77,18 @@ export class FakeStripe {
    * exactly one exists; with none or several it answers 500 and never falls back to the account's default.
    */
   portalConfigurations = 1;
+  /**
+   * Active prices by lookup_key. The amounts are sandbox placeholders, as on staging: pricing is a production-only
+   * decision (lookout-api ADR-0009). Delete one to model a plan with no active price.
+   */
+  prices = new Map<string, FakePrice>([["lookout_pro_monthly", { unit_amount: 2900, currency: "usd", interval: "month", interval_count: 1 }]]);
+  /** True makes every price lookup fail, as a Stripe outage would. */
+  failPrices = false;
+  /** GET /v1/prices?lookup_keys[]=key&active=true: the price, or null when none is active. Throws when Stripe fails. */
+  priceFor(lookupKey: string): FakePrice | null {
+    if (this.failPrices) throw new Error("stripe: price lookup failed");
+    return this.prices.get(lookupKey) ?? null;
+  }
   /** Runs after a session is created and before the route stores the response: the early-webhook window. */
   onCreate: ((s: FakeSession) => void) | null = null;
 
@@ -411,5 +429,21 @@ export function createBilling(o: {
     return { status: 200 };
   }
 
-  return { start, status, portal, webhook };
+  /**
+   * GET /v1/plans: the catalogue with each paid plan's price read from Stripe by its lookup_key. A price that cannot be
+   * read (billing off, no active price, a failed call) is null; the listing itself never fails for it.
+   */
+  function plans(): { status: number; body: unknown } {
+    const priceOf = (lookupKey: string) => {
+      if (!enabled()) return null;
+      let p: FakePrice | null;
+      try { p = stripe.priceFor(lookupKey); } catch { return null; }
+      return p && { amount: p.unit_amount, currency: p.currency, interval: p.interval, interval_count: p.interval_count };
+    };
+    return { status: 200, body: { plans: PLAN_ORDER.map((id) => Object.hasOwn(CATALOGUE, id)
+      ? { plan: id, limit: CATALOGUE[id].limit, purchasable: true, price: priceOf(CATALOGUE[id].lookup_key) }
+      : { plan: id, limit: PERSONAL_LIMIT, purchasable: false, price: null }) } };
+  }
+
+  return { start, status, portal, webhook, plans };
 }

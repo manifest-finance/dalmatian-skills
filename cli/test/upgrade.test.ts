@@ -50,7 +50,7 @@ function intercept(handler: (method: string, n: number) => Response | undefined)
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 test("upgrade --start prints the Checkout link for the named team and returns without polling", async () => {
-  assert.equal(await ctx.lookout("upgrade", "--start"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start"), 0, ctx.err());
   const lines = ctx.out().split("\n");
   assert.equal(lines[0], "Open this link on any device to approve the upgrade of team acme to pro:");
   assert.match(lines[1], /^ {2}https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_/);
@@ -61,7 +61,7 @@ test("upgrade --start prints the Checkout link for the named team and returns wi
 });
 
 test("upgrade --start --json prints the team and the attempt; asking again returns the same link", async () => {
-  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), 0, ctx.err());
   const first = JSON.parse(ctx.out());
   assert.equal(first.team, "acme");
   assert.equal(first.state, "pending");
@@ -74,7 +74,7 @@ test("upgrade --start --json prints the team and the attempt; asking again retur
 
 test("upgrade prints the link, follows the attempt every 5 seconds and reports the new plan once paid", async () => {
   onFirstSleep(() => pay());
-  assert.equal(await ctx.lookout("upgrade"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link on any device/);
   assert.match(ctx.out(), /\nteam acme: plan pro, 100 monitors\nsubscription: pro, active; .+\nupgraded: the team is on plan pro with 100 monitors\n$/);
   assert.match(ctx.err(), /waiting for the upgrade \(pending\)/);
@@ -85,7 +85,7 @@ test("upgrade prints the link, follows the attempt every 5 seconds and reports t
 
 test("upgrade --json prints the attempt, then the final status, one JSON line each", async () => {
   onFirstSleep(() => pay());
-  assert.equal(await ctx.lookout("upgrade", "--json"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--json"), 0, ctx.err());
   const [attempt, final] = ctx.out().trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(attempt.state, "pending");
   const { team, link_expired, ...upgrade } = attempt;
@@ -97,7 +97,7 @@ test("upgrade --json prints the attempt, then the final status, one JSON line ea
 
 test("upgrade status reports the team, its plan and that no upgrade was started", async () => {
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
-  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to start one, run: lookout upgrade\n");
+  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>\n");
   assert.equal(await ctx.lookout("upgrade", "status", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()), { team: "acme", upgrade: null, plan: "starter", limit: 10, subscription: null });
 });
@@ -105,7 +105,7 @@ test("upgrade status reports the team, its plan and that no upgrade was started"
 // --- Finding 2 of review 6233469237: a wall-clock deadline, and transient failures retried -------------------------
 
 test("upgrade status --wait stops after 15 minutes of wall-clock time, polling every 5 seconds", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
   assert.ok(ctx.sleeps.every((ms) => ms === 5000));
   assert.equal(ctx.clock.ms, WAIT_MS);
@@ -113,7 +113,7 @@ test("upgrade status --wait stops after 15 minutes of wall-clock time, polling e
 });
 
 test("slow status reads count against the 15 minutes instead of extending them", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   const seen = intercept((method) => { if (method === "GET") ctx.clock.ms += 10_000; return undefined; });   // each read takes 10 s
   assert.equal(await ctx.lookout("upgrade", "status", "--wait", "--json"), 0, ctx.err());
   assert.ok(ctx.clock.ms <= WAIT_MS + 10_000, `waited ${ctx.clock.ms / 1000} s`);
@@ -122,7 +122,7 @@ test("slow status reads count against the 15 minutes instead of extending them",
 });
 
 test("a status read that fails with a 5xx is tried again on the polling cadence, and the wait goes on", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   intercept((method, n) => method === "GET" && n === 1 ? json(503, { error: { code: "internal", message: "busy" } }) : undefined);
   onFirstSleep(() => pay());
   assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
@@ -132,7 +132,7 @@ test("a status read that fails with a 5xx is tried again on the polling cadence,
 });
 
 test("status reads that keep failing after a successful read end the wait at the deadline, exit 0, with the state last read", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   intercept((method, n) => method === "GET" && n > 1 ? json(500, { error: { code: "internal", message: "internal error" } }) : undefined);
   assert.equal(await ctx.lookout("upgrade", "status", "--wait"), 0, ctx.err());
   assert.equal(ctx.clock.ms, WAIT_MS);
@@ -147,7 +147,7 @@ test("status reads that keep failing after a successful read end the wait at the
 });
 
 test("status --wait exits non-zero only when no status read succeeded before the deadline", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   intercept((method) => method === "GET" ? json(500, { error: { code: "internal", message: "internal error" } }) : undefined);
   assert.equal(await ctx.lookout("upgrade", "status", "--wait"), EXIT.internal);
   assert.equal(ctx.clock.ms, WAIT_MS);
@@ -156,7 +156,7 @@ test("status --wait exits non-zero only when no status read succeeded before the
 
 for (const state of ["complete", "failed", "expired", "abandoned", "duplicate"] as const)
   test(`upgrade status --wait returns at once, exit 0, when the upgrade is ${state}`, async () => {
-    await ctx.lookout("upgrade", "--start");
+    await ctx.lookout("upgrade", "--plan", "pro", "--start");
     current().state = state;
     assert.equal(await ctx.lookout("upgrade", "status", "--wait", "--json"), 0, ctx.err());
     assert.equal(JSON.parse(ctx.out()).upgrade.state, state);
@@ -164,42 +164,42 @@ for (const state of ["complete", "failed", "expired", "abandoned", "duplicate"] 
   });
 
 test("an expired link says nothing was charged and how to get a new one", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   const s = ctx.mock.stripe.expire(sessionOf(currentId()).id);
   deliver("checkout.session.expired", { id: s.id, metadata: s.metadata });
   assert.equal(await ctx.lookout("upgrade", "status"), 0);
   assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nthe checkout link for pro expired before it was paid, so nothing was charged; "
-    + "for a new link, run: lookout upgrade\n");
+    + "for a new link, run: lookout upgrade --plan pro\n");
 });
 
 // --- Finding 3: payment is not assumed, and an unanswered request is not reported as refused ----------------------
 
 test("a processing upgrade is not called paid, and a subscription that ends before it is active reports failed", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay({ status: "incomplete" });
   assert.equal(await ctx.lookout("upgrade", "status"), 0);
   assert.match(ctx.out(), /the upgrade to pro is processing: Stripe has not yet confirmed it; run: lookout upgrade status --wait/);
-  assert.equal(await ctx.lookout("upgrade"), EXIT.upgrade_in_progress);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro"), EXIT.upgrade_in_progress);
   assert.equal(ctx.err(), "error[upgrade_in_progress]: an upgrade for this team is already processing; run: lookout upgrade status --wait\n");
   assert.doesNotMatch(ctx.err(), /paid/);
   const sub = [...ctx.mock.stripe.subscriptions.keys()][0];
   ctx.mock.stripe.setStatus(sub, "incomplete_expired");
   deliver("customer.subscription.updated", { id: sub, metadata: { team: "acme" } });
   assert.equal(await ctx.lookout("upgrade", "status"), 0);
-  assert.match(ctx.out(), /^team acme: plan starter, 10 monitors\nthe upgrade to pro failed: .+ the plan did not change; to try again, run: lookout upgrade\n$/);
+  assert.match(ctx.out(), /^team acme: plan starter, 10 monitors\nthe upgrade to pro failed: .+ the plan did not change; to try again, run: lookout upgrade --plan pro\n$/);
 });
 
 test("a pending attempt the API could not replace is not called paid", async () => {
   intercept((method) => method === "POST"
     ? json(409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: "upg_0123456789abcdef", state: "pending" } } })
     : undefined);
-  assert.equal(await ctx.lookout("upgrade"), EXIT.upgrade_in_progress);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro"), EXIT.upgrade_in_progress);
   assert.equal(ctx.err(), "error[upgrade_in_progress]: an upgrade for this team is already pending; run: lookout upgrade status --wait\n");
 });
 
 test("an upgrade request that times out does not claim nothing was charged; it says to check the status", async () => {
   intercept((method) => { if (method === "POST") throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); return undefined; });
-  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), EXIT.unavailable);
   const e = JSON.parse(ctx.out()).error;
   assert.equal(e.details.reason, "outcome_unknown");
   assert.equal(e.message, "the upgrade request did not complete (cannot reach the API: request timed out), so whether an upgrade "
@@ -209,12 +209,12 @@ test("an upgrade request that times out does not claim nothing was charged; it s
 
 test("a 503 from Stripe leaves the outcome unknown; an upgrade still reserving is asked for again after 2 seconds", async () => {
   ctx.mock.stripe.createFailures.push("fail", "fail", "fail");
-  assert.equal(await ctx.lookout("upgrade", "--start"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start"), EXIT.unavailable);
   assert.match(ctx.err(), /^error\[unavailable\]: the upgrade request did not complete \(could not create the Checkout Session; try again shortly\), so whether an upgrade started is not known; check with: lookout upgrade status before trying again\n$/);
   // The attempt is still reserving: the CLI waits and asks again; here the reservation goes stale and is recovered.
   const stale = currentId();
   onFirstSleep(() => { billingOf().attempts[stale].reserved_at -= 61_000; });
-  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), 0, ctx.err());
   assert.deepEqual(ctx.sleeps, [2000]);
   assert.equal(JSON.parse(ctx.out()).state, "pending");
   assert.equal(billingOf().attempts[stale].state, "abandoned");
@@ -222,19 +222,19 @@ test("a 503 from Stripe leaves the outcome unknown; an upgrade still reserving i
 
 test("an upgrade that stays reserving is asked for three more times, then reported", async () => {
   ctx.mock.stripe.createFailures.push("fail", "fail", "fail");
-  await ctx.lookout("upgrade", "--start");
-  assert.equal(await ctx.lookout("upgrade", "--start"), EXIT.upgrade_in_progress);
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start"), EXIT.upgrade_in_progress);
   assert.deepEqual(ctx.sleeps, [2000, 2000, 2000]);
   assert.match(ctx.err(), /an upgrade for this team is already reserving; run: lookout upgrade status --wait/);
 });
 
 test("with billing off, upgrade says so and that no upgrade was started; status and billing still answer", async () => {
   ctx.mock.setBilling(false);
-  assert.equal(await ctx.lookout("upgrade"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro"), EXIT.unavailable);
   assert.equal(ctx.err(), "error[unavailable]: upgrades are not available on this deployment (billing is not configured on this "
     + "deployment); no upgrade was started and the plan is unchanged\n");
   assert.deepEqual(ctx.sleeps, []);
-  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), EXIT.unavailable);
   assert.deepEqual(JSON.parse(ctx.out()).error.details, { reason: "billing_disabled" });
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
   assert.match(ctx.out(), /^team acme: plan starter, 10 monitors\nno upgrade has been started/);
@@ -245,7 +245,7 @@ test("with billing off, upgrade says so and that no upgrade was started; status 
 // --- Finding 4: a pending link past its deadline is never offered ------------------------------------------------
 
 test("a pending link past its expiry is not shown: Stripe has not confirmed whether it was paid", async () => {
-  await ctx.lookout("upgrade", "--start", "--json");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json");
   const url = JSON.parse(ctx.out()).url;
   // With billing off the API cannot ask Stripe, so it reports the stored attempt: pending, past its deadline.
   ctx.mock.setBilling(false);
@@ -260,17 +260,17 @@ test("a pending link past its expiry is not shown: Stripe has not confirmed whet
 // --- Finding 5: the Billing Portal cancels, updates the card and shows invoices; it does not change plans ---------
 
 test("a team that is already subscribed is pointed at lookout billing, without promising a plan change", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay();
-  assert.equal(await ctx.lookout("upgrade"), EXIT.already_subscribed);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro"), EXIT.already_subscribed);
   assert.equal(ctx.err(), "error[already_subscribed]: the team already has a paid subscription; to cancel it, update the card or "
     + "see invoices, run: lookout billing; changing plans is not offered yet\n");
-  assert.equal(await ctx.lookout("upgrade", "--json"), EXIT.already_subscribed);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--json"), EXIT.already_subscribed);
   assert.equal(JSON.parse(ctx.out()).error.code, "already_subscribed");
 });
 
 test("billing prints the portal link for a person, and is refused for a team token", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   assert.equal(await ctx.lookout("billing"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link to manage team acme's subscription: cancel it, update the card or see invoices\.\n {2}https:\/\/billing\.stripe\.com\/p\/session\/\S+\n/);
   assert.doesNotMatch(ctx.out(), /plan/);
@@ -285,7 +285,7 @@ test("billing prints the portal link for a person, and is refused for a team tok
 });
 
 test("billing with no marked portal configuration is the API's 500, reported as internal", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   ctx.mock.stripe.portalConfigurations = 0;
   assert.equal(await ctx.lookout("billing", "--json"), EXIT.internal);
   const err = JSON.parse(ctx.out()).error;
@@ -301,7 +301,7 @@ test("--file selects its own team over lookout.yaml for upgrade, status and bill
   ctx.mock.state.teams.globex.members.push("dev@example.com");
   write(ctx, FILE(0));                                                                   // lookout.yaml: team acme
   write(ctx, stringify({ team: "globex", revision: 0, monitors: [] }), "private.yaml");   // the caller's private file
-  assert.equal(await ctx.lookout("upgrade", "--start", "--file", "private.yaml"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--file", "private.yaml"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link on any device to approve the upgrade of team globex to pro:\n/);
   assert.match(ctx.out(), /\nTo follow the payment, run: lookout upgrade status --file private\.yaml --wait\n$/);
   assert.equal(ctx.mock.state.teams.acme.billing, undefined, "nothing was started for the team in lookout.yaml");
@@ -311,15 +311,15 @@ test("--file selects its own team over lookout.yaml for upgrade, status and bill
   assert.equal(await ctx.lookout("billing", "--file", "private.yaml"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link to manage team globex's subscription/);
   pay({}, "globex");
-  assert.equal(await ctx.lookout("upgrade", "--file", "private.yaml"), EXIT.already_subscribed);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--file", "private.yaml"), EXIT.already_subscribed);
   assert.match(ctx.err(), /run: lookout billing --file private\.yaml; /);
 });
 
 test("the next command names the team when --team chose it", async () => {
-  assert.equal(await ctx.lookout("upgrade", "--start", "--team", "acme"), 0, ctx.err());
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--team", "acme"), 0, ctx.err());
   assert.match(ctx.out(), /\nTo follow the payment, run: lookout upgrade status --team acme --wait\n$/);
   pay();
-  assert.equal(await ctx.lookout("upgrade", "--team", "acme"), EXIT.already_subscribed);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--team", "acme"), EXIT.already_subscribed);
   assert.match(ctx.err(), /run: lookout billing --team acme; /);
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0);
   assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, active; the current period ends at .+ UTC; to cancel, update the card or see invoices, a team owner runs: lookout billing --team acme\nupgraded: the team is on plan pro with 100 monitors\n$/);
@@ -335,7 +335,7 @@ function subscriptionBecomes(status: string, team = "acme"): void {
 }
 
 test("upgrade status names the subscription, when its period ends, and lookout billing for cancel, card and invoices", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay();
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
   const end = billingOf().current_period_end!;
@@ -347,7 +347,7 @@ test("upgrade status names the subscription, when its period ends, and lookout b
 });
 
 test("a failed renewal says the card can be updated with lookout billing, and the team keeps its plan", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay();
   subscriptionBecomes("past_due");
   assert.equal(await ctx.lookout("upgrade", "status", "--team", "acme"), 0, ctx.err());
@@ -355,7 +355,7 @@ test("a failed renewal says the card can be updated with lookout billing, and th
 });
 
 test("after the subscription ends, status no longer says upgraded: it names the ended subscription and the plan the team is back on", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay();
   subscriptionBecomes("canceled");
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
@@ -363,14 +363,14 @@ test("after the subscription ends, status no longer says upgraded: it names the 
   assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nsubscription: pro, canceled: it no longer holds the paid plan; "
     + "to see past invoices, a team owner runs: lookout billing\n"
     + "the upgrade to pro completed earlier, but its subscription is now canceled, so the team is on plan starter with 10 monitors; "
-    + "to subscribe again, run: lookout upgrade\n");
+    + "to subscribe again, run: lookout upgrade --plan pro\n");
   assert.doesNotMatch(ctx.out(), /upgraded:/);
   assert.equal(await ctx.lookout("upgrade", "status", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()).subscription, { plan: "pro", status: "canceled", current_period_end: new Date(billingOf().current_period_end!).toISOString() });
 });
 
 test("billing status reads the plan and subscription, for a member or a team token, without opening the portal", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   pay();
   assert.equal(await ctx.lookout("upgrade", "status"), 0);
   const upgradeStatus = ctx.out();
@@ -390,7 +390,7 @@ test("an API without the subscription field (before lookout-api #71) prints the 
   intercept((method) => method === "GET"
     ? json(200, { upgrade: null, plan: "starter", limit: 10 }) : undefined);
   assert.equal(await ctx.lookout("upgrade", "status"), 0, ctx.err());
-  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to start one, run: lookout upgrade\n");
+  assert.equal(ctx.out(), "team acme: plan starter, 10 monitors\nno upgrade has been started; to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>\n");
 });
 
 test("lookout <command> --help prints that command's usage, so billing's cancel, card and invoices are found from the CLI", async () => {
@@ -398,13 +398,13 @@ test("lookout <command> --help prints that command's usage, so billing's cancel,
   assert.equal(ctx.out(), "usage: lookout billing [--json]\n  billing | billing status: a team owner's link to cancel, update the card or see invoices; "
     + "status shows the plan and subscription\n");
   assert.equal(await ctx.lookout("upgrade", "status", "-h"), 0);
-  assert.match(ctx.out(), /^usage: lookout upgrade \[--json\]\n {2}upgrade \[--plan <plan>\]/);
+  assert.match(ctx.out(), /^usage: lookout upgrade \[--json\]\n {2}upgrade --plan <plan> \[--start\]/);
   assert.equal(await ctx.lookout("--help"), 0);
   assert.match(ctx.out(), /\n {2}billing {3}billing \| billing status: a team owner's link to cancel, update the card or see invoices/);
 });
 
 test("upgrade usage errors and an unknown team", async () => {
-  assert.equal(await ctx.lookout("upgrade", "now"), EXIT.usage);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "now"), EXIT.usage);
   assert.equal(await ctx.lookout("upgrade", "--plan", ""), EXIT.usage);
   assert.equal(await ctx.lookout("upgrade", "status", "extra"), EXIT.usage);
   assert.equal(await ctx.lookout("upgrade", "--plan", "gold"), EXIT.validation_failed);
@@ -434,7 +434,7 @@ test("a server's limit and error message are printed without control characters,
 // --- Review 6233550229 --------------------------------------------------------------------------------------------
 
 test("a fractional time left still reaches the API: the last capped read is sent", async () => {
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   ctx.clock.ms = 0.25;
   // The first read takes 875,000.25 ms, so after the 5 s pause 19,999.75 ms are left for the second.
   const seen = intercept((method, n) => { if (method === "GET" && n === 1) ctx.clock.ms += 875_000.25; return undefined; });
@@ -446,7 +446,7 @@ test("a fractional time left still reaches the API: the last capped read is sent
 
 test("a token refresh on the last poll does not carry the wait past its deadline", async () => {
   await loginViaDeviceFlow(ctx);
-  await ctx.lookout("upgrade", "--start");
+  await ctx.lookout("upgrade", "--plan", "pro", "--start");
   let refreshes = 0, lateGets = 0, deadline = 0;
   const intercepted = intercept((method, n) => {
     if (method !== "GET") return undefined;
@@ -471,12 +471,12 @@ test("a token refresh on the last poll does not carry the wait past its deadline
 test("only an HTTP 503 with the wire code internal and the exact message is billing_disabled", async () => {
   for (const [status, code] of [[502, "unavailable"], [503, "unavailable"], [500, "internal"]] as const) {
     intercept((method) => method === "POST" ? json(status, { error: { code, message: "billing is not configured on this deployment" } }) : undefined);
-    await ctx.lookout("upgrade", "--start", "--json");
+    await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json");
     const e = JSON.parse(ctx.out()).error;
     assert.equal(e.details.reason, "outcome_unknown", `HTTP ${status} ${code}`);
     assert.doesNotMatch(e.message, /no upgrade was started/);
   }
   intercept((method) => method === "POST" ? json(503, { error: { code: "internal", message: "billing is not configured on this deployment" } }) : undefined);
-  assert.equal(await ctx.lookout("upgrade", "--start", "--json"), EXIT.unavailable);
+  assert.equal(await ctx.lookout("upgrade", "--plan", "pro", "--start", "--json"), EXIT.unavailable);
   assert.equal(JSON.parse(ctx.out()).error.details.reason, "billing_disabled");
 });

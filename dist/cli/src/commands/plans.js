@@ -1,0 +1,60 @@
+import { parseArgs } from "node:util";
+import { LookoutError } from "../errors.js";
+import { api } from "../api.js";
+import { emit, printable as p } from "../output.js";
+/**
+ * The catalogue, or null when the API has no GET /v1/plans yet (an API that predates lookout-api#102 answers 404).
+ * Every other failure is thrown: the caller has not started anything yet, so it is safe to stop and report it.
+ */
+export async function readPlans(io) {
+    try {
+        return (await api(io, "GET", "/v1/plans")).plans;
+    }
+    catch (e) {
+        if (e instanceof LookoutError && e.code === "not_found")
+            return null;
+        throw e;
+    }
+}
+/** A price as a person reads it, such as "29.00 USD per month"; the amount is in the currency's smallest unit. */
+export function priceText(price, purchasable) {
+    if (!purchasable)
+        return "not for sale";
+    if (!price)
+        return "price not available";
+    const currency = p(price.currency).toUpperCase();
+    let digits = 2;
+    try {
+        digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+    }
+    catch { /* an unknown code keeps two decimals */ }
+    const amount = (price.amount / 10 ** digits).toFixed(digits);
+    const unit = p(price.interval);
+    const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
+    return `${amount} ${currency} ${every}`;
+}
+/** The catalogue as a table, with the command that buys a plan. */
+export function plansTable(plans, t = "") {
+    if (!plans.length)
+        return "no plans";
+    const rows = [["PLAN", "MONITORS", "PRICE"], ...plans.map((x) => [
+            p(x.plan), x.limit === null ? "unlimited" : String(x.limit), priceText(x.price, x.purchasable),
+        ])];
+    const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    const table = rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");
+    const buyable = plans.filter((x) => x.purchasable);
+    const how = buyable.length
+        ? `to buy a plan, run: lookout upgrade --plan <plan>${t} (one of: ${buyable.map((x) => p(x.plan)).join(", ")})`
+        : "no plan can be bought on this deployment";
+    return `${table}\n\n${how}`;
+}
+/** `lookout plans`: the plans, their monitor limits and prices. Names no team, so it needs no --team. */
+export async function plans(io, args, json) {
+    parseArgs({ args, options: {}, allowPositionals: false });
+    const list = await readPlans(io);
+    if (list === null) {
+        throw new LookoutError("not_found", "this deployment's API does not list plans yet (GET /v1/plans answered 404); "
+            + "until it does, the paid plan is pro: run lookout upgrade --plan pro");
+    }
+    emit(io, json, { plans: list }, () => plansTable(list));
+}

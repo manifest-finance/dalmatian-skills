@@ -8,6 +8,7 @@ import { token } from "./commands/token.js";
 import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { feedback } from "./commands/feedback.js";
+import { plans } from "./commands/plans.js";
 import { usageHeaders } from "./usage.js";
 import { VERSION, version } from "./version.js";
 
@@ -40,7 +41,8 @@ const COMMANDS: Record<string, { summary: string; run: Command }> = {
   schema: { summary: "show the lookout.yaml fields, networks, channel types and checks", run: schema },
   channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
   token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
-  upgrade: { summary: "upgrade [--plan <plan>] [--start] | upgrade status [--wait]: buy a paid plan through Stripe", run: upgrade },
+  plans: { summary: "list the plans: monitor limit and price of each, and which can be bought", run: plans },
+  upgrade: { summary: "upgrade --plan <plan> [--start] | upgrade status [--wait]: buy a paid plan through Stripe; without --plan, lists the plans", run: upgrade },
   billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
   version: { summary: "version [--min <version>]: print the CLI version; with --min, fail unless it is at least that version", run: version },
   feedback: { summary: 'feedback <bug|feature|feedback> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Lookout team', run: feedback },
