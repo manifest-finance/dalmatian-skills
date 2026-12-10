@@ -1017,7 +1017,7 @@ components:
       name: Lookout-Client
       in: header
       required: false
-      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor."
+      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor, for released versions it knows; any other version is counted as `cli/other`."
       schema: { type: string, maxLength: 64, examples: ["cli/0.2.0"] }
     lookoutCommand:
       name: Lookout-Command
