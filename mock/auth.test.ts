@@ -73,7 +73,7 @@ test("well-known metadata points at the device and token endpoints and names the
 test("the contract allows a discovery document without client_id, from a deployment before lookout-api#110", () => {
   const doc = { issuer: mock.url, device_authorization_endpoint: `${mock.url}/oauth/device`, token_endpoint: `${mock.url}/oauth/token` };
   assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, doc);
-  assert.throws(() => assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, { ...doc, client_id: "" }), /mismatch/);
+  assert.throws(() => assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, { ...doc, client_id: 7 }), /mismatch/);
 });
 
 test("channel secret is accepted and never returned", async () => {
