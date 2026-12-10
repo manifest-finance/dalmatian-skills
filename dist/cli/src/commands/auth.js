@@ -9,8 +9,9 @@ const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN_STEP_MS = 5000;
 async function start(io, json) {
     const base = baseUrl(io);
-    const client_id = clientId(io);
-    const ep = await discover(io);
+    const found = await discover(io);
+    const ep = found.endpoints;
+    const client_id = clientId(io, found.client_id); // checked before anything is sent to the identity provider
     const r = await oauthPost(io, ep.device_authorization_endpoint, { client_id });
     const d = r.body;
     // RFC 8628 requires verification_uri; verification_uri_complete is optional and some providers omit it.

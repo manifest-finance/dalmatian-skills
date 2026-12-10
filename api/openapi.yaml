@@ -1394,6 +1394,14 @@ components:
         issuer: { type: string, description: "This API's URL; the endpoints below are the identity provider's" }
         device_authorization_endpoint: { type: string }
         token_endpoint: { type: string }
+        client_id:
+          type: string
+          minLength: 1
+          description: >-
+            The OAuth client id a public client sends to the device_authorization_endpoint and token_endpoint above.
+            An extension field: RFC 8414 defines none, and the document is extensible. It is not a secret: the client
+            is public (RFC 8628 device flow, token_endpoint_auth_methods_supported none). Optional, because a
+            deployment from before lookout-api#110 does not serve it; a client then needs the id configured.
         response_types_supported: { type: array, items: { type: string } }
         grant_types_supported: { type: array, items: { type: string } }
         token_endpoint_auth_methods_supported: { type: array, items: { type: string } }

@@ -61,10 +61,19 @@ test("a team the caller is not in is indistinguishable from a missing team", asy
   assert.equal((await raw("GET", "/v1/teams/ac%6De/channels")).status, 200);
 });
 
-test("well-known metadata points at the device and token endpoints", async () => {
+test("well-known metadata points at the device and token endpoints and names the client id they accept", async () => {
   const m = await get("/.well-known/oauth-authorization-server");
   assert.equal(m.device_authorization_endpoint, `${mock.url}/oauth/device`);
   assert.equal(m.token_endpoint, `${mock.url}/oauth/token`);
+  assert.equal(m.client_id, "lookout-cli");
+  assert.equal((await form("/oauth/device", { client_id: m.client_id })).status, 200);
+  assert.equal((await form("/oauth/device", { client_id: "someone-else" })).body.error, "invalid_client");
+});
+
+test("the contract allows a discovery document without client_id, from a deployment before lookout-api#110", () => {
+  const doc = { issuer: mock.url, device_authorization_endpoint: `${mock.url}/oauth/device`, token_endpoint: `${mock.url}/oauth/token` };
+  assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, doc);
+  assert.throws(() => assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, { ...doc, client_id: "" }), /mismatch/);
 });
 
 test("channel secret is accepted and never returned", async () => {

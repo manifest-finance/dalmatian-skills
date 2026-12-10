@@ -2,23 +2,30 @@ import { EXIT, LookoutError, type ErrorCode } from "./errors.js";
 import { clearCredentials, readCredentials, writeCredentials } from "./config.js";
 import type { Io } from "./main.js";
 
+/**
+ * The API used when LOOKOUT_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
+ * stable domain; there is no production API yet.
+ */
+export const DEFAULT_API_URL = "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com";
+
 export const baseUrl = (io: Io): string => {
-  const u = io.env.LOOKOUT_API_URL;
-  if (!u) throw new LookoutError("usage", "LOOKOUT_API_URL is not set");
+  // LOOKOUT_API_URL overrides the default, for the local mock and development.
+  const u = io.env.LOOKOUT_API_URL || DEFAULT_API_URL;
   // The bearer token and channel secrets go to this URL, so the identity-provider rule applies.
   if (!endpointOk(u)) throw new LookoutError("usage", "LOOKOUT_API_URL must be https, or plain http only on a loopback address such as 127.0.0.1");
   return u.replace(/\/+$/, "");
 };
 
 /**
- * The OAuth client id the device flow and refresh send. The identity provider
- * issues it, and RFC 8414 discovery has no field for it, so it is configured.
+ * The OAuth client id the device flow sends: LOOKOUT_CLIENT_ID when set, otherwise the client_id the API's discovery
+ * document names (lookout-api#110). A deployment from before that serves none, and the id must then be configured.
+ * Refresh does not call this: it sends the id stored with the session at login.
  */
-export const clientId = (io: Io): string => {
-  const id = io.env.LOOKOUT_CLIENT_ID;
+export const clientId = (io: Io, discovered: string | undefined): string => {
+  const id = io.env.LOOKOUT_CLIENT_ID || discovered;
   if (!id) {
-    throw new LookoutError("usage", "LOOKOUT_CLIENT_ID is not set; use the client id of the identity provider named by "
-      + `${io.env.LOOKOUT_API_URL ? io.env.LOOKOUT_API_URL.replace(/\/+$/, "") : "the API"}/.well-known/oauth-authorization-server (the local mock accepts lookout-cli)`);
+    throw new LookoutError("usage", `LOOKOUT_CLIENT_ID is not set and ${baseUrl(io)}/.well-known/oauth-authorization-server names no client_id; `
+      + "set LOOKOUT_CLIENT_ID to the client id of the identity provider it names (the local mock accepts lookout-cli)");
   }
   return id;
 };
@@ -76,15 +83,21 @@ export function endpointOk(u: unknown): u is string {
 
 export interface Endpoints { device_authorization_endpoint: string; token_endpoint: string }
 
-/** Read the identity provider's endpoints from the API's discovery document. */
-export async function discover(io: Io): Promise<Endpoints> {
+/**
+ * Read the identity provider's endpoints from the API's discovery document, and the client id it names, if any.
+ * A client_id that is not a non-empty string is treated as absent.
+ */
+export async function discover(io: Io): Promise<{ endpoints: Endpoints; client_id?: string }> {
   const r = await send(io, baseUrl(io) + "/.well-known/oauth-authorization-server", { method: "GET" });
-  const d = parse(r.text) as Partial<Endpoints> | undefined;
+  const d = parse(r.text) as (Partial<Endpoints> & { client_id?: unknown }) | undefined;
   if (r.status !== 200 || !d || typeof d !== "object") throw new LookoutError("unavailable", `the API returned HTTP ${r.status} for its discovery document`);
   if (!endpointOk(d.device_authorization_endpoint) || !endpointOk(d.token_endpoint)) {
     throw new LookoutError("unavailable", "the discovery document has a missing or insecure endpoint");
   }
-  return { device_authorization_endpoint: d.device_authorization_endpoint, token_endpoint: d.token_endpoint };
+  return {
+    endpoints: { device_authorization_endpoint: d.device_authorization_endpoint, token_endpoint: d.token_endpoint },
+    ...(typeof d.client_id === "string" && d.client_id !== "" ? { client_id: d.client_id } : {}),
+  };
 }
 
 /** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
@@ -143,7 +156,7 @@ const LEGACY_CLIENT_ID = "lookout-cli";
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
 
 export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
-  baseUrl(io);   // fail early on a missing or insecure LOOKOUT_API_URL
+  baseUrl(io);   // fail early on an insecure LOOKOUT_API_URL
   const envToken = io.env.LOOKOUT_TOKEN;
   if (envToken) {
     try { return await request<T>(io, method, path, envToken, opts); } catch (e) {
