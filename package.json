@@ -18,7 +18,7 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json && node scripts/sync-version.mjs",
-    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && npm run compile && git status --porcelain -- dist/cli/src skills .claude-plugin | (! grep .)",
+    "check:dist": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/sync-version.mjs --check && git status --porcelain -- dist/cli/src skills .claude-plugin | (! grep .)",
     "test": "npm run compile && node --test \"dist/**/*.test.js\"",
     "mock": "npm run compile && node dist/mock/bin.js"
   },

@@ -4,12 +4,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT } from "../src/errors.js";
 import { run, type Io } from "../src/main.js";
-import { compareVersions, INSTALL, requireVersion, VERSION } from "../src/version.js";
+import { atLeast, INSTALL, requireVersion, VERSION } from "../src/version.js";
 
 // Runs from dist/cli/test, so the repo root is three levels up.
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -63,12 +64,24 @@ test("the guard's JSON error names the versions and the install command", async 
 });
 
 test("a malformed minimum is a usage error, not a pass", async () => {
-  for (const min of ["latest", "1.2", ""]) {
+  // Review 6272339149: `0.2.0-` was accepted. A minimum is a plain release; pre-release or build suffixes are refused too.
+  for (const min of ["latest", "1.2", "", "0.2.0-", "0.2.0-rc.1", "0.2.0+build", "01.2.0", "0.2.0.1", " 0.2.0"]) {
     const r = await lookout("version", "--min", min);
-    assert.equal(r.code, EXIT.usage, min); assert.match(r.stderr, /not a version/);
+    assert.equal(r.code, EXIT.usage, JSON.stringify(min)); assert.match(r.stderr, /not a release version/);
   }
-  assert.equal(compareVersions("1.2.3", "1.2.3-rc.1"), 0);
-  assert.ok(compareVersions("1.10.0", "1.9.9") > 0);
+});
+
+test("the comparison follows SemVer precedence and fails closed on what it cannot parse", () => {
+  // Review 6272339149: a pre-release of the minimum precedes it, so it is too old.
+  for (const v of ["0.2.0-rc.1", "0.2.0-alpha", "0.2.0-0", "0.2.0-rc.1+build.5"]) assert.equal(atLeast(v, "0.2.0"), false, v);
+  // A pre-release of a later version, and build metadata on the minimum itself, are new enough.
+  for (const v of ["0.3.0-rc.1", "1.0.0-beta", "0.2.0+build.5", "0.2.1", "0.10.0", "1.0.0"]) assert.equal(atLeast(v, "0.2.0"), true, v);
+  // Older releases, and anything that is not a well-formed SemVer version, are too old.
+  for (const v of ["0.1.0", "0.1.9", "0.2.0-", "0.2.0-rc..1", "0.2.0-01", "0.2.0+", "0.2", "02.0.0", "v0.2.0", "0.2.0 ", "", "0.0.0", "unknown"]) {
+    assert.equal(atLeast(v, "0.2.0"), false, JSON.stringify(v));
+  }
+  assert.throws(() => requireVersion("0.2.0", "0.2.0-rc.1"), /this lookout CLI is 0\.2\.0-rc\.1, older than the 0\.2\.0/);
+  assert.throws(() => requireVersion("0.2.0", "garbage"), /older than the 0\.2\.0 these skills need/);
 });
 
 test("the installed binary runs the guard", () => {
@@ -103,4 +116,31 @@ test("the plugin manifests carry the package.json version", () => {
   const market = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8"));
   assert.equal(plugin.version, pkg.version);
   for (const p of market.plugins) assert.equal(p.version, pkg.version, p.name);
+});
+
+// Review 6272339149: check:dist used to run the writing sync, which repaired drift in the working tree and passed.
+// `--check` must report drift and leave the file as it was.
+test("sync-version --check reports a drifted guard and keeps the local edit", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "lookout-sync-"));
+  try {
+    for (const dir of ["package.json", "skills", ".claude-plugin", "scripts"]) cpSync(join(root, dir), join(tmp, dir), { recursive: true });
+    const script = join(tmp, "scripts", "sync-version.mjs");
+    const clean = spawnSync("node", [script, "--check"], { encoding: "utf8" });
+    assert.equal(clean.status, 0, clean.stderr); assert.equal(clean.stdout + clean.stderr, "");
+
+    const skillPath = join(tmp, "skills", "lookout-tune", "SKILL.md");
+    const drifted = readFileSync(skillPath, "utf8").replaceAll(`--min ${pkg.version}`, "--min 0.1.0");
+    writeFileSync(skillPath, drifted);
+    const plugin = join(tmp, ".claude-plugin", "plugin.json");
+    writeFileSync(plugin, readFileSync(plugin, "utf8").replace(`"version": "${pkg.version}"`, `"version": "0.0.9"`));
+    const r = spawnSync("node", [script, "--check"], { encoding: "utf8" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /skills\/lookout-tune\/SKILL\.md/); assert.match(r.stderr, /\.claude-plugin\/plugin\.json/);
+    assert.doesNotMatch(r.stderr, /lookout-monitor/);
+    assert.equal(readFileSync(skillPath, "utf8"), drifted, "--check must not rewrite the file");
+
+    // Without --check the same script repairs it, as `npm run compile` does.
+    assert.equal(spawnSync("node", [script], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("node", [script, "--check"], { encoding: "utf8" }).status, 0);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

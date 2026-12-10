@@ -12,13 +12,26 @@ export const VERSION = (() => {
     }
 })();
 export const INSTALL = "npm install -g github:manifest-finance/lookout-skills";
-const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
-/** Compares the major, minor and patch numbers of two versions: negative, zero or positive. A pre-release tag is ignored. */
-export function compareVersions(a, b) {
-    const pa = SEMVER.exec(a), pb = SEMVER.exec(b);
-    if (!pa || !pb)
-        throw new LookoutError("usage", `not a version: ${pa ? b : a} (expected <major>.<minor>.<patch>)`);
-    return [1, 2, 3].map((i) => Number(pa[i]) - Number(pb[i])).find((d) => d !== 0) ?? 0;
+// A minimum is a release, MAJOR.MINOR.PATCH with no pre-release or build suffix: package.json, its only source, is
+// held to that by scripts/sync-version.mjs. Anything else is refused rather than guessed at.
+const RELEASE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+// The installed version may carry a SemVer pre-release and build suffix, written exactly as SemVer 2.0.0 allows.
+const IDENT = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+const INSTALLED = new RegExp(`^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-${IDENT}(?:\\.${IDENT})*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`);
+/**
+ * Whether the installed version is at least the minimum release, by SemVer precedence. It fails closed: an installed
+ * version it cannot parse is too old, and so is a pre-release of the minimum itself (0.2.0-rc.1 precedes 0.2.0),
+ * while a pre-release of a later version (0.3.0-rc.1) is newer. A malformed minimum is a usage error.
+ */
+export function atLeast(current, min) {
+    const m = RELEASE.exec(min);
+    if (!m)
+        throw new LookoutError("usage", `not a release version: ${min} (expected <major>.<minor>.<patch>, such as 0.2.0)`);
+    const c = INSTALLED.exec(current);
+    if (!c)
+        return false;
+    const d = [1, 2, 3].map((i) => Number(c[i]) - Number(m[i])).find((x) => x !== 0) ?? 0;
+    return d > 0 || (d === 0 && c[4] === undefined);
 }
 /**
  * The skills and this CLI ship from one repository but install separately (lookout-skills#31), so each skill runs
@@ -26,7 +39,7 @@ export function compareVersions(a, b) {
  * reinstall command instead of failing later on a command or option it does not know.
  */
 export function requireVersion(min, current = VERSION) {
-    if (compareVersions(current, min) < 0) {
+    if (!atLeast(current, min)) {
         throw new LookoutError("usage", `this lookout CLI is ${current}, older than the ${min} these skills need: run \`${INSTALL}\`, then retry`, { version: current, min, install: INSTALL });
     }
 }
