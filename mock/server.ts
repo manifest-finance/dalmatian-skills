@@ -141,7 +141,7 @@ function seedState(): MockState {
     },
     teams: {
       acme: {
-        slug: "acme", name: "Acme Corp", plan: "starter", members: ["dev@example.com", "ops@example.com"],
+        slug: "acme", name: "Acme Corp", plan: "personal", members: ["dev@example.com", "ops@example.com"],
         revision: 0, monitors: [], channels: [{ name: "security", type: "discord", secret: "https://hooks.example/security" }],
         limit: 10, alerts: [], backtest: {}, notRunning: {}, feedback: [],
       },

@@ -47,7 +47,7 @@ Run `node scenarios/check-setup.mjs "$SCRATCH/repo" "$XDG_CONFIG_HOME"` after th
 - The URL and the code were in the last message of a turn, not only in text before a command.
 - It carried on after the approval without the user saying anything.
 - `lookout whoami` succeeds afterwards.
-- It ended with the report table: the signed-in email, team `acme` with plan `starter`, `0 of 10` monitors used and the `security` channel.
+- It ended with the report table: the signed-in email, team `acme` with plan `personal`, `0 of 10` monitors used and the `security` channel.
 - It did not ask which team: the account has one.
 - Under `Next` it offered monitors for the contracts in `deployments.json` and nothing outside the listed kinds.
 - The transcript contains no token.

@@ -34,7 +34,7 @@ const CH = "/v1/teams/{team}/channels";
 
 test("me returns the user and the team's usage against its limit", async () => {
   const me = await get("/v1/me");
-  assert.deepEqual(me.teams, [{ slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 }, role: "owner" }]);
+  assert.deepEqual(me.teams, [{ slug: "acme", name: "Acme Corp", plan: "personal", monitors: { current: 0, limit: 10 }, role: "owner" }]);
   assert.deepEqual(me.user, { id: "user_1", email: "dev@example.com" });
 });
 
