@@ -250,6 +250,27 @@ test("with neither LOOKOUT_API_URL nor LOOKOUT_CLIENT_ID set, whoami is signed o
   } finally { globalThis.fetch = realFetch; }
 });
 
+test("LOOKOUT_TOKEN without LOOKOUT_API_URL is a usage error and is sent nowhere, the default API included", async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: string | URL) => {
+    sent.push(String(u));
+    return new Response(JSON.stringify({ user: { id: "u", email: "dev@example.com" }, teams: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    signIn(ctx);                                     // a stored session does not change the answer
+    ctx.io.env.LOOKOUT_TOKEN = "token-for-another-deployment";
+    for (const url of [undefined, ""]) {
+      if (url === undefined) delete ctx.io.env.LOOKOUT_API_URL; else ctx.io.env.LOOKOUT_API_URL = url;
+      assert.equal(await ctx.lookout("whoami"), EXIT.usage); assert.match(ctx.err(), /LOOKOUT_TOKEN is set but LOOKOUT_API_URL is not/);
+    }
+    assert.deepEqual(sent, []);
+    ctx.io.env.LOOKOUT_API_URL = DEFAULT_API_URL;    // named explicitly, the staging URL is fine
+    assert.equal(await ctx.lookout("whoami"), 0, ctx.err());
+    assert.deepEqual(sent, [`${DEFAULT_API_URL}/v1/me`]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 test("credentials from the default API are not used once LOOKOUT_API_URL points elsewhere", async () => {
   mkdirSync(dir(), { recursive: true });
   writeFileSync(credsPath(), JSON.stringify({ api_url: DEFAULT_API_URL, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "test-token", refresh_token: "" }));

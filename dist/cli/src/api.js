@@ -155,6 +155,12 @@ export async function api(io, method, path, opts = {}) {
     baseUrl(io); // fail early on an insecure LOOKOUT_API_URL
     const envToken = io.env.LOOKOUT_TOKEN;
     if (envToken) {
+        // A token from the environment carries no record of the API that issued it, unlike a stored session, so it goes
+        // only to an API named explicitly: never silently to the default.
+        if (!io.env.LOOKOUT_API_URL) {
+            throw new LookoutError("usage", "LOOKOUT_TOKEN is set but LOOKOUT_API_URL is not; set LOOKOUT_API_URL to the API that issued the token "
+                + `(staging: ${DEFAULT_API_URL}), or unset LOOKOUT_TOKEN to use lookout login`);
+        }
         try {
             return await request(io, method, path, envToken, opts);
         }

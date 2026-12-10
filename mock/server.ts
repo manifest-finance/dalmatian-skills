@@ -591,6 +591,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       });
     }
     if (path === "/oauth/token") {
+      // A public client identifies itself on every token request (RFC 6749 section 3.2.1), with the id discovery names.
+      if (form.get("client_id") !== CLIENT_ID) return oauthErr("invalid_client");
       const grant = form.get("grant_type");
       if (grant === "urn:ietf:params:oauth:grant-type:device_code") {
         const d = devices.get(form.get("device_code") ?? "");
