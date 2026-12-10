@@ -87,18 +87,35 @@ test("POST /upgrade accepts each plan listed as purchasable and refuses each pla
   assert.equal((await upgrade("enterprise")).status, 422);   // not in the listing at all
 });
 
-test("GET /v1/plans answers a null price for an active price that is not a flat recurring amount, and checkout still starts", async () => {
-  for (const unsupported of [
-    { unit_amount: null, currency: "usd", recurring: { interval: "month" as const, interval_count: 1 } },   // tiered or decimal-only
-    { unit_amount: 2900, currency: "usd", recurring: null },                                                 // one-time
-  ]) {
+const TIERED = { unit_amount: null, currency: "usd", recurring: { interval: "month" as const, interval_count: 1 } };   // tiered or metered
+const ONE_TIME = { unit_amount: 2900, currency: "usd", recurring: null };
+
+test("GET /v1/plans answers a null price for an active price that is not a flat recurring amount", async () => {
+  for (const unsupported of [TIERED, ONE_TIME]) {
     mock.stripe.prices.set("lookout_pro_monthly", unsupported);
     const r = await list();
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.plans[1], { plan: "pro", limit: 100, purchasable: true, price: null });
   }
-  // An active price exists, so the upgrade route can start a checkout even though the listing cannot price it.
-  assert.equal((await upgrade("pro")).status, 201);
+});
+
+test("POST /upgrade starts a checkout for a recurring price with no flat amount: the route reads only the price id", async () => {
+  mock.stripe.prices.set("lookout_pro_monthly", TIERED);
+  const r = await upgrade("pro");
+  assert.equal(r.status, 201);
+  assert.equal(r.body.state, "pending");
+  assert.equal(mock.stripe.sessions.size, 1);
+});
+
+test("POST /upgrade answers 503 for a one-time price: Stripe refuses it in subscription-mode Checkout", async () => {
+  mock.stripe.prices.set("lookout_pro_monthly", ONE_TIME);
+  const r = await upgrade("pro");
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error.code, "internal");
+  // The attempt was reserved before the create call failed, and no session exists; recovery later abandons it.
+  assert.equal(mock.stripe.sessions.size, 0);
+  const attempts = Object.values(mock.state.teams.acme.billing!.attempts);
+  assert.deepEqual(attempts.map((a) => a.state), ["reserving"]);
 });
 
 test("POST /upgrade answers 503 and reserves nothing for a listed plan the deployment cannot price", async () => {

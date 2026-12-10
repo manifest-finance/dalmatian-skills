@@ -102,6 +102,10 @@ export class FakeStripe {
   createSession(key: string, params: Omit<FakeSession, "id" | "status" | "payment_status" | "subscription">): FakeSession {
     const failure = this.createFailures.shift();
     if (failure === "fail") throw new Error("stripe: create failed");
+    // lookout-api creates the session in mode=subscription with the plan's price as the only line item, and Stripe
+    // refuses that mode without a recurring price (an invalid_request_error, which is not retried). No session exists.
+    const price = Object.hasOwn(CATALOGUE, params.plan) ? this.prices.get(CATALOGUE[params.plan].lookup_key) : undefined;
+    if (price && !price.recurring) throw new Error("stripe: mode subscription needs at least one recurring price");
     let s = [...this.sessions.values()].find((x) => x.metadata.attempt_id === key);
     if (!s) {
       s = { ...params, id: "cs_test_" + randomBytes(12).toString("hex"), status: "open", payment_status: "unpaid", subscription: null };
@@ -451,8 +455,9 @@ export function createBilling(o: {
       if (!enabled()) return null;
       let p: FakePrice | null;
       try { p = stripe.priceFor(lookupKey); } catch { return null; }
-      // An active price the listing cannot state as a flat recurring amount is shown as null. Checkout still works
-      // with it: the upgrade route needs only the price to exist (lookout-api reads its id, not its amount).
+      // An active price the listing cannot state as a flat recurring amount is shown as null. A recurring one with no
+      // flat amount (tiered, metered) still checks out, since the upgrade route reads only its id; a one-time price
+      // does not, because Stripe refuses it in subscription-mode Checkout (createSession above).
       if (!p || p.unit_amount === null || !p.recurring) return null;
       return { amount: p.unit_amount, currency: p.currency, interval: p.recurring.interval, interval_count: p.recurring.interval_count };
     };
