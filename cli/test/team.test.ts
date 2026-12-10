@@ -61,7 +61,7 @@ test("team invite prints the code alone on stdout; team join redeems it once", a
 
   signInNew(ctx);
   assert.equal(await ctx.lookout("team", "join", code), 0, ctx.err());
-  assert.equal(ctx.out(), "joined team acme (Acme Corp) as member: plan starter, 0 of 10 monitors\n");
+  assert.equal(ctx.out(), "joined team acme (Acme Corp) as member: plan personal, 0 of 10 monitors\n");
   assert.equal(await ctx.lookout("whoami", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()).teams.map((t: any) => [t.slug, t.role]), [["acme", "member"]]);
 
