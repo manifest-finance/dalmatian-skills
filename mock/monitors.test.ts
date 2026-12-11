@@ -135,6 +135,22 @@ test("re-applying an identical list is a no-op that keeps the revision", async (
   assert.equal(a.status, 200); assert.equal(a.body.revision, 1);
 });
 
+test("a reason is optional, stored and returned as written", async () => {
+  await seed([M("A", { reason: "Controls every other role" }), M("B")]);
+  const list = await call("GET", "/v1/teams/acme/monitors", `${T}/monitors`);
+  assert.equal(list.body.monitors.find((m: any) => m.name === "A").reason, "Controls every other role");
+  assert.equal("reason" in list.body.monitors.find((m: any) => m.name === "B"), false);
+});
+
+test("a reason is one line of text, 1 to 300 characters", async () => {
+  for (const reason of [42, "", "  ", "two\nlines", "a".repeat(301)]) {
+    const r = await plan(0, [M("A", { reason })]);
+    assert.equal(r.status, 422, JSON.stringify(reason)); assert.equal(r.body.error.code, "validation_failed");
+    assert.ok(r.body.error.details.errors.some((e: any) => e.monitor === "A" && e.field === "reason"), JSON.stringify(reason));
+  }
+  assert.equal((await plan(0, [M("A", { reason: "a".repeat(300) })])).status, 200);
+});
+
 test("an update lists the changed top-level fields", async () => {
   await seed([M("A")]);
   const p = await plan(1, [M("A", { severity: "CRITICAL", enabled: false })]);

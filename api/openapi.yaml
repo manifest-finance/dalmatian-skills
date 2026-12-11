@@ -1012,7 +1012,7 @@ components:
       name: Lookout-Client
       in: header
       required: false
-      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor."
+      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor, for released versions it knows; any other version is counted as `cli/other`."
       schema: { type: string, maxLength: 64, examples: ["cli/0.2.0"] }
     lookoutCommand:
       name: Lookout-Command
@@ -1651,3 +1651,4 @@ components:
         severity: { enum: [INFO, HIGH, CRITICAL] }
         channels: { type: array, items: { type: string } }
         enabled: { type: boolean }
+        reason: { type: string, minLength: 1, maxLength: 300, description: "Why the monitor exists, in one line. Every alert from the monitor shows it." }

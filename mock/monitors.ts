@@ -34,9 +34,11 @@ export function listKey(list: unknown[]): string {
   return JSON.stringify(norm.sort());
 }
 
-const KNOWN = ["name", "network", "address", "addresses", "events", "functions", "transaction", "expression", "check", "severity", "channels", "enabled"];
+const KNOWN = ["name", "network", "address", "addresses", "events", "functions", "transaction", "expression", "check", "severity", "channels", "enabled", "reason"];
 const REQUIRED = ["name", "network", "severity", "channels"];
 const STATUSES = ["any", "success", "failure"];
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const FRAGMENT = { events: /^event \w+\(.*\)$/, functions: /^function \w+\(.*\)$/ };
 // The filter script reads `spender` and the amount from this one event.
@@ -134,6 +136,10 @@ export function validate(list: any[], channels: string[], networks: string[]): {
     if (typeof m.enabled !== "boolean") err("enabled", "enabled must be a boolean");
     if (m.severity !== undefined && !SEVERITIES.includes(m.severity)) err("severity", `severity must be one of ${SEVERITIES.join(", ")}`);
     if (Array.isArray(m.channels)) for (const c of m.channels) if (typeof c === "string" && !channels.includes(c)) err("channels", `unknown channel ${c}`);
+    const reason = m.reason;
+    if (reason !== undefined && !(typeof reason === "string" && reason.trim() && reason.length <= 300 && !CONTROL.test(reason))) {
+      err("reason", "reason must be one line of text, 1 to 300 characters");
+    }
     if (m.check !== undefined) {
       const e = checkError(m.check); if (e) err("check", e);
       else if (m.check.type === "eoa_approval" && !(Array.isArray(m.events) && m.events.length === 1 && APPROVAL.test(m.events[0]) && m.functions === undefined)) {

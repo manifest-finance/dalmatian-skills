@@ -12,7 +12,7 @@ export interface Monitor {
   name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
   transaction?: { status?: string; expression?: string | null };
   expression: string | null; check?: Check; severity: Severity;
-  channels: string[]; enabled: boolean;
+  channels: string[]; enabled: boolean; reason?: string;
 }
 export interface LookoutFile { team: string; revision: number; monitors: Monitor[] }
 export interface Change { action: "create" | "update" | "delete"; name: string; fields?: string[] }
