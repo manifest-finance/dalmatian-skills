@@ -1515,8 +1515,8 @@ components:
             current: { type: integer, minimum: 0 }
             limit: { type: [integer, "null"], minimum: 0 }
         role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
-        claim_by: { type: string, format: date-time, description: Present only on an unclaimed team; monitors stop after this time }
-        delete_at: { type: string, format: date-time, description: Present only on an unclaimed team; the team is deleted at this time }
+        claim_by: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; monitors stop after this time }
+        delete_at: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; the team is deleted at this time }
     TeamCreate:
       type: object
       required: [name]
