@@ -139,16 +139,17 @@ test("every skill attributes its commands with LOOKOUT_SKILL set to its own name
 
 test("lookout-get-started opens an account without a sign-in only under the opening rule, and says what it costs", () => {
   const s = skill("lookout-get-started");
-  assert.match(s, /Run `lookout signup` only when `lookout whoami --json` exits 10 and the user has not said they have a Lookout account and has not asked to sign in/);
+  assert.match(s, /Run `lookout signup` only when `lookout whoami --json` exits 10 with `not signed in`, no command in this conversation said the session ended, and the user has not said they have a Lookout account and has not asked to sign in/);
   assert.match(s, /Never run `lookout signup` a second time to get around a limit, and never to replace an account you cannot find/);
   assert.match(s, /I opened a Lookout account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30\. To keep it, claim it with `lookout claim`; I can start that whenever you want\./);
   assert.match(s, /Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes/);
   assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/);
   assert.match(s, /Show the link and code `lookout claim --start` printed, exactly as printed; you handle no other code or secret/);
   assert.match(s, /Claim only when the user asks, or says yes to your offer/);
-  // An ended session and a new user look the same to the CLI, so the agent says so and gives the way out.
-  assert.match(s, /Exit 10 covers both a new user and a person whose session ended/);
-  assert.match(s, /\| 10 \|[^\n]*both a new user and a session that ended/);
+  // An ended session has its own message (final review B15): that user is signed in, not given a new account.
+  assert.doesNotMatch(s, /cannot tell them apart|covers both a new user and a person whose session ended/);
+  assert.match(s, /Exit 10 with a message saying `your session ended`, or any exit 10 after a command in this conversation said so: the user had an account\.[^\n]*do not open a new account/);
+  assert.match(s, /\| 10 \|[^\n]*`your session ended`: the user had an account[^\n]*sign in after `your session ended`/);
   assert.match(s, /If you already have a Lookout account, tell me and I will sign you in instead; this new account can then be claimed into yours with `lookout claim`, or left to expire\./);
   assert.ok(s.includes("| 24 |"), "exit 24");
   assert.match(s, /\| 24 \|[^\n]*`rate_limited`[^\n]*sign in[^\n]*never retry in a loop/i);
@@ -159,7 +160,7 @@ test("lookout-get-started opens an account without a sign-in only under the open
 test("lookout-get-started and lookout-monitor make a channel optional and say what that costs", () => {
   for (const name of ["lookout-get-started", "lookout-monitor"]) {
     const s = skill(name);
-    assert.match(s, /This monitor will run, but nobody is notified\. Its alerts are only visible when you ask me, which runs `lookout alerts`\. To be notified in Slack or Discord, run `lookout channel add <name> --type <type> --team <slug>` in your own terminal\./, name);
+    assert.match(s, /This monitor will run, but nobody is notified\. Its alerts are only visible when you ask me, which runs `lookout alerts`\. To be notified in Slack or Discord, run `lookout channel add <name> --type <type> --team <slug>` in a terminal on this same machine\./, name);
     assert.match(s, /Never run `channel add` yourself|never create one yourself/, name);
   }
   const m = skill("lookout-monitor");
@@ -205,5 +206,74 @@ test("the deadline rule covers a claim date that has passed and an account about
 });
 
 test("lookout-setup does not sign in to revive an expired unclaimed account", () => {
-  assert.match(skill("lookout-setup"), /stored sign-up token[^\n]*signing in does not revive it[^\n]*never run `lookout signup`/);
+  assert.match(skill("lookout-setup"), /the stored sign-up token was rejected, that account is gone and signing in does not revive it: follow step 2 of the `lookout-get-started` skill, which tells the user and offers a new account/);
+});
+
+// Final review of the agent-signup branch, items B1 to B16 (skills side).
+test("a gone unclaimed account is told to the user and a new one offered; signup.json is never deleted by the agent (B1, B13)", () => {
+  const s = skill("lookout-get-started");
+  assert.match(s, /Exit 10 with a message saying the unclaimed account has expired, or that the stored sign-up token was rejected: the account opened without a sign-in is gone, with its monitors[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `lookout signup`/);
+  assert.match(s, /If it refuses \(exit 2\), show the user its message and the one before it, which names the file to remove, and let the user decide/);
+  assert.match(s, /Never delete `signup\.json` yourself: it is where the CLI keeps the account opened without a sign-in\. If a message names it, show the message and let the user decide\./);
+  assert.match(s, /\| 10 \|[^\n]*for a gone account, tell the user and offer a new one \|/);
+  assert.doesNotMatch(s, /`lookout signup` is limited or the account is gone; I will run it again/);
+});
+
+test("whoami --json's unclaimed_team leads to a claim offer behind the same yes (B2)", () => {
+  assert.match(skill("lookout-get-started"), /If the result has `unclaimed_team`, the user is signed in and an account opened without a sign-in is also waiting: say so once and offer the claim/);
+  assert.match(skill("lookout-setup"), /If the result has `unclaimed_team`, an account opened without a sign-in is also waiting: say so once and offer the claim[^\n]*run `lookout claim --start` only after the user says yes to the claim/);
+});
+
+test("claiming on request has a way in: the get-started description names it (B3)", () => {
+  assert.match(skill("lookout-get-started"), /^description: '[^\n]*asks to claim or keep an account opened without a sign-in/m);
+});
+
+test("one rule for exit 10: lookout-setup sends a new user to get-started step 2 and signs in an ended session (B4, B15)", () => {
+  const s = skill("lookout-setup");
+  assert.match(s, /Any other exit 10: unless the user has said they have a Lookout account or asked to sign in, go to step 2 of the `lookout-get-started` skill, which opens an account without a sign-in, then come back to step 5 here; otherwise sign in with step 3/);
+  assert.match(s, /If it exits 10 with a message saying `your session ended`, or a command in this conversation exited 10 saying so, the user had an account: sign in with step 3/);
+});
+
+test("lookout-monitor says a monitor has no channel in its proposal, not in the plan (B5)", () => {
+  const m = skill("lookout-monitor");
+  assert.doesNotMatch(m, /plan the user approves shows `channels: \[\]`/);
+  assert.match(m, /state in the proposal, for each such monitor, that it has no channel: `lookout plan` prints only `\+ create <name>`, not the channels/);
+});
+
+test("the upgrade-is-not-a-claim sentence sits in the unclaimed branch (B6)", () => {
+  for (const name of ["lookout-monitor", "lookout-tune"]) {
+    assert.match(skill(name), /If its plan is `unclaimed`[^\n]*A request to upgrade is a yes to upgrading, not to claiming: say the claim comes first and ask\.[^\n]*If the plan is not `unclaimed`, tell the user the limit and ask whether they want to upgrade the team's plan\. Never upgrade or claim unasked\./, name);
+  }
+});
+
+test("get-started says what a claim keeps and restarts (B7) and matches the CLI's output (B9)", () => {
+  const s = skill("lookout-get-started");
+  assert.match(s, /Claiming keeps the monitors, channels and alert history and starts stopped monitors again; it restores nothing of an account that was already deleted\./);
+  assert.doesNotMatch(s, /do not promise what claiming restores|0 of 3 monitors|already tied to a signed-in person/);
+  assert.match(s, /printed the team slug, `3 monitors` and the claim and deletion dates/);
+  assert.match(s, /If it prints `claimed \.\.\.`, a sign-in was already stored, so it claimed the account at once with it/);
+  assert.match(s, /\| Signed in \| <email; when it is empty, `unclaimed account` if a team's plan is `unclaimed`, otherwise `team token`> \|/);
+  const readme = readFileSync(fileURLToPath(new URL("../../../README.md", import.meta.url)), "utf8");
+  assert.doesNotMatch(readme, /0 of 3 monitors/);
+});
+
+test("a failed claim says what is true, names its command, and the claim's exit 18 has a row (B10)", () => {
+  const s = skill("lookout-get-started");
+  assert.match(s, /If `lookout claim --wait` exits 11 \(or `lookout claim --start` does, when it claimed at once\)[^\n]*The user is signed in now, the account was not claimed, and the stored sign-up is kept; while it has not expired, `lookout whoami --json` shows it under `unclaimed_team`/);
+  assert.match(s, /\| 18, from `claim` \| The person has reached the limit of teams they may create[^\n]*deleting one of their teams frees a place\. Do not offer the claim again in this conversation \|/);
+  assert.doesNotMatch(s, /ask whether (they have|the user has) (a Lookout account|an account) to sign in with/);
+});
+
+test("an unclaimed team is proposed no function monitors, and the README says so (B11)", () => {
+  assert.match(skill("lookout-monitor"), /On a team whose plan is `unclaimed`[^\n]*propose only event and transaction monitors: the API refuses `functions` until the account is claimed\. If watching function calls is what the user needs, say it needs the account claimed and offer the claim/);
+  const readme = readFileSync(fileURLToPath(new URL("../../../README.md", import.meta.url)), "utf8");
+  assert.match(readme, /it cannot watch function calls \(plan and apply refuse a monitor with `functions`\)/);
+});
+
+test("an unclaimed account's user adds a channel in a terminal on this same machine (B16)", () => {
+  for (const name of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune"]) {
+    const s = skill(name);
+    assert.match(s, /in a terminal on this same machine/, name);
+    assert.doesNotMatch(s, /`lookout channel add[^`]*` in (your|their) own terminal|channel in their own terminal|`lookout channel add` in their own terminal/, name);
+  }
 });
