@@ -124,8 +124,10 @@ paths:
       - $ref: "#/components/parameters/lookoutSkill"
     post:
       description: >-
-        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan, and the
-        team token in the body is revoked.
+        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan. The team
+        token in the body stays valid after the claim; the owner can revoke it like any token. Every refusal other
+        than the created-teams limit (unknown team, wrong or revoked token, a token of another team, an already
+        claimed or expired team) is the same 404 not_found.
       requestBody:
         required: true
         content:
@@ -148,7 +150,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: The token does not belong to this team (forbidden)
+          description: The caller already created the maximum number of teams (quota_exceeded)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
