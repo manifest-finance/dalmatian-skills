@@ -94,6 +94,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/signup:
+    parameters:
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
+    post:
+      security: []
+      description: >-
+        Opens an unclaimed team without a login. The response carries the team and a team token; no other call
+        returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
+        deleted after 30 days (delete_at). Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+      responses:
+        "201":
+          description: Unclaimed team created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [team, token]
+                additionalProperties: false
+                properties:
+                  team: { $ref: "#/components/schemas/TeamSummary" }
+                  token: { type: string }
+        "429":
+          description: Too many sign-ups from this address, or sign-up is closed (rate_limited)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/claim:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/lookoutClient"
+      - $ref: "#/components/parameters/lookoutCommand"
+      - $ref: "#/components/parameters/lookoutSkill"
+    post:
+      description: >-
+        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan, and the
+        team token in the body is revoked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, description: The team token that sign-up returned }
+      responses:
+        "200":
+          description: Team claimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The token does not belong to this team (forbidden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or it is not unclaimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}:
     parameters:
       - $ref: "#/components/parameters/team"
@@ -1371,7 +1445,7 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited]
             message: { type: string }
             details:
               type: object
@@ -1441,6 +1515,8 @@ components:
             current: { type: integer, minimum: 0 }
             limit: { type: [integer, "null"], minimum: 0 }
         role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
+        claim_by: { type: string, format: date-time, description: Present only on an unclaimed team; monitors stop after this time }
+        delete_at: { type: string, format: date-time, description: Present only on an unclaimed team; the team is deleted at this time }
     TeamCreate:
       type: object
       required: [name]
@@ -1451,7 +1527,7 @@ components:
           type: string
           pattern: "^[a-z0-9][a-z0-9-]*$"
           maxLength: 64
-          description: Derived from the name when omitted. The u- prefix is reserved for personal teams.
+          description: Derived from the name when omitted. The u- prefix is reserved for personal teams and the a- prefix for unclaimed teams.
     TeamUpdate:
       type: object
       required: [name]
