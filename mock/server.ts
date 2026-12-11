@@ -358,11 +358,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     if (n > 5) throw new ApiError("rate_limited", "too many sign-ups from this address; try again in an hour", { reason: "ip" });
     const createdAt = now(), id = randomBytes(16).toString("hex");
     const token = `lkt_${id}_${randomBytes(32).toString("base64url")}`;
-    const expiresAt = createdAt + 30 * 86_400_000;
+    const expiresAt = createdAt + 90 * 86_400_000;
     const t: MockTeam = {
       slug: `a-${randomBytes(16).toString("hex")}`, name: "Unclaimed", plan: "unclaimed", members: [`token:${id}`], revision: 0,
       monitors: [], channels: [], limit: 3, alerts: [], backtest: {}, notRunning: {}, feedback: [],
-      claimBy: createdAt + 14 * 86_400_000, deleteAt: expiresAt,
+      claimBy: createdAt + 14 * 86_400_000, deleteAt: createdAt + 30 * 86_400_000,
     };
     teamTokens.set(id, {
       id, team: t.slug, name: "sign-up", token, created_by: "", created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),

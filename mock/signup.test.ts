@@ -118,11 +118,12 @@ test("claim stops at the cap of created teams with 403 quota_exceeded", async ()
   assert.equal(r.body.error.code, "quota_exceeded");
 });
 
-test("past delete_at the token stops, the team is left out of /v1/me and cannot be claimed", async () => {
+test("past delete_at the team answers 404 to its still-valid token, is left out of /v1/me and cannot be claimed", async () => {
   await boot();
   const { team, token } = (await signup()).body;
   now += 30 * 86_400_000 + 1;
-  assert.equal((await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token })).status, 401);
+  assert.equal((await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token })).status, 404);
+  assert.deepEqual((await call("GET", "/v1/me", "/v1/me", { token })).body.teams, []);
   const other = (await signup()).body;
   const expired = await claim(team.slug, { token });
   const refused = await claim(other.team.slug, { token: "lkt_wrong" });
@@ -139,8 +140,8 @@ test("/v1/me with a sign-up token lists exactly the unclaimed team and an empty 
   assert.equal(me.status, 200);
   assert.equal(me.body.user.email, "");
   assert.deepEqual(me.body.teams, [{ ...team, role: "member" }]);
-  // Like a token from POST /tokens, it stops answering at its expiry.
-  now += 30 * 86_400_000 + 1;
+  // The token outlives the team: it is valid for 90 days and stops answering after that.
+  now += 91 * 86_400_000;
   assert.equal((await call("GET", "/v1/me", "/v1/me", { token })).status, 401);
 });
 
