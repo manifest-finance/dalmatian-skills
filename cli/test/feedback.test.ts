@@ -48,3 +48,18 @@ test("feedback that carries a secret is refused, and the error does not repeat i
 test("feedback to a team the caller is not in is not found", async () => {
   assert.equal(await ctx.lookout("feedback", "bug", "x", "--team", "globex"), EXIT.not_found);
 });
+
+test("feedback gap records a feature gap", async () => {
+  assert.equal(await ctx.lookout("feedback", "gap", "Wanted: absence alerts", "--json"), 0, ctx.err());
+  const r = JSON.parse(ctx.out());
+  assert.equal(r.type, "gap");
+  const [f] = ctx.mock.state.teams.acme.feedback!;
+  assert.equal(f.type, "gap");
+  assert.equal(f.message, "Wanted: absence alerts");
+  assert.deepEqual(f.context, { client: "lookout-cli" });
+});
+
+test("top-level help lists gap among the feedback types", async () => {
+  assert.equal(await ctx.lookout("--help"), 0, ctx.err());
+  assert.match(ctx.out(), /feedback <bug\|feature\|feedback\|gap> "<message>"/);
+});

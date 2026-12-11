@@ -10,7 +10,7 @@ A paid plan raises the team's monitor limit. The person pays on a Stripe-hosted 
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-upgrade` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-upgrade lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `lookout` 0.4.0 or later. Before any other `lookout` command, run `lookout version --min 0.4.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `lookout` 0.5.0 or later. Before any other `lookout` command, run `lookout version --min 0.5.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 If another Lookout skill sent you here because the team is at its limit, go back to that skill when this flow ends and rerun its `lookout plan` with the same target.
@@ -60,7 +60,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
 - Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation. The one exception is a deployment whose `lookout plans` exits 11 (`not_found`) because its API does not list plans yet: there, the plan is the one that message names, you tell the user its price is not available here, and you still need a fresh yes to that plan by name before starting.
 - The checkout and billing links belong to the user: show them only in your reply to the user, never in a file, commit or another service.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 
 ## When you are tempted
 

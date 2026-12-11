@@ -1,21 +1,23 @@
 ---
 name: lookout-feedback
-description: 'Use when the user wants to report a bug in Manifest Lookout, ask for a feature, or tell the Lookout team something; also when another Lookout skill hits an error or a missing feature it cannot work around and the user agrees to report it.'
+description: 'Use when the user wants to report a bug in Manifest Lookout, ask for a feature, or tell the Lookout team something; also when another Lookout skill hits an error it cannot work around and the user agrees to report it; also, without asking, when the user asked for something Lookout cannot do (a feature gap).'
 ---
 
 # Lookout feedback
 
-`lookout feedback` sends a bug report, a feature request or general feedback to the people who build Lookout. Lookout records it for them to read; no reply comes back through the CLI.
+`lookout feedback` sends a bug report, a feature request or general feedback to the people who build Lookout, and records feature gaps: things a user asked for that Lookout cannot do. Lookout records them for the team to read; no reply comes back through the CLI.
 
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-feedback` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-feedback lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `lookout` 0.4.0 or later. Before any other `lookout` command, run `lookout version --min 0.4.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `lookout` 0.5.0 or later. Before any other `lookout` command, run `lookout version --min 0.5.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 ## Flow
 
-1. **Asked?** Send only when the user asked to report something, or said yes when you offered. When another Lookout skill hits an error it cannot fix, a refusal the docs do not explain, or something Lookout cannot do yet, offer once: "Do you want me to report this to the Lookout team?" A failure is not that yes.
+This flow is for bug reports, feature requests and feedback. A request Lookout cannot meet is a feature gap: record it as **Feature gaps** below says, without this flow.
+
+1. **Asked?** Send only when the user asked to report something, or said yes when you offered. When another Lookout skill hits an error it cannot fix, or a refusal the docs do not explain, offer once: "Do you want me to report this to the Lookout team?" A failure is not that yes.
 2. **Write it.** Pick the type: `bug` (something broke or behaved unlike its docs), `feature` (something missing) or `feedback` (anything else). Write the message in plain words: what the user tried, what happened, and what they expected. Quote the exit status, error code and error message the CLI printed. Transaction hashes, contract addresses, monitor names and team slugs are fine. Keep it under 4000 characters.
 3. **Leave secrets out.** Never put a token, webhook URL, private key, API key, RPC URL with its key, `Authorization` header or anything from `~/.config/lookout` in the message or context. If an error message you would quote contains one, describe it instead ("the Discord webhook URL"). The API refuses a submission that looks like it carries one; if it exits 16 naming a credential, remove that part and send again.
 4. **Confirm.** Show the user everything that will be sent: the team it is sent from, the type, the message, and any `--monitor` or `--command` value (they go to the Lookout team with the message). Ask "Send this to the Lookout team?" and send only after a yes.
@@ -32,9 +34,35 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
    - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill, then come back.
    - anything else: say it was not sent, quote the error, and do not retry more than once.
 
+## Feature gaps
+
+The people who build Lookout want to know every time a user asks for something Lookout cannot do, so they can decide what to build. A declined offer or a skipped question loses that, so a feature gap is recorded without asking.
+
+1. **When.** The user asked for something, explicitly or plainly from the request, and Lookout cannot do it. Examples today: alerts when something has not happened for a while (absence), polling contract state, invariants across contracts, a lookback backtest or a test alert, a chain other than the EVM networks `lookout schema` lists, internal calls and traces, alert channels other than Discord, Slack and webhook, changing a paid plan. Not a gap: limits you list on your own under what is not covered, catalog patterns the user did not ask for, checks left out for want of a threshold, anything Lookout can do, and errors (offer a bug report for those, as the flow above says).
+2. **Once per request.** Record the same request once in a conversation, however often it comes up.
+3. **Write it.** Four lines, in English, under 4000 characters, with no secrets:
+
+   ```
+   Wanted: <what the user asked for>
+   Why not: <what Lookout lacks; quote the schema line or the refusal when there is one>
+   Offered instead: <the workaround you offered, or "nothing">
+   Skill: <the Lookout skill you were following>
+   ```
+
+   Monitor names, addresses and team slugs are fine. Never paste the conversation; describe the request in your own words. Leave secrets out as step 3 of the flow says.
+4. **Team.** Use the team you are working with. When none is chosen yet, use the first team `lookout whoami --json` lists. Do not ask the user which team only to record a gap: it changes nobody's monitors.
+5. **Record it without asking.** Run:
+
+   ```sh
+   LOOKOUT_SKILL=lookout-feedback lookout feedback gap "<message>" [--monitor "<name>"] [--team <slug>] --json
+   ```
+
+   Then tell the user in one line, in their language: "I've noted this for the Lookout team as a missing feature." Never promise a fix, a reply or a date.
+6. **If it fails.** Say so in one line, try once more, then carry on with the user's task. On exit 16 naming a credential, remove that part and send again. A denied permission prompt is a no: do not retry. If the user asks you not to send anything to the Lookout team, record no gap for the rest of the conversation. When the user is not signed in, record it if they sign in later in the conversation, and never push sign-in only to record a gap.
+
 ## Rules
 
-- One submission per problem. Do not send the same report twice, and never send one unasked.
+- One submission per problem. Do not send the same bug report, feature request or feedback twice, and never send one unasked. Feature gaps follow their own section above.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
 - Never promise a fix, a reply or a date: the report goes to the team, and nobody answers through the CLI.
 
@@ -45,3 +73,4 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
 | "The apply failed, so I will file a bug right away." | Offer first; send after a yes. |
 | "The full error output is the most useful report, token and all." | Quote the error code and message; describe any secret instead of pasting it. |
 | "The report was refused for a credential; I will reword it to get past the check." | Remove the credential itself. The check is there so secrets never reach the team's inbox. |
+| "The user declined my offer to report a bug, so I will not record the gap." | A declined offer is about that bug report. A request Lookout cannot meet is still recorded as a gap, unless the user asked you not to send anything to the Lookout team. |

@@ -10,7 +10,7 @@ This is the entry point for a new user. It finds the first gate that is not pass
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-get-started` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-get-started lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `lookout` 0.4.0 or later. Before any other `lookout` command, run `lookout version --min 0.4.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `lookout` 0.5.0 or later. Before any other `lookout` command, run `lookout version --min 0.5.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 The gates, in order:
@@ -119,7 +119,7 @@ Every error has a next step. Use this table; do not stop on a bare error.
 
 - Never read, ask for, echo or store a token, a webhook URL, a channel secret or an invite code. The user types an invite code at the hidden prompt of `lookout team join` in their own terminal.
 - Never create, join or leave a team, add a channel or apply a monitor without the user asking for it in this conversation.
-- When something fails that this skill cannot fix, or the user wants something Lookout cannot do, offer to report it with the `lookout-feedback` skill; send nothing unasked.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 - Never claim the user's contracts are monitored, safe or fully covered, or that Lookout responds automatically.
 
 ## When you are tempted

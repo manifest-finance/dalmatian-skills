@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { atLeast } from "../src/version.js";
 
 // Runs from dist/cli/test, so the repo root is three levels up.
 const skill = (name: string) => readFileSync(fileURLToPath(new URL(`../../../skills/${name}/SKILL.md`, import.meta.url)), "utf8");
@@ -69,8 +70,33 @@ test("lookout-feedback confirms before sending and keeps secrets out", () => {
   assert.match(s, /Never put a token, webhook URL, private key/);
   assert.match(s, /Transaction hashes, contract addresses/);
   for (const other of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade"]) {
-    assert.match(skill(other), /offer to report it with the `lookout-feedback` skill; send nothing unasked/, other);
+    const o = skill(other);
+    assert.match(o, /When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked\./, other);
+    assert.match(o, /When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line\./, other);
+    assert.doesNotMatch(o, /or the user wants something Lookout cannot do, offer to report it/, other);
   }
+});
+
+test("lookout-feedback records a feature gap without asking, once, and tells the user (feature gaps design 2026-12-10)", () => {
+  const s = skill("lookout-feedback");
+  assert.match(s, /^description: '[^\n]*the user asked for something Lookout cannot do/m);
+  assert.match(s, /^## Feature gaps$/m);
+  assert.match(s, /lookout feedback gap "<message>"/);
+  for (const line of ["Wanted: ", "Why not: ", "Offered instead: ", "Skill: "]) assert.ok(s.includes(line), line);
+  assert.match(s, /Record it without asking/);
+  assert.match(s, /I've noted this for the Lookout team as a missing feature\./);
+  assert.match(s, /Once per request/);
+  assert.match(s, /Not a gap:/);
+  assert.match(s, /the first team `lookout whoami --json` lists/);
+  assert.match(s, /A denied permission prompt is a no/);
+  assert.match(s, /never push sign-in only to record a gap/);
+  assert.match(s, /Never paste the conversation/);
+  // Final review: an explicit refusal holds; a declined bug-report offer does not stop a gap.
+  assert.match(s, /If the user asks you not to send anything to the Lookout team, record no gap for the rest of the conversation\./);
+  assert.doesNotMatch(s, /The user said no to reporting it, so I will not record the gap/);
+  // `lookout feedback gap` first shipped in 0.5.0: an older CLI passes the guard and then refuses the type.
+  const min = /lookout version --min (\d+\.\d+\.\d+)/.exec(s)![1];
+  assert.ok(atLeast(min, "0.5.0"), `the skill's CLI guard asks for ${min}, older than the first CLI with feedback gap`);
 });
 
 test("lookout-get-started routes every gate to a next step and never acts unasked", () => {
