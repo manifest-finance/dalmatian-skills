@@ -4,12 +4,18 @@ import { api, apiPublic, baseUrl, sameApi } from "../api.js";
 import { clearSignup, readCredentials, readSignup, signupExpired, signupPath, writeSignup } from "../config.js";
 import { emit } from "../output.js";
 import { loginStart, loginWait } from "./auth.js";
+/** A person session stored for the API in use; one for another API is not used here (api.ts). */
+const signedIn = (io) => {
+    const c = readCredentials(io);
+    return c !== null && sameApi(io, c.api_url);
+};
 export async function signup(io, args, json) {
     parseArgs({ args, options: {}, allowPositionals: false });
     baseUrl(io);
     if (io.env.LOOKOUT_TOKEN)
         throw new LookoutError("usage", "LOOKOUT_TOKEN is set, so there is already an account to use; unset it to sign up");
-    if (readCredentials(io))
+    // A session stored for another API does not count here; signing up leaves it as it is.
+    if (signedIn(io))
         throw new LookoutError("usage", "you are signed in; sign up is for use without an account");
     const old = readSignup(io);
     // Another API's account may still be live there, so it is never replaced; the person decides.
@@ -35,15 +41,17 @@ export async function claim(io, args, json) {
     const s = readSignup(io);
     if (!s)
         throw new LookoutError("usage", "nothing to claim; lookout signup opens an account");
-    if (!sameApi(io, s.api_url))
-        throw new LookoutError("usage", "the sign-up was made on a different API");
-    if (!io.env.LOOKOUT_TOKEN && !readCredentials(io)) {
+    if (!sameApi(io, s.api_url)) {
+        throw new LookoutError("usage", `the unclaimed account ${s.team} was opened on another API, ${s.api_url}; `
+            + `to claim it, set LOOKOUT_API_URL to ${s.api_url} and run lookout claim again`);
+    }
+    if (!io.env.LOOKOUT_TOKEN && !signedIn(io)) {
         // The device flow `login` runs; its "signed in" line is dropped so the output is the claim's alone.
         if (!values.wait)
             await loginStart(io, json);
         if (values.start)
             return;
-        await loginWait({ ...io, stdout: () => { } }, json);
+        await loginWait({ ...io, stdout: () => { } }, json, "claim");
     }
     try {
         const t = await api(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } });

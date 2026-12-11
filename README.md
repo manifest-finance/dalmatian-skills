@@ -258,9 +258,9 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 | Command | What it does |
 | --- | --- |
-| `signup` | Open an unclaimed account with no sign-in: 3 monitors, monitors stop after 14 days and the account is deleted after 30 unless it is claimed. Stores the token privately and prints the team slug and dates. Exits 2 when you are signed in, `LOOKOUT_TOKEN` is set, or an unclaimed account is already stored (it replaces one whose deletion date has passed); exits 24 when sign-up is limited. |
+| `signup` | Open an unclaimed account with no sign-in: 3 monitors, monitors stop after 14 days and the account is deleted after 30 unless it is claimed. Stores the token privately and prints the team slug and dates. Exits 2 when you are signed in to the same API, `LOOKOUT_TOKEN` is set, or an unclaimed account is already stored (it replaces one whose deletion date has passed); exits 24 when sign-up is limited. |
 | `claim [--start \| --wait]` | Claim the stored unclaimed account: the team moves to your sign-in on the `personal` plan with a limit of 10 monitors, and the stored sign-up is removed. Without a sign-in it runs the device flow itself; `--start` prints the code and link and exits, `--wait` waits for the approval and then claims. Exits 2 with nothing to claim, and 11 when the account was not found, was claimed by someone else or has expired (the stored sign-up is kept). |
-| `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. |
+| `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. For a signed-in person with a stored unclaimed account on the same API that has not expired, `whoami` says it is waiting, and `whoami --json` adds `unclaimed_team` (`slug`, and `delete_at` when known). |
 | `team create <name>` | Create a team (`--slug <slug>`, otherwise derived from the name). You become its owner, and it starts on the `personal` plan. A team token cannot create teams. |
 | `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt; prefer that, because shell history and command logs keep arguments. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
 | `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. Pass it to that person privately. A team holds at most 50 open invites (exit 18); the CLI cannot list or revoke them yet. A member who is not an owner gets exit 22. |
@@ -294,7 +294,7 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 | 0 | | Success |
 | 1 | `internal` | Unexpected error |
 | 2 | `usage` | Wrong arguments, or missing or refused configuration such as `LOOKOUT_API_URL` |
-| 10 | `unauthorized` | Not signed in, or the session ended |
+| 10 | `unauthorized` | Not signed in, the session ended (the message says so), or the stored unclaimed account is gone |
 | 11 | `not_found` | Team, channel or other resource not found |
 | 12 | `stale_revision` | The server changed since the last `pull` |
 | 13 | `plan_required` | Run `plan` before `apply` |

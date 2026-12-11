@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
@@ -164,13 +164,14 @@ test("logout keeps signup.json and says so", async () => {
   assert.match(ctx.out(), /unclaimed account .* is kept/);
 });
 
-test("a sign-up for a different API is never sent here", async () => {
+test("a sign-up for a different API is never sent here; claim names that API and how to reach it", async () => {
   await run("signup");
   const s = stored();
   writeFileSync(signupPath(), JSON.stringify({ ...s, api_url: "http://127.0.0.1:9" }));
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
   assert.match(ctx.err(), /different API/);
   assert.equal(await ctx.lookout("claim"), EXIT.usage);
+  assert.ok(ctx.err().includes(`the unclaimed account ${s.team} was opened on another API, http://127.0.0.1:9; to claim it, set LOOKOUT_API_URL to http://127.0.0.1:9 and run lookout claim again`), ctx.err());
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
 });
 
@@ -190,15 +191,106 @@ test("LOOKOUT_TOKEN and stored credentials both win over a stored sign-up", asyn
   assert.match(ctx.out(), /^dev@example\.com\n/);
 });
 
-test("a rejected sign-up token keeps signup.json, exits 10 and does not point at login", async () => {
+test("a rejected sign-up token keeps signup.json, exits 10, says the account is gone and names the file signup needs removed", async () => {
   await run("signup");
   const s = stored();
   writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret" }));
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
-  assert.match(ctx.err(), /the stored sign-up token was rejected/);
+  assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token was rejected; the unclaimed account ${s.team} has expired or was deleted, `
+    + `with its monitors. lookout signup refuses while ${signupPath()} exists; remove it to open a new account\n`);
   assert.doesNotMatch(ctx.err(), /lookout login/);
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
   assert.equal(stored().team, s.team);
+  // The message is true: signup refuses while the file is there.
+  assert.equal(await ctx.lookout("signup"), EXIT.usage);
+});
+
+test("a rejected sign-up token whose delete_at has passed says lookout signup opens a new account, and it does", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret", delete_at: new Date(Date.now() - 1000).toISOString() }));
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(ctx.err(), `error[unauthorized]: the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account\n`);
+  assert.equal(await run("signup"), 0, ctx.err());
+  assert.notEqual(stored().team, s.team);
+});
+
+test("a stored sign-up past delete_at is not sent: the same expired message, and no request carries it", async () => {
+  const stub = await startStub((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ user: { id: "token:x", email: "" }, teams: [] })); });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url;
+    mkdirSync(join(ctx.configHome, "lookout"), { recursive: true });
+    writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team: "a-" + "1".repeat(32), token: "lkt_expired_secret", delete_at: new Date(Date.now() - 1000).toISOString() }));
+    assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+    assert.equal(ctx.err(), `error[unauthorized]: the unclaimed account a-${"1".repeat(32)} has expired and is deleted, with its monitors; lookout signup opens a new account\n`);
+    assert.doesNotMatch(ctx.out(), /lookout team create|you are in no team/);
+    assert.deepEqual(stub.authHeaders, []);
+  } finally { await stub.close(); }
+});
+
+test("whoami --json with a person session shows the waiting account as unclaimed_team, never its token", async () => {
+  await run("signup");
+  const s = stored();
+  signIn(ctx);
+  assert.equal(await run("whoami", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()).unclaimed_team, { slug: s.team, delete_at: s.delete_at });
+  const { delete_at, ...older } = s;
+  writeFileSync(signupPath(), JSON.stringify(older));
+  assert.equal(await run("whoami", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()).unclaimed_team, { slug: s.team }, "a file without delete_at");
+});
+
+test("whoami shows no waiting account for an expired sign-up, one for another API, or a sign-up token's own call", async () => {
+  await run("signup");
+  const s = stored();
+  assert.equal(await run("whoami", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).unclaimed_team, undefined, "the caller is the sign-up token itself");
+  signIn(ctx);
+  const files = { expired: { ...s, delete_at: new Date(Date.now() - 1000).toISOString() }, "another API": { ...s, api_url: "http://127.0.0.1:9" } };
+  for (const [label, file] of Object.entries(files)) {
+    writeFileSync(signupPath(), JSON.stringify(file));
+    assert.equal(await run("whoami", "--json"), 0);
+    assert.equal(JSON.parse(ctx.out()).unclaimed_team, undefined, label);
+    assert.equal(await run("whoami"), 0);
+    assert.doesNotMatch(ctx.out(), /is waiting/, label);
+  }
+});
+
+test("a person whose email is empty still sees the waiting account, in text and in --json", async () => {
+  await run("signup");
+  const s = stored();
+  signIn(ctx);
+  ctx.mock.state.users["dev@example.com"].email = "";
+  assert.equal(await run("whoami", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).unclaimed_team.slug, s.team);
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`an unclaimed account ${s.team} is waiting: lookout claim`));
+});
+
+test("a session stored for another API does not block signup here, and the sign-up is then used", async () => {
+  mkdirSync(join(ctx.configHome, "lookout"), { recursive: true });
+  const creds = join(ctx.configHome, "lookout", "credentials.json");
+  const other = JSON.stringify({ api_url: "http://127.0.0.1:9", token_endpoint: "http://127.0.0.1:9/oauth/token", access_token: "other-api-token", refresh_token: "" });
+  writeFileSync(creds, other);
+  assert.equal(await run("signup"), 0, ctx.err());
+  assert.equal(readFileSync(creds, "utf8"), other, "the other API's session is untouched");
+  assert.equal(await run("whoami"), 0, ctx.err());
+  assert.match(ctx.out(), new RegExp(`^unclaimed account\n${stored().team}  unclaimed`));
+});
+
+test("claim --wait with no login in progress names lookout claim --start, not lookout login", async () => {
+  await run("signup");
+  assert.equal(await run("claim", "--wait"), EXIT.usage);
+  assert.equal(ctx.err(), "error[usage]: no login in progress; run: lookout claim --start\n");
+});
+
+test("a plan that does not fit an unclaimed team's limit points at lookout claim, not an upgrade", async () => {
+  await run("signup");
+  const team = stored().team;
+  write(ctx, stringify({ team, revision: 0, monitors: ["a", "b", "c", "d"].map((n) => M(n, { channels: [] })) }));
+  assert.equal(await run("plan"), 0, ctx.err());
+  assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, claim the account: lookout claim\n$/);
+  assert.doesNotMatch(ctx.out(), /lookout upgrade/);
 });
 
 test("signup text omits claim by and deleted when the API sends neither", async () => {

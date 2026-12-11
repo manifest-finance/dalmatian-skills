@@ -125,10 +125,14 @@ test("an expired access token is refreshed silently", async () => {
   assert.equal(ctx.err(), "");
 });
 
-test("a failed refresh is unauthorized, says to log in, and clears credentials", async () => {
+test("a failed refresh is unauthorized, says the session ended and to log in, and clears credentials", async () => {
   await loginViaDeviceFlow(ctx); ctx.mock.revokeAllTokens();
-  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized); assert.match(ctx.err(), /lookout login/);
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(ctx.err(), "error[unauthorized]: your session ended; run: lookout login (agents: lookout login --start, then lookout login --wait)\n");
   assert.equal(existsSync(credsPath()), false);
+  // With nothing stored any more, the next command says not signed in, as for someone who never was.
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; /);
 });
 
 test("logout clears credentials and pending state", async () => {

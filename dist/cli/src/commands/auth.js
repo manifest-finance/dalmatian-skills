@@ -28,17 +28,19 @@ export async function loginStart(io, json) {
     writePrivate(io, PENDING, JSON.stringify(pending));
     emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in }, complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
 }
-export async function loginWait(io, json) {
+/** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
+export async function loginWait(io, json, cmd = "login") {
+    const hint = cmd === "login" ? LOGIN_HINT : `run: lookout ${cmd} (agents: lookout ${cmd} --start, then lookout ${cmd} --wait)`;
     const p = readPrivate(io, PENDING);
     if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string" || typeof p.client_id !== "string"
         || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
         || !(p.interval > 0) || !(p.expires_in > 0)) {
         removePrivate(io, PENDING);
-        throw new LookoutError("usage", "no login in progress; run: lookout login --start");
+        throw new LookoutError("usage", `no login in progress; run: lookout ${cmd} --start`);
     }
     if (!sameApi(io, p.api_url)) {
         removePrivate(io, PENDING);
-        throw new LookoutError("usage", "the pending login was started against a different API; run: lookout login --start");
+        throw new LookoutError("usage", `the pending login was started against a different API; run: lookout ${cmd} --start`);
     }
     const polls = Math.ceil(p.expires_in / p.interval);
     let interval = p.interval * 1000;
@@ -55,19 +57,19 @@ export async function loginWait(io, json) {
         }
         // A server fault says nothing about the device code, so the login stays pending.
         if (r.status >= 500)
-            throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout login --wait`);
+            throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout ${cmd} --wait`);
         if (t.error === "slow_down")
             interval += SLOW_DOWN_STEP_MS;
         else if (t.error !== "authorization_pending") {
             removePrivate(io, PENDING);
             throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
-                : t.error === "expired_token" ? `login expired; ${LOGIN_HINT}` : `login failed; ${LOGIN_HINT}`);
+                : t.error === "expired_token" ? `login expired; ${hint}` : `login failed; ${hint}`);
         }
         if (i < polls - 1)
             await io.sleep(interval);
     }
     removePrivate(io, PENDING);
-    throw new LookoutError("unauthorized", `login expired; ${LOGIN_HINT}`);
+    throw new LookoutError("unauthorized", `login expired; ${hint}`);
 }
 export async function login(io, args, json) {
     const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
@@ -93,8 +95,10 @@ export async function whoami(io, args, json) {
         ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${t.claim_by.slice(0, 10)}` : ""}`)];
     if (!me.teams.length)
         lines.push(NO_TEAM);
-    const waiting = readSignup(io);
-    if (waiting && me.user.email && !signupExpired(waiting))
+    // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
+    const s = readSignup(io);
+    const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;
+    if (waiting)
         lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
-    emit(io, json, me, lines.join("\n"));
+    emit(io, json, waiting ? { ...me, unclaimed_team: { slug: waiting.team, ...(waiting.delete_at && { delete_at: waiting.delete_at }) } } : me, lines.join("\n"));
 }
