@@ -1,5 +1,5 @@
 import { EXIT, LookoutError } from "./errors.js";
-import { clearCredentials, readCredentials, writeCredentials } from "./config.js";
+import { clearCredentials, readCredentials, readSignup, writeCredentials } from "./config.js";
 /**
  * The API used when LOOKOUT_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
  * stable domain; there is no production API yet.
@@ -122,7 +122,7 @@ async function request(io, method, path, token, opts) {
             ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
             ...io.usage,
             ...opts.headers,
-            authorization: `Bearer ${token}`,
+            ...(token !== null ? { authorization: `Bearer ${token}` } : {}),
         },
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     }, opts.deadline);
@@ -150,7 +150,12 @@ async function request(io, method, path, token, opts) {
 }
 /** Credentials written before the client id was configurable were issued to this id. */
 const LEGACY_CLIENT_ID = "lookout-cli";
-const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or lookout signup to start without an account`;
+/** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
+export const apiPublic = (io, method, path, opts = {}) => {
+    baseUrl(io);
+    return request(io, method, path, null, opts);
+};
 export async function api(io, method, path, opts = {}) {
     baseUrl(io); // fail early on an insecure LOOKOUT_API_URL
     const envToken = io.env.LOOKOUT_TOKEN;
@@ -172,8 +177,15 @@ export async function api(io, method, path, opts = {}) {
         }
     }
     const creds = readCredentials(io);
-    if (!creds)
-        throw new LookoutError("unauthorized", NOT_SIGNED_IN);
+    if (!creds) {
+        const s = readSignup(io);
+        if (!s)
+            throw new LookoutError("unauthorized", NOT_SIGNED_IN);
+        // The sign-up token goes only to the API that issued it.
+        if (!sameApi(io, s.api_url))
+            throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
+        return request(io, method, path, s.token, opts);
+    }
     if (!sameApi(io, creds.api_url))
         throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
     try {

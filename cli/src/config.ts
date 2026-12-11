@@ -52,3 +52,15 @@ export function readCredentials(io: Io): Credentials | null {
 
 export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");
+
+/** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
+export interface Signup { api_url: string; team: string; token: string }
+
+export function readSignup(io: Io): Signup | null {
+  const s = readPrivate(io, "signup.json") as Partial<Signup> | null;
+  if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string") return null;
+  return s as Signup;
+}
+
+export const writeSignup = (io: Io, s: Signup): void => writePrivate(io, "signup.json", JSON.stringify(s));
+export const clearSignup = (io: Io): void => removePrivate(io, "signup.json");

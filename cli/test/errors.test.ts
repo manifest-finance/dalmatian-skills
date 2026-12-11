@@ -6,7 +6,7 @@ test("every error code has a distinct exit status matching the table", () => {
   assert.deepEqual(EXIT, { internal: 1, usage: 2, unauthorized: 10, not_found: 11,
     stale_revision: 12, plan_required: 13, prune_required: 14, local_changes: 15,
     validation_failed: 16, unsupported_network: 17, quota_exceeded: 18, unavailable: 19,
-    already_subscribed: 20, upgrade_in_progress: 21, forbidden: 22, team_not_empty: 23 });
+    already_subscribed: 20, upgrade_in_progress: 21, forbidden: 22, team_not_empty: 23, rate_limited: 24 });
   assert.equal(new Set(Object.values(EXIT)).size, Object.keys(EXIT).length);
 });
 test("LookoutError serialises to the wire shape", () => {

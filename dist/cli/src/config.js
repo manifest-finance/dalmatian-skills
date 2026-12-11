@@ -46,3 +46,11 @@ export function readCredentials(io) {
 }
 export const writeCredentials = (io, c) => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io) => removePrivate(io, "credentials.json");
+export function readSignup(io) {
+    const s = readPrivate(io, "signup.json");
+    if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string")
+        return null;
+    return s;
+}
+export const writeSignup = (io, s) => writePrivate(io, "signup.json", JSON.stringify(s));
+export const clearSignup = (io) => removePrivate(io, "signup.json");

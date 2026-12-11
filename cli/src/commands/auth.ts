@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
-import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { clearCredentials, readPrivate, readSignup, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
 import { NO_TEAM } from "../team.js";
@@ -12,7 +12,7 @@ const SLOW_DOWN_STEP_MS = 5000;
 
 interface Pending { api_url: string; client_id: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number }
 
-async function start(io: Io, json: boolean): Promise<void> {
+export async function loginStart(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
   const found = await discover(io);
   const ep = found.endpoints;
@@ -35,7 +35,7 @@ async function start(io: Io, json: boolean): Promise<void> {
     complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
 }
 
-async function wait(io: Io, json: boolean): Promise<void> {
+export async function loginWait(io: Io, json: boolean): Promise<void> {
   const p = readPrivate(io, PENDING) as Partial<Pending> | null;
   if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string" || typeof p.client_id !== "string"
     || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
@@ -77,23 +77,29 @@ async function wait(io: Io, json: boolean): Promise<void> {
 export async function login(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
   if (values.start && values.wait) throw new LookoutError("usage", "use --start or --wait, not both");
-  if (!values.wait) await start(io, json);
-  if (!values.start) await wait(io, json);
+  if (!values.wait) await loginStart(io, json);
+  if (!values.start) await loginWait(io, json);
 }
 
 export async function logout(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
   clearCredentials(io);
   removePrivate(io, PENDING);
-  emit(io, json, { signed_out: true }, "signed out");
+  // The sign-up is kept: deleting it would lose the account.
+  const s = readSignup(io);
+  emit(io, json, { signed_out: true, ...(s && { unclaimed_team: s.team }) },
+    `signed out${s ? `; the unclaimed account ${s.team} is kept, claim it with: lookout claim` : ""}`);
 }
 
-interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null } }[] }
+interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string }[] }
 
 export async function whoami(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
   const me = await api<Me>(io, "GET", "/v1/me");
-  const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
+  const lines = [me.user.email || (me.teams.some((t) => t.claim_by) ? "unclaimed account" : ""),
+    ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${t.claim_by.slice(0, 10)}` : ""}`)];
   if (!me.teams.length) lines.push(NO_TEAM);
+  const waiting = readSignup(io);
+  if (waiting && me.user.email) lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
   emit(io, json, me, lines.join("\n"));
 }

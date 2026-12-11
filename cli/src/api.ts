@@ -1,5 +1,5 @@
 import { EXIT, LookoutError, type ErrorCode } from "./errors.js";
-import { clearCredentials, readCredentials, writeCredentials } from "./config.js";
+import { clearCredentials, readCredentials, readSignup, writeCredentials } from "./config.js";
 import type { Io } from "./main.js";
 
 /**
@@ -119,14 +119,14 @@ export async function oauthPost(io: Io, endpoint: string, form: Record<string, s
  */
 type Opts = { body?: unknown; headers?: Record<string, string>; deadline?: number };
 
-async function request<T>(io: Io, method: string, path: string, token: string, opts: Opts): Promise<T> {
+async function request<T>(io: Io, method: string, path: string, token: string | null, opts: Opts): Promise<T> {
   const r = await send(io, baseUrl(io) + path, {
     method,
     headers: {
       ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
       ...io.usage,
       ...opts.headers,
-      authorization: `Bearer ${token}`,
+      ...(token !== null ? { authorization: `Bearer ${token}` } : {}),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   }, opts.deadline);
@@ -153,7 +153,13 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
 /** Credentials written before the client id was configurable were issued to this id. */
 const LEGACY_CLIENT_ID = "lookout-cli";
 
-const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or lookout signup to start without an account`;
+
+/** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
+export const apiPublic = <T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> => {
+  baseUrl(io);
+  return request<T>(io, method, path, null, opts);
+};
 
 export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
   baseUrl(io);   // fail early on an insecure LOOKOUT_API_URL
@@ -173,7 +179,13 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
   }
 
   const creds = readCredentials(io);
-  if (!creds) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
+  if (!creds) {
+    const s = readSignup(io);
+    if (!s) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
+    // The sign-up token goes only to the API that issued it.
+    if (!sameApi(io, s.api_url)) throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
+    return request<T>(io, method, path, s.token, opts);
+  }
   if (!sameApi(io, creds.api_url)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
 
   try {

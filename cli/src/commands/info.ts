@@ -11,16 +11,25 @@ const table = (rows: string[][]) => {
 
 export async function status(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
-  const r = await api<{ revision: number; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
-    io, "GET", `${await teamPath(io, values)}/status`);
+  const path = await teamPath(io, values);
+  const r = await api<{ revision: number; claim_by?: string; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
+    io, "GET", `${path}/status`);
+  // The status route does not carry the claim deadline; slugs starting a- are reserved for unclaimed teams.
+  const slug = decodeURIComponent(path.split("/").pop()!);
+  if (slug.startsWith("a-")) {
+    const mine = (await api<{ teams: { slug: string; claim_by?: string }[] }>(io, "GET", "/v1/me")).teams.find((t) => t.slug === slug);
+    if (mine?.claim_by) r.claim_by = mine.claim_by;
+  }
+  const unclaimed = r.claim_by
+    ? `unclaimed, ${Math.max(0, Math.ceil((Date.parse(r.claim_by) - Date.now()) / 86_400_000))} days left (claim by ${r.claim_by.slice(0, 10)}): lookout claim\n` : "";
   emit(io, json, r, () => {
-    if (!r.monitors.length) return "no monitors";
+    if (!r.monitors.length) return unclaimed + "no monitors";
     const rows = table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
       ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]);
     // not_running: enabled, but the control plane left it out of the engine's rules; the reason says what to fix.
     const down = r.monitors.filter((m) => m.state === "not_running")
       .map((m) => `${m.name} is not running: ${m.reason?.trim() || "no reason given"}`);
-    return down.length ? [rows, "", ...down].join("\n") : rows;
+    return unclaimed + (down.length ? [rows, "", ...down].join("\n") : rows);
   });
 }
 

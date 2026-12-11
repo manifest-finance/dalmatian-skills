@@ -285,7 +285,7 @@ test("--json errors are the wire shape on stdout", async () => {
 
 test("text errors go to stderr as error[code]: message", async () => {
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
-  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login \(agents: lookout login --start, then lookout login --wait\)\n$/);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login \(agents: lookout login --start, then lookout login --wait\), or lookout signup to start without an account\n$/);
 });
 
 test("LOOKOUT_API_URL must be https, or http only on loopback; anything else is refused before any request", async () => {

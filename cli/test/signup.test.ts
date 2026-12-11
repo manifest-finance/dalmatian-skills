@@ -1,0 +1,181 @@
+import { test, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EXIT } from "../src/errors.js";
+import { setup, signIn, write, M, type Ctx } from "./helpers.js";
+import { stringify } from "yaml";
+
+let ctx: Ctx;
+beforeEach(async () => { ctx = await setup(); });
+afterEach(async () => { await ctx.close(); });
+
+const signupPath = () => join(ctx.configHome, "lookout", "signup.json");
+const stored = () => JSON.parse(readFileSync(signupPath(), "utf8")) as { api_url: string; team: string; token: string };
+/** The command's output must carry neither the sign-up token nor a bearer header. */
+const noSecret = (token: string) => {
+  const all = ctx.out() + ctx.err();
+  assert.ok(!all.includes(token), "token printed");
+  assert.doesNotMatch(all, /lkt_|Bearer/);
+};
+const run = async (...argv: string[]) => {
+  const code = await ctx.lookout(...argv);
+  if (existsSync(signupPath())) noSecret(stored().token);
+  return code;
+};
+
+test("signup opens an account, prints no token and stores it privately", async () => {
+  assert.equal(await run("signup"), 0);
+  const s = stored();
+  assert.match(s.team, /^a-[0-9a-f]{32}$/);
+  assert.match(s.token, /^lkt_/);
+  assert.equal(statSync(signupPath()).mode & 0o777, 0o600);
+  assert.ok(ctx.out().includes(s.team));
+  assert.match(ctx.out(), /3 monitors/);
+  assert.match(ctx.out(), /claim it with: lookout claim/);
+  assert.match(ctx.out(), /claim by \d{4}-\d\d-\d\d, deleted \d{4}-\d\d-\d\d/);
+});
+
+test("signup --json prints the team only", async () => {
+  assert.equal(await run("signup", "--json"), 0);
+  const o = JSON.parse(ctx.out());
+  assert.equal(o.slug, stored().team);
+  assert.equal(o.token, undefined);
+  assert.equal(o.team, undefined);
+});
+
+test("an unclaimed account works for whoami, plan, apply and alerts", async () => {
+  await run("signup");
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), /^unclaimed account\n/);
+  assert.match(ctx.out(), /3 monitors|0 of 3 monitors/);
+  assert.match(ctx.out(), /claim by \d{4}-\d\d-\d\d/);
+  write(ctx, stringify({ team: stored().team, revision: 0, monitors: [M("a", { channels: [] })] }));
+  assert.equal(await run("plan"), 0, ctx.err());
+  assert.equal(await run("apply"), 0, ctx.err());
+  assert.equal(await run("alerts"), 0);
+  assert.equal(await run("whoami", "--json"), 0);
+});
+
+test("status shows the unclaimed line with the days left, and claim_by in --json", async () => {
+  await run("signup");
+  assert.equal(await run("status"), 0);
+  assert.match(ctx.out(), /^unclaimed, 14 days left \(claim by \d{4}-\d\d-\d\d\): lookout claim\nno monitors/);
+  assert.equal(await run("status", "--json"), 0);
+  assert.match(JSON.parse(ctx.out()).claim_by, /^\d{4}-/);
+});
+
+test("a second signup is refused and leaves signup.json alone", async () => {
+  await run("signup");
+  const before = readFileSync(signupPath(), "utf8");
+  assert.equal(await run("signup"), EXIT.usage);
+  assert.ok(ctx.err().includes(stored().team));
+  assert.match(ctx.err(), /lookout claim/);
+  assert.equal(readFileSync(signupPath(), "utf8"), before);
+});
+
+test("signup is refused with a person session or LOOKOUT_TOKEN", async () => {
+  signIn(ctx);
+  assert.equal(await run("signup"), EXIT.usage);
+  assert.equal(existsSync(signupPath()), false);
+  const fresh = await setup();
+  try {
+    fresh.io.env.LOOKOUT_TOKEN = "lkt_envtoken";
+    assert.equal(await fresh.lookout("signup"), EXIT.usage);
+    assert.doesNotMatch(fresh.out() + fresh.err(), /lkt_envtoken/);
+  } finally { await fresh.close(); }
+});
+
+test("the sixth signup from one address is rate_limited with exit 24, and prints no secret", async () => {
+  for (let i = 0; i < 5; i++) {
+    ctx.io.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "lookout-cfg-"));
+    assert.equal(await ctx.lookout("signup"), 0);
+  }
+  ctx.io.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "lookout-cfg-"));
+  assert.equal(await ctx.lookout("signup"), 24);
+  assert.equal(EXIT.rate_limited, 24);
+  assert.match(ctx.err(), /rate_limited/);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
+  assert.equal(await ctx.lookout("signup", "--json"), 24);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
+});
+
+test("claim with no sign-up is a usage error", async () => {
+  assert.equal(await run("claim"), EXIT.usage);
+  assert.match(ctx.err(), /nothing to claim/);
+});
+
+test("claim --start prints the code and link; claim --wait then claims through the device flow", async () => {
+  await run("signup");
+  const { team } = stored();
+  assert.equal(await run("claim", "--start", "--json"), 0);
+  const d = JSON.parse(ctx.out());
+  assert.match(d.verification_uri_complete, /^http/);
+  assert.ok(existsSync(signupPath()));
+  ctx.mock.approve(d.user_code);
+  assert.equal(await run("claim", "--wait"), 0, ctx.err());
+  assert.match(ctx.out(), new RegExp(`claimed ${team}: personal plan, up to 10 monitors`));
+  assert.equal(existsSync(signupPath()), false);
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`${team}.* 10 monitors`));
+});
+
+test("bare claim starts the device flow, waits and claims", async () => {
+  await run("signup");
+  const { team } = stored();
+  ctx.io.sleep = async (ms) => { ctx.sleeps.push(ms); ctx.mock.approve(/([0-9A-F]{4}-[0-9A-F]{4})/.exec(ctx.out())![1]); };
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.ok(ctx.out().includes(`claimed ${team}`));
+  assert.equal(existsSync(signupPath()), false);
+});
+
+test("with a person session whoami names the waiting account, and claim claims directly", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`an unclaimed account ${team} is waiting: lookout claim`));
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.equal(existsSync(signupPath()), false);
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`${team}.* 10 monitors`));
+  assert.doesNotMatch(ctx.out(), /is waiting/);
+  assert.equal(await run("claim"), EXIT.usage);
+});
+
+test("a claim the API answers 404 keeps signup.json and says so", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_wrong_secret" }));
+  signIn(ctx);
+  assert.equal(await ctx.lookout("claim"), EXIT.not_found);
+  assert.match(ctx.err(), /not found or is already claimed/);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer|test-token/);
+  assert.equal(stored().team, s.team);
+  assert.equal(await ctx.lookout("claim", "--json"), EXIT.not_found);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer|test-token/);
+});
+
+test("logout keeps signup.json and says so", async () => {
+  await run("signup");
+  signIn(ctx);
+  assert.equal(await run("logout"), 0);
+  assert.ok(existsSync(signupPath()));
+  assert.match(ctx.out(), /unclaimed account .* is kept/);
+});
+
+test("a sign-up for a different API is never sent here", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, api_url: "http://127.0.0.1:9" }));
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /different API/);
+  assert.equal(await ctx.lookout("claim"), EXIT.usage);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
+});
+
+test("signed out with nothing stored, the hint names lookout signup", async () => {
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /lookout signup to start without an account/);
+});
