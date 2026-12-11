@@ -26,7 +26,7 @@ When you change the sources under `cli/src`, run `npm run compile` and commit th
 | `LOOKOUT_CLIENT_ID` | The OAuth client id `lookout login` sends to the identity provider. Optional: when it is unset, `login` takes the `client_id` that the API's discovery document, `<API URL>/.well-known/oauth-authorization-server`, names. It is not a secret. Set it to override that id, or for a deployment whose discovery document names none (one from before lookout-api#110), where `login` otherwise exits 2 naming `LOOKOUT_CLIENT_ID`. The local mock names and accepts `lookout-cli`. A session keeps the id it was issued to for refreshes. |
 | `LOOKOUT_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. It needs `LOOKOUT_API_URL` set too, even for staging: the CLI never sends it to the default API, so a token meant for another deployment is not sent to staging by mistake (exit 2 instead). |
 | `LOOKOUT_SKILL` | The agent skill running the command, such as `lookout-monitor`. Each skill sets it on the commands it runs; leave it unset when you run the CLI yourself. A value that is not a lowercase skill name is not sent. |
-| `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply` in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
+| `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply`, and the unclaimed account `lookout signup` opened (`signup.json`, readable by you only), in `$XDG_CONFIG_HOME/lookout`, or `~/.config/lookout` when it is not set. |
 
 ### Usage data
 
@@ -48,7 +48,7 @@ There are two ways to work: ask a coding agent with the Lookout skills installed
 
 ### Setup
 
-**Before you start:** ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds. You also need Node 20 or later and read access to this repository.
+**Before you start:** to sign in, ask Bryan to add you to the Lookout staging WorkOS organisation. Sign-in codes come by email, so use the address he adds. Starting without an account, below, needs no such step, but claiming the account later does need a sign-in. You also need Node 20 or later and read access to this repository.
 
 The short way: start your agent in the directory you want to work in and paste this.
 
@@ -96,6 +96,12 @@ The command reaches staging with no configuration, so the agent runs plain `look
    ```
 
    The CLI keeps the session, so the agent uses it without signing in again. If you skip this step, the `lookout-get-started` skill starts the same sign-in from inside the agent, shows you the link and code, and walks you through joining a team.
+
+### Start without an account
+
+An agent with a shell can open a Lookout account for you with no sign-in: `lookout signup`. It stores the account's token privately in `signup.json` in the configuration directory and prints the team slug, `0 of 3 monitors` and the claim date. The account holds 3 monitors. If nobody claims it within 14 days, its monitors stop; after 30 days it is deleted. Sign-up is limited per IP address and in total; when it is limited, `signup` exits 24 and you can sign in instead.
+
+To keep the account, run `lookout claim` in a terminal: it signs you in with the device flow, then moves the account to your sign-in as a team on the `personal` plan with a limit of 10 monitors. An agent uses the two-step form: `lookout claim --start` prints a link and a code, you approve in the browser, then `lookout claim --wait` claims. Until then, `lookout upgrade` is refused for the account, and a monitor with no alert channel keeps its alerts readable only with `lookout alerts`. The agent skills do this only when `lookout whoami` shows you are not signed in and you have not said you have an account or asked to sign in.
 
 ### With an agent
 
@@ -252,6 +258,8 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 | Command | What it does |
 | --- | --- |
+| `signup` | Open an unclaimed account with no sign-in: 3 monitors, monitors stop after 14 days and the account is deleted after 30 unless it is claimed. Stores the token privately and prints the team slug and dates. Exits 2 when you are signed in, `LOOKOUT_TOKEN` is set, or an unclaimed account is already stored (it replaces one whose deletion date has passed); exits 24 when sign-up is limited. |
+| `claim [--start \| --wait]` | Claim the stored unclaimed account: the team moves to your sign-in on the `personal` plan with a limit of 10 monitors, and the stored sign-up is removed. Without a sign-in it runs the device flow itself; `--start` prints the code and link and exits, `--wait` waits for the approval and then claims. Exits 2 with nothing to claim, and 11 when the account was not found, was claimed by someone else or has expired (the stored sign-up is kept). |
 | `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. |
 | `team create <name>` | Create a team (`--slug <slug>`, otherwise derived from the name). You become its owner, and it starts on the `personal` plan. A team token cannot create teams. |
 | `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt; prefer that, because shell history and command logs keep arguments. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
@@ -300,6 +308,7 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 | 21 | `upgrade_in_progress` | `upgrade`: an upgrade for the team is already under way; follow it with `lookout upgrade status --wait` |
 | 22 | `forbidden` | Only a team owner may do this, such as `billing` |
 | 23 | `team_not_empty` | The team still has monitors, a live subscription or an upgrade in progress, so it cannot be deleted |
+| 24 | `rate_limited` | `signup`: sign-up is limited; sign in instead, and do not retry in a loop |
 
 ## Agent skills
 

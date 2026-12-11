@@ -17,6 +17,8 @@ If another Lookout skill sent you here because the team is at its limit, go back
 
 **Billing questions, not an upgrade.** When the user only asks where billing stands (the plan, whether the team pays, when the period ends, a failed payment) or wants to cancel, update the card or see invoices, do not start an upgrade. Pick the target as in step 1, run `lookout billing status --json` (any member or team token may), and report the team, its `plan` and `limit` and its `subscription` as step 8 says. Go on with the rest of step 8 if they want to cancel, update the card or see invoices. When they only ask which plans there are or what they cost, run `lookout plans --json` and show the table as step 3 describes, without asking to start a checkout unless they want one.
 
+**Unclaimed team.** If the team's plan is `unclaimed` (`lookout whoami --json` or `lookout upgrade status --json` shows it), do not start a checkout: the API refuses an upgrade on an unclaimed team, and its message names `lookout claim`. Offer the claim first, whether another skill sent you here or the user asked to upgrade. The steps are `lookout claim --start`, the user approving in the browser, then `lookout claim --wait`: end your turn with the link and code `claim --start` printed, exactly as printed, and run `claim --wait` when the user replies. Never ask for, read or retype any code other than showing what `lookout claim --start` printed. After the claim the team is on `personal` and the limit is 10: go back to the other skill and rerun its `lookout plan`, or, if the user still wants a paid plan, go on with step 1 for the same team. If `claim --wait` exits 11, the account was not found, was claimed by someone else or has expired: say so and never run `lookout signup` to replace it.
+
 ## Flow
 
 1. **Asked?** Start an upgrade only when the user asked for one in this conversation, or said yes when another skill asked whether they want to upgrade. A plan that does not fit is not that yes. If any command here exits 10 (`unauthorized`) or exits 2 naming `LOOKOUT_API_URL`, hand over to the `lookout-setup` skill.
@@ -56,6 +58,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 ## Rules
 
 - Never ask for, read or type card details, and never fill in the payment page.
+- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`.
 - Never say the team is upgraded until `lookout upgrade status` reports `complete`.
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
 - Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation. The one exception is a deployment whose `lookout plans` exits 11 (`not_found`) because its API does not list plans yet: there, the plan is the one that message names, you tell the user its price is not available here, and you still need a fresh yes to that plan by name before starting.
@@ -66,6 +69,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 
 | Thought | Instead |
 | --- | --- |
+| "The team is `unclaimed` and at its limit, so I will start an upgrade." | Do not start a checkout. Offer `lookout claim` first; after it the limit is 10. |
 | "The plan does not fit, so the user obviously wants to upgrade." | Ask. Upgrade only after a yes. |
 | "The user said yes to upgrading, and there is only one paid plan, so I start it." | Show the `lookout plans` table and ask for a yes to that plan and its price first. |
 | "`lookout upgrade` returned unavailable; I will retry until it works." | Report it once and stop. Billing may be switched off on this deployment. |

@@ -1,6 +1,6 @@
 ---
 name: lookout-get-started
-description: 'Use when someone is new to Manifest Lookout or asks to get started: "set up Lookout for me", "get me started with Lookout", "how do I start monitoring", or when a lookout command says "you are in no team yet". Walks sign-in, team, alert channel, first monitor and first alert, one gate at a time.'
+description: 'Use when someone is new to Manifest Lookout or asks to get started: "set up Lookout for me", "get me started with Lookout", "how do I start monitoring", or when a lookout command says "you are in no team yet". Walks sign-in (or an account opened without one), team, alert channel, first monitor and first alert, one gate at a time.'
 ---
 
 # Get started with Lookout
@@ -16,9 +16,9 @@ This is the entry point for a new user. It finds the first gate that is not pass
 The gates, in order:
 
 1. the `lookout` command is installed and configured;
-2. the user is signed in;
+2. the user is signed in, or has an account opened without a sign-in;
 3. the user belongs to a team;
-4. the team has an alert channel;
+4. the team has an alert channel, or the user knows what happens without one;
 5. the team has a monitor;
 6. the monitor has alerted, or the user knows how to see when it does.
 
@@ -36,10 +36,13 @@ Run the checks in order and stop at the first gate that fails. When the user has
 
    It needs Node 20 or later and read access to the repository. Then go on to step 2, which also catches missing configuration.
 
-2. **Signed in.** Run `lookout whoami --json`.
-   - Exit 0: go to step 3 with its result.
+2. **Signed in, or an account without a sign-in.** Run `lookout whoami --json`.
+   - Exit 0: go to step 3 with its result. A team whose `plan` is `unclaimed` belongs to an account opened without a sign-in; sign-in is only for claiming it, so do not sign the user in first.
    - Exit 2 with a message naming `LOOKOUT_API_URL` (a refused URL, or `LOOKOUT_TOKEN` set without one): follow step 2 of the `lookout-setup` skill, which handles both, then come back here with the environment it agreed with the user.
-   - Exit 10: follow steps 2 to 4 of the `lookout-setup` skill to sign in, then come back here. If it exits 10 with a message naming `LOOKOUT_TOKEN`, the token in the environment was rejected: tell the user to replace or unset it; signing in does not replace it.
+   - Exit 10 with a message naming `LOOKOUT_TOKEN`: the token in the environment was rejected. Tell the user to replace or unset it; signing in does not replace it, and neither does `lookout signup`.
+   - Exit 10 with a message saying the stored sign-up token was rejected: the unclaimed account has probably expired or was deleted. Never run `lookout signup` to replace it. Tell the user, and ask whether they have a Lookout account to sign in with; if so, follow steps 2 to 4 of the `lookout-setup` skill.
+   - Any other exit 10, when the user has said they have a Lookout account or has asked to sign in: follow steps 2 to 4 of the `lookout-setup` skill to sign in, then come back here.
+   - Any other exit 10, when the user has not said that: open an account without a sign-in. Run `lookout signup` only when `lookout whoami --json` exits 10 and the user has not said they have a Lookout account and has not asked to sign in. Never run `lookout signup` a second time to get around a limit, and never to replace an account you cannot find. On exit 0 it has stored the account's token privately and printed the team slug, `0 of 3 monitors` and the claim date. Tell the user once: "I opened a Lookout account without a sign-in. It holds 3 monitors. If nobody claims it, its monitors stop after 14 days and it is deleted after 30. To keep it, claim it with `lookout claim`; I can start that whenever you want." Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes. Then run `lookout whoami --json` and go to step 3. If it exits 24 (`rate_limited`), sign-up is limited: say so, offer to sign in instead (steps 2 to 4 of the `lookout-setup` skill), and do not retry. If it exits 2 because an account already exists, quote the message, which names the team and `lookout claim`, and go back to `lookout whoami --json`; do not retry.
    - If sign-in itself is refused, for example the sign-in page does not accept the user's email, or `lookout login --wait` reports the login was denied when the user did not deny it: sign-in is limited to people the Lookout operators have added. Tell the user to ask whoever runs their Lookout deployment to add their email address, and to use that same address when signing in. Stop until they say it is done.
    - Exit 19 (`unavailable`): the API could not be reached. Say so, show the `LOOKOUT_API_URL` in use (it is not secret), or say the default staging API is in use when it is unset, and offer to try again; check that it is the API the user meant.
 
@@ -58,7 +61,7 @@ Run the checks in order and stop at the first gate that fails. When the user has
    - **One team:** use it. Pass `--team <slug>` to every later command in this flow.
    - **Several teams:** ask which one to set up; never pick one. Pass its `--team <slug>` to every later command.
 
-4. **Alert channel.** Run `lookout channel list --team <slug>`. If it prints `no channels`, the user must add one, because a monitor needs somewhere to send its alerts. Run `lookout schema` for the channel types, and ask the user to run this in their own terminal, with a name of their choice and a type from that list:
+4. **Alert channel.** Run `lookout channel list --team <slug>`. A channel is optional. If it prints `no channels`, say: "This monitor will run, but nobody is notified. Its alerts are only visible when you ask me, which runs `lookout alerts`. To be notified in Slack or Discord, run `lookout channel add <name> --type <type> --team <slug>` in your own terminal." Then ask whether they want to add one now. If not, go to step 5; the monitors `lookout-monitor` proposes will show `channels: []`. If so, run `lookout schema` for the channel types, and ask the user to run this in their own terminal, with a name of their choice and a type from that list:
 
    ```sh
    lookout channel add <name> --type <type> --team <slug>
@@ -66,12 +69,12 @@ Run the checks in order and stop at the first gate that fails. When the user has
 
    It asks for the secret, such as the Discord or Slack webhook URL, at a hidden prompt. Never run `channel add` yourself and never ask for the secret: it refuses to run without a terminal, and the secret must not pass through this conversation. Stop until the user says it is added, then list again.
 
-5. **First monitor.** Run `lookout status --team <slug>`. If it prints `no monitors`, ask what they want to watch: a contract in this repository, or a well-known contract such as a token. When they answer, follow the `lookout-monitor` skill with the same `--team <slug>`. It proposes the monitor, shows the `lookout plan` output and applies only after the user says yes. If the plan says `does not fit the team's monitor limit`, `lookout-monitor` asks about an upgrade; do not upgrade from here.
+5. **First monitor.** Run `lookout status --team <slug>`. If it prints `no monitors`, ask what they want to watch: a contract in this repository, or a well-known contract such as a token. When they answer, follow the `lookout-monitor` skill with the same `--team <slug>`. It proposes the monitor, shows the `lookout plan` output and applies only after the user says yes. If the plan says `does not fit the team's monitor limit`, `lookout-monitor` offers the claim on an unclaimed team and an upgrade otherwise; do not upgrade or claim from here unasked.
 
 6. **First alert.** With at least one monitor, read the `lookout status --team <slug>` table (`STATE` and `LAST ALERT` per monitor) and run `lookout alerts --team <slug> --since 7d`. What Lookout reports is that a monitor matched and an alert was recorded. Neither command says which channel an alert was sent to or whether it arrived: an alert names only its monitor, and each monitor sends to its own `channels`. Never say an alert reached a channel.
-   - **Not running.** A monitor in state `not_running` does not alert at all. Quote the reason `status` prints for it (`<name> is not running: <reason>`) and offer to look at it with the `lookout-tune` skill.
+   - **Not running.** A monitor in state `not_running` does not alert at all. Quote the reason `status` prints for it (`<name> is not running: <reason>`) and offer to look at it with the `lookout-tune` skill. On an unclaimed team, monitors stop 14 days after sign-up and the account is deleted after 30: say so and offer the claim (below), and do not promise what claiming restores.
    - **Paused.** A monitor in state `paused` is disabled (`enabled: false`) and does not alert, however long you wait. If every monitor is paused, or the one the user cares about is, say so and offer to enable it with the `lookout-tune` skill, which shows the plan and asks first. Do not tell the user to wait for a matching transaction.
-   - **Alerted.** If `alerts` lists any, say which monitor fired last and when, from Lookout's own record. To confirm delivery, find that monitor's `channels`: create a new temporary directory and run `lookout pull --team <slug> --file <that directory>/lookout.<slug>.yaml`, then read the monitor's entry from that file. A new path has no local edits, so this never exits 15 and never touches the user's own `lookout.yaml` or `lookout.<slug>.yaml`. Ask the user to check that the alert is in that channel. Report delivery as unconfirmed until they say it is. If it is not there, the channel's webhook or its permissions are the likely cause: offer to report it with `lookout-feedback`.
+   - **Alerted.** If `alerts` lists any, say which monitor fired last and when, from Lookout's own record. To confirm delivery, find that monitor's `channels`: create a new temporary directory and run `lookout pull --team <slug> --file <that directory>/lookout.<slug>.yaml`, then read the monitor's entry from that file. A new path has no local edits, so this never exits 15 and never touches the user's own `lookout.yaml` or `lookout.<slug>.yaml`. If its `channels` is `[]`, nobody was notified: the alert is only readable with `lookout alerts`. Otherwise ask the user to check that the alert is in that channel. Report delivery as unconfirmed until they say it is. If it is not there, the channel's webhook or its permissions are the likely cause: offer to report it with `lookout-feedback`.
    - **No alerts in 7 days, active monitors.** Say there were no alerts in the last 7 days. If `LAST ALERT` in `status` shows an older time, mention it: the monitor has fired before. Otherwise say that is expected until something on-chain matches an active monitor: a quiet condition, such as a very large transfer, may not fire for a long time. There is no test alert, so this flow cannot confirm delivery before a real alert. To see alerts as they happen, the user watches the monitor's channel, or runs `lookout alerts --team <slug> --since 1h`. To get more or fewer alerts, offer the `lookout-tune` skill.
 
 7. **Report.** End your turn with this report, filled from the commands you ran. Write `not yet` for a gate that is not passed and `none` for a missing value:
@@ -92,6 +95,14 @@ Run the checks in order and stop at the first gate that fails. When the user has
 
    When every gate is passed, the next step is one of: invite teammates, which an owner does in their own terminal with `lookout team invite --team <slug>`, passing each code privately; propose monitors for contracts in this repository that no monitor watches, with `lookout-monitor`; or nothing. Do not start it.
 
+## Claim the account
+
+Claim only when the user asks, or says yes to your offer. The steps are `lookout claim --start`, the user approving in the browser, then `lookout claim --wait`. Claiming needs a sign-in, which the CLI starts itself; a sign-in the sign-in page refuses is limited as in step 2.
+
+1. Run `lookout claim --start`. If it prints `claimed ...`, the account was already tied to a signed-in person and is done. Otherwise it prints a link and a code and exits. End your turn with that link and code exactly as printed, and ask the user to reply once they have approved in the browser. Never ask for, read or retype any code other than showing what `lookout claim --start` printed.
+2. When they reply, run `lookout claim --wait`. It waits for the approval and then claims.
+3. On success the team is on plan `personal` with a limit of 10 monitors, and the stored sign-up is removed. Run `lookout whoami --json` and report it. If it exits 11, the account was not found, was claimed by someone else or has expired, and the stored sign-up is kept: say so, never run `lookout signup` to replace it, and ask whether they have a Lookout account to sign in with. If the login was denied or the code expired, offer to start again with `lookout claim --start`.
+
 ## When a command fails
 
 Every error has a next step. Use this table; do not stop on a bare error.
@@ -102,16 +113,18 @@ Every error has a next step. Use this table; do not stop on a bare error.
 | 2, naming `LOOKOUT_CLIENT_ID` | An API that names no client id | Ask the user for the value; never guess one |
 | 2, `you are in no team yet` | Gate 3 | Step 3: join with an invite code, or create a team |
 | 2, `choose a team with --team` | Several teams | Ask which one; pass its `--team` |
-| 10 | Not signed in, or the session ended | Step 2 |
+| 10 | Not signed in, or the session ended; with a stored sign-up, the unclaimed account expired | Step 2 |
 | 1 (`internal`) | The API or the CLI failed in a way it could not classify | Quote the message. Do not retry a write until you have read the state again (below), and offer `lookout-feedback` |
 | 11 | No such team for this user, or a spent invite code | Run `lookout whoami --json` and use a slug it lists; for a code, the user needs a new one from an owner |
+| 11, from `claim` | The account was not found, was claimed by someone else or has expired | The stored sign-up is kept. Say so; never run `lookout signup` to replace it; ask whether the user has an account to sign in with |
 | 15 (`local_changes`) | `pull` found local edits in an existing monitor file | Never run `--force` from this flow and never ask the user to discard edits. Pull into a new temporary `--file` instead, as in step 6. If you cannot, report delivery as unconfirmed and ask the user which channel the monitor sends to |
 | 16 | The server rejected the input | Quote its message and ask the user how to change the input |
 | 18, from `team create` | The person has created the most teams allowed | Offer to join a team instead |
 | 18, from `team invite` | The team has the most open invites allowed (the message names the number) | Open invites expire after 7 days. The CLI cannot list or revoke them yet; an owner can wait, or revoke one through another client of the API |
-| 18, from `plan` or `apply` | The team's monitor limit | `lookout-monitor` or `lookout-tune` asks about an upgrade; do not upgrade from here |
+| 18, from `plan` or `apply` | The team's monitor limit | `lookout-monitor` or `lookout-tune` offers the claim when the team's plan is `unclaimed` and asks about an upgrade otherwise; do not upgrade from here |
 | 19 | The API could not be reached, or it answered 503 | Say so. For a read, offer to try again. For a write, read the state again first (below) |
 | 22 | Only a team owner may do this, such as `team invite` | Ask an owner of the team to do it |
+| 24 | `rate_limited`: sign-up is limited | Say so, offer to sign in instead (steps 2 to 4 of the `lookout-setup` skill), and never retry in a loop |
 
 **A write with an unclear outcome.** When `team create` or `team join` exits 1 or 19, the request may still have taken effect. Run `lookout whoami --json` before anything else: if the team is now listed, the write succeeded, so do not repeat it. A repeated `team create` would fail on the taken slug or make a second team. Only when the team is absent, offer to try again.
 
@@ -119,6 +132,7 @@ Every error has a next step. Use this table; do not stop on a bare error.
 
 - Never read, ask for, echo or store a token, a webhook URL, a channel secret or an invite code. The user types an invite code at the hidden prompt of `lookout team join` in their own terminal.
 - Never create, join or leave a team, add a channel or apply a monitor without the user asking for it in this conversation.
+- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`.
 - When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 - Never claim the user's contracts are monitored, safe or fully covered, or that Lookout responds automatically.
 
@@ -132,4 +146,8 @@ Every error has a next step. Use this table; do not stop on a bare error.
 | "No alerts yet, so the monitor is broken." | Check `lookout status` for `not_running` or `paused`. Otherwise nothing matched in the window you read; there is no test alert. |
 | "`alerts` lists one, so the user got it in their channel." | Lookout records the match, not the delivery. Ask the user to check the monitor's channel. |
 | "The user has the invite code; running `team join <code>` for them is quicker." | Ask them to run `lookout team join` in their own terminal, where the code goes in at a hidden prompt. |
+| "The user wants alerts, so I will ask for the webhook." | Ask them to run `lookout channel add` in their own terminal, where the secret goes in at a hidden prompt. Never ask for it. |
+| "The account is unclaimed, so I will sign the user in first." | Do not. Sign-in is only for the claim, and only when the user wants it. |
+| "`lookout signup` is limited or the account is gone; I will run it again." | Never. Offer sign-in, or ask whether the user has an account. |
+| "The account is open, so the user has agreed to monitors." | Opening it is not a yes. Show the plan and wait for one. |
 | "The monitor is obvious; I will apply it here." | Hand over to `lookout-monitor`, which shows the plan and waits for a yes. |

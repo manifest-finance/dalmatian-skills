@@ -136,3 +136,50 @@ test("every skill attributes its commands with LOOKOUT_SKILL set to its own name
     assert.match(skill(name), new RegExp(`Put \`LOOKOUT_SKILL=${name}\` in front of every \`lookout\` command`), name);
   }
 });
+
+test("lookout-get-started opens an account without a sign-in only under the opening rule, and says what it costs", () => {
+  const s = skill("lookout-get-started");
+  assert.match(s, /Run `lookout signup` only when `lookout whoami --json` exits 10 and the user has not said they have a Lookout account and has not asked to sign in/);
+  assert.match(s, /Never run `lookout signup` a second time to get around a limit, and never to replace an account you cannot find/);
+  assert.match(s, /I opened a Lookout account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30\. To keep it, claim it with `lookout claim`; I can start that whenever you want\./);
+  assert.match(s, /Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes/);
+  assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/);
+  assert.match(s, /Never ask for, read or retype any code other than showing what `lookout claim --start` printed/);
+  assert.ok(s.includes("| 24 |"), "exit 24");
+  assert.match(s, /\| 24 \|[^\n]*`rate_limited`[^\n]*sign in[^\n]*never retry in a loop/i);
+  assert.match(s, /The user wants alerts, so I will ask for the webhook/);
+  assert.match(s, /The account is unclaimed, so I will sign the user in first/);
+});
+
+test("lookout-get-started and lookout-monitor make a channel optional and say what that costs", () => {
+  for (const name of ["lookout-get-started", "lookout-monitor"]) {
+    const s = skill(name);
+    assert.match(s, /This monitor will run, but nobody is notified\. Its alerts are only visible when you ask me, which runs `lookout alerts`\. To be notified in Slack or Discord, run `lookout channel add <name> --type <type> --team <slug>` in your own terminal\./, name);
+    assert.match(s, /Never run `channel add` yourself|never create one yourself/, name);
+  }
+  const m = skill("lookout-monitor");
+  assert.match(m, /`channels: \[\]`/);
+  assert.doesNotMatch(m, /needs? (a|an|at least one) (alert )?channel/);
+  assert.doesNotMatch(skill("lookout-get-started"), /the user must add one, because a monitor needs somewhere/);
+});
+
+test("a plan refused at the limit on an unclaimed team offers the claim, not an upgrade", () => {
+  for (const name of ["lookout-monitor", "lookout-tune", "lookout-upgrade"]) {
+    const s = skill(name);
+    assert.match(s, /`unclaimed`/, name);
+    assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/, name);
+    assert.match(s, /limit is 10/, name);
+    assert.match(s, /Never ask for, read or retype any code other than showing what `lookout claim --start` printed/, name);
+  }
+  assert.match(skill("lookout-upgrade"), /do not start a checkout/);
+});
+
+test("every skill mentions a claim deadline within 3 days, once per conversation, with the date", () => {
+  for (const name of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade", "lookout-feedback"]) {
+    assert.match(skill(name), /When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date/, name);
+  }
+});
+
+test("lookout-setup does not sign in to revive an expired unclaimed account", () => {
+  assert.match(skill("lookout-setup"), /stored sign-up token[^\n]*signing in does not revive it[^\n]*never run `lookout signup`/);
+});
