@@ -180,3 +180,40 @@ test("the cap counts live teams only: a team past delete_at frees its place", as
   now += 30 * 86_400_000 + 1;
   assert.equal((await signup()).status, 201);
 });
+
+test("when the address and the cap both refuse, the answer is ip, as the API gives; the cap names no command", async () => {
+  await boot({ maxUnclaimed: 5 });
+  for (let i = 0; i < 5; i++) assert.equal((await signup()).status, 201);
+  assert.deepEqual((await signup()).body.error.details, { reason: "ip" });
+  now += 3_600_000;
+  const full = await signup();
+  assert.deepEqual([full.status, full.body.error.details], [429, { reason: "cap" }]);
+  assert.doesNotMatch(full.body.error.message, /auth login/);
+});
+
+test("an unclaimed team cannot declare functions at plan or apply; an events-only list passes, and so do functions once claimed", async () => {
+  await boot();
+  const { team, token } = (await signup()).body;
+  const fn = { name: "F", network: "ethereum_mainnet", address: "0x0000000000000000000000000000000000000001", functions: ["function sweep(address token, address to)"], severity: "INFO", channels: [] };
+  const list = [M("E"), fn];
+  const refused = [{ monitor: "F", field: "functions", message: "an unclaimed account cannot watch function calls; claim the account first: lookout claim" }];
+  const plan = (monitors: unknown[], base: number, t = token) =>
+    call("POST", `/v1/teams/${team.slug}/plan`, "/v1/teams/{team}/plan", { token: t, body: { base_revision: base, monitors } });
+  const p = await plan(list, 0);
+  assert.equal(p.status, 422);
+  assert.equal(p.body.error.code, "validation_failed");
+  assert.deepEqual(p.body.error.details.errors, refused);
+  // A plan issued while the rule did not hold for the team: the apply refuses the same way.
+  mock.state.teams[team.slug].plan = "personal";
+  const issued = await plan(list, 0);
+  assert.equal(issued.status, 200);
+  mock.state.teams[team.slug].plan = "unclaimed";
+  const a = await call("PUT", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", {
+    token, headers: { "if-match": "0" }, body: { plan_id: issued.body.plan_id, monitors: list, prune: false },
+  });
+  assert.equal(a.status, 422);
+  assert.deepEqual(a.body.error.details.errors, refused);
+  assert.equal((await apply(team.slug, token, ["E"])).status, 200);
+  assert.equal((await claim(team.slug, { token })).status, 200);
+  assert.equal((await plan(list, 1, "test-token")).status, 200);
+});

@@ -79,6 +79,8 @@ export interface MockHandle {
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
+/** lookout-api src/domain/unclaimed.ts UNCLAIMED_NO_FUNCTIONS, word for word. */
+const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: lookout claim";
 /** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
 export const CLIENT_ID = "lookout-cli";
 const SCHEMA = {
@@ -349,13 +351,16 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const signups = new Map<string, number>();
   const maxUnclaimed = opts.maxUnclaimed ?? 100;
   route("POST", "/v1/signup", false, (c) => {
-    if (Object.values(state.teams).filter((t) => t.plan === "unclaimed" && live(t)).length >= maxUnclaimed) {
-      throw new ApiError("rate_limited", "sign-up is closed for now; sign in with lookout auth login", { reason: "cap" });
-    }
+    // The API's order: sign-up off, then the address's hour, then the cap, so ip wins when both refuse. A refused
+    // sign-up counts toward neither. A team frees its place in the cap at delete_at here; in the API only when the
+    // hourly sweep removes it.
+    const closed = new ApiError("rate_limited", "sign-up is closed for now; try again later", { reason: "cap" });
+    if (maxUnclaimed === 0) throw closed;
     const hourKey = `${c.ip}:${Math.floor(now() / 3_600_000)}`;
-    const n = (signups.get(hourKey) ?? 0) + 1;
-    signups.set(hourKey, n);
-    if (n > 5) throw new ApiError("rate_limited", "too many sign-ups from this address; try again in an hour", { reason: "ip" });
+    const n = signups.get(hourKey) ?? 0;
+    if (n >= 5) throw new ApiError("rate_limited", "too many sign-ups from this address; try again in an hour", { reason: "ip" });
+    if (Object.values(state.teams).filter((t) => t.plan === "unclaimed" && live(t)).length >= maxUnclaimed) throw closed;
+    signups.set(hourKey, n + 1);
     const createdAt = now(), id = randomBytes(16).toString("hex");
     const token = `lkt_${id}_${randomBytes(32).toString("base64url")}`;
     const expiresAt = createdAt + 90 * 86_400_000;
@@ -528,6 +533,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const { errors, badNetwork } = validate(monitors, t.channels.map((c) => c.name), SCHEMA.networks);
     if (errors.length) throw new ApiError("validation_failed", `${errors.length} validation error(s)`, { errors });
     if (badNetwork) throw new ApiError("unsupported_network", `network ${badNetwork} is not supported`, { network: badNetwork });
+    // As the API: function declarations are shared per address, so an unclaimed team may declare none.
+    const fns = t.plan === "unclaimed" ? monitors.filter((m) => Array.isArray(m.functions) && m.functions.length > 0) : [];
+    if (fns.length) {
+      throw new ApiError("validation_failed", `${fns.length} validation error(s)`, {
+        errors: fns.map((m) => ({ monitor: String(m.name), field: "functions", message: UNCLAIMED_NO_FUNCTIONS })),
+      });
+    }
     return monitors as Monitor[];
   };
   const stale = (t: MockTeam) => new ApiError("stale_revision", `team revision is ${t.revision}`, { current_revision: t.revision });
