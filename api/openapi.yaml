@@ -110,13 +110,7 @@ paths:
           description: Unclaimed team created
           content:
             application/json:
-              schema:
-                type: object
-                required: [team, token]
-                additionalProperties: false
-                properties:
-                  team: { $ref: "#/components/schemas/TeamSummary" }
-                  token: { type: string }
+              schema: { $ref: "#/components/schemas/SignupResult" }
         "429":
           description: Too many sign-ups from this address, or sign-up is closed (rate_limited)
           content:
@@ -1517,6 +1511,13 @@ components:
         role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
         claim_by: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; monitors stop after this time }
         delete_at: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; the team is deleted at this time }
+    SignupResult:
+      type: object
+      required: [team, token]
+      additionalProperties: false
+      properties:
+        team: { $ref: "#/components/schemas/TeamSummary" }
+        token: { type: string, description: The team token; no other call returns it }
     TeamCreate:
       type: object
       required: [name]
