@@ -43,7 +43,7 @@ export interface MockTeam {
   createdBy?: string;
   /** Submissions from POST /feedback (lookout-api ADR-0014), oldest first; created by the first one. */
   feedback?: MockFeedback[];
-  /** Set on an unclaimed team (epoch ms): monitors stop at claimBy, the team is gone at deleteAt. */
+  /** Set on an unclaimed team (epoch ms): claimBy is the deadline the API reports (the mock does not stop monitors at it), the team is gone at deleteAt. */
   claimBy?: number;
   deleteAt?: number;
 }
@@ -349,7 +349,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const signups = new Map<string, number>();
   const maxUnclaimed = opts.maxUnclaimed ?? 100;
   route("POST", "/v1/signup", false, (c) => {
-    if (Object.values(state.teams).filter((t) => t.plan === "unclaimed").length >= maxUnclaimed) {
+    if (Object.values(state.teams).filter((t) => t.plan === "unclaimed" && live(t)).length >= maxUnclaimed) {
       throw new ApiError("rate_limited", "sign-up is closed for now; sign in with lookout auth login", { reason: "cap" });
     }
     const hourKey = `${c.ip}:${Math.floor(now() / 3_600_000)}`;
@@ -368,7 +368,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       id, team: t.slug, name: "sign-up", token, created_by: "", created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),
     });
     state.users[`token:${id}`] = { id: `token:${id}`, email: "" };
-    accessTokens.set(token, { email: `token:${id}`, expired: false });
+    accessTokens.set(token, { email: `token:${id}`, expired: false, expiresAt });
     state.teams[t.slug] = t;
     return { status: 201, body: { team: summary(t, `token:${id}`), token } };
   });

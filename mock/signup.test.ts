@@ -118,13 +118,30 @@ test("claim stops at the cap of created teams with 403 quota_exceeded", async ()
   assert.equal(r.body.error.code, "quota_exceeded");
 });
 
-test("past delete_at the team answers 404, is left out of /v1/me and cannot be claimed", async () => {
+test("past delete_at the token stops, the team is left out of /v1/me and cannot be claimed", async () => {
   await boot();
   const { team, token } = (await signup()).body;
   now += 30 * 86_400_000 + 1;
-  assert.equal((await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token })).status, 404);
-  assert.equal((await claim(team.slug, { token: "x" })).status, 404);
+  assert.equal((await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token })).status, 401);
+  const other = (await signup()).body;
+  const expired = await claim(team.slug, { token });
+  const refused = await claim(other.team.slug, { token: "lkt_wrong" });
+  assert.deepEqual([expired.status, expired.body], [404, refused.body]);
+  assert.equal(refused.status, 404);
   assert.equal((await call("GET", "/v1/me", "/v1/me")).body.teams.some((t: any) => t.slug === team.slug), false);
+});
+
+test("/v1/me with a sign-up token lists exactly the unclaimed team and an empty email", async () => {
+  await boot();
+  const { team, token } = (await signup()).body;
+  await signup();
+  const me = await call("GET", "/v1/me", "/v1/me", { token });
+  assert.equal(me.status, 200);
+  assert.equal(me.body.user.email, "");
+  assert.deepEqual(me.body.teams, [{ ...team, role: "member" }]);
+  // Like a token from POST /tokens, it stops answering at its expiry.
+  now += 30 * 86_400_000 + 1;
+  assert.equal((await call("GET", "/v1/me", "/v1/me", { token })).status, 401);
 });
 
 test("POST /v1/teams refuses a given or derived slug that starts with a-", async () => {
@@ -153,4 +170,12 @@ test("sign-up is 429 rate_limited cap at the cap, and when the cap is 0", async 
   await mock.close();
   await boot({ maxUnclaimed: 0 });
   assert.deepEqual((await signup()).body.error.details, { reason: "cap" });
+});
+
+test("the cap counts live teams only: a team past delete_at frees its place", async () => {
+  await boot({ maxUnclaimed: 1 });
+  assert.equal((await signup()).status, 201);
+  assert.equal((await signup()).status, 429);
+  now += 30 * 86_400_000 + 1;
+  assert.equal((await signup()).status, 201);
 });
