@@ -64,7 +64,7 @@ The people who build Lookout want to know every time a user asks for something L
 
 - One submission per problem. Do not send the same bug report, feature request or feedback twice, and never send one unasked. Feature gaps follow their own section above.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
-- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`.
+- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`. If `claim_by` has passed, say the monitors have stopped and that claiming starts them again. If `delete_at` is within 3 days, say once that the account is deleted that day unless it is claimed.
 - Never promise a fix, a reply or a date: the report goes to the team, and nobody answers through the CLI.
 
 ## When you are tempted

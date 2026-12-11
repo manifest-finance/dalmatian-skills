@@ -78,7 +78,7 @@ If another Lookout skill sent you here because a command exited 10, or exited 2 
 ## Rules
 
 - Never read, ask for or echo a token or webhook URL; the CLI stores credentials itself.
-- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`.
+- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`. If `claim_by` has passed, say the monitors have stopped and that claiming starts them again. If `delete_at` is within 3 days, say once that the account is deleted that day unless it is claimed.
 - Never claim the repository is monitored, safe or fully covered, or that Lookout responds automatically.
 - When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 

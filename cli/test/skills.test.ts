@@ -144,7 +144,12 @@ test("lookout-get-started opens an account without a sign-in only under the open
   assert.match(s, /I opened a Lookout account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30\. To keep it, claim it with `lookout claim`; I can start that whenever you want\./);
   assert.match(s, /Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes/);
   assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/);
-  assert.match(s, /Never ask for, read or retype any code other than showing what `lookout claim --start` printed/);
+  assert.match(s, /Show the link and code `lookout claim --start` printed, exactly as printed; you handle no other code or secret/);
+  assert.match(s, /Claim only when the user asks, or says yes to your offer/);
+  // An ended session and a new user look the same to the CLI, so the agent says so and gives the way out.
+  assert.match(s, /Exit 10 covers both a new user and a person whose session ended/);
+  assert.match(s, /\| 10 \|[^\n]*both a new user and a session that ended/);
+  assert.match(s, /If you already have a Lookout account, tell me and I will sign you in instead; this new account can then be claimed into yours with `lookout claim`, or left to expire\./);
   assert.ok(s.includes("| 24 |"), "exit 24");
   assert.match(s, /\| 24 \|[^\n]*`rate_limited`[^\n]*sign in[^\n]*never retry in a loop/i);
   assert.match(s, /The user wants alerts, so I will ask for the webhook/);
@@ -159,8 +164,16 @@ test("lookout-get-started and lookout-monitor make a channel optional and say wh
   }
   const m = skill("lookout-monitor");
   assert.match(m, /`channels: \[\]`/);
-  assert.doesNotMatch(m, /needs? (a|an|at least one) (alert )?channel/);
-  assert.doesNotMatch(skill("lookout-get-started"), /the user must add one, because a monitor needs somewhere/);
+  assert.match(m, /ask which channel each severity goes to only when the team has at least one; with none, go straight to the no-channel text/);
+  for (const name of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune"]) {
+    const s = skill(name);
+    assert.doesNotMatch(s, /a monitor needs somewhere to send its alerts/, name);
+    assert.doesNotMatch(s, /must add (a|one|an alert) channel|user must add one/i, name);
+  }
+  const readme = readFileSync(fileURLToPath(new URL("../../../README.md", import.meta.url)), "utf8");
+  assert.doesNotMatch(readme, /in a team, an alert channel, a first monitor/);
+  assert.doesNotMatch(readme, /asks you to add a channel/);
+  assert.match(readme, /a channel is offered, not required/);
 });
 
 test("a plan refused at the limit on an unclaimed team offers the claim, not an upgrade", () => {
@@ -169,7 +182,10 @@ test("a plan refused at the limit on an unclaimed team offers the claim, not an 
     assert.match(s, /`unclaimed`/, name);
     assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/, name);
     assert.match(s, /limit is 10/, name);
-    assert.match(s, /Never ask for, read or retype any code other than showing what `lookout claim --start` printed/, name);
+    assert.match(s, /Show the link and code `lookout claim --start` printed, exactly as printed; you handle no other code or secret/, name);
+    assert.match(s, /run `lookout claim --start` only after the user says yes to the claim/, name);
+    assert.match(s, /A request to upgrade is a yes to upgrading, not to claiming: say the claim comes first and ask/, name);
+    assert.match(s, /If the user declines the claim, stop: say the account stays at 3 monitors and they can ask to claim later\. Never offer an upgrade on an unclaimed team/, name);
   }
   assert.match(skill("lookout-upgrade"), /do not start a checkout/);
 });
@@ -177,6 +193,14 @@ test("a plan refused at the limit on an unclaimed team offers the claim, not an 
 test("every skill mentions a claim deadline within 3 days, once per conversation, with the date", () => {
   for (const name of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade", "lookout-feedback"]) {
     assert.match(skill(name), /When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date/, name);
+  }
+});
+
+test("the deadline rule covers a claim date that has passed and an account about to be deleted", () => {
+  for (const name of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade", "lookout-feedback"]) {
+    const s = skill(name);
+    assert.match(s, /If `claim_by` has passed, say the monitors have stopped and that claiming starts them again/, name);
+    assert.match(s, /If `delete_at` is within 3 days, say once that the account is deleted that day unless it is claimed/, name);
   }
 });
 
