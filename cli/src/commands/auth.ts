@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
-import { clearCredentials, readPrivate, readSignup, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { clearCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
 import { NO_TEAM } from "../team.js";
@@ -100,6 +100,6 @@ export async function whoami(io: Io, args: string[], json: boolean): Promise<voi
     ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${t.claim_by.slice(0, 10)}` : ""}`)];
   if (!me.teams.length) lines.push(NO_TEAM);
   const waiting = readSignup(io);
-  if (waiting && me.user.email) lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
+  if (waiting && me.user.email && !signupExpired(waiting)) lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
   emit(io, json, me, lines.join("\n"));
 }

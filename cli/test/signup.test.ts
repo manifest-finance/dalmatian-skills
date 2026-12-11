@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
-import { setup, signIn, write, M, type Ctx } from "./helpers.js";
+import { setup, signIn, startStub, write, M, type Ctx } from "./helpers.js";
 import { stringify } from "yaml";
 
 let ctx: Ctx;
@@ -12,7 +12,7 @@ beforeEach(async () => { ctx = await setup(); });
 afterEach(async () => { await ctx.close(); });
 
 const signupPath = () => join(ctx.configHome, "lookout", "signup.json");
-const stored = () => JSON.parse(readFileSync(signupPath(), "utf8")) as { api_url: string; team: string; token: string };
+const stored = () => JSON.parse(readFileSync(signupPath(), "utf8")) as { api_url: string; team: string; token: string; delete_at?: string };
 /** The command's output must carry neither the sign-up token nor a bearer header. */
 const noSecret = (token: string) => {
   const all = ctx.out() + ctx.err();
@@ -49,8 +49,7 @@ test("an unclaimed account works for whoami, plan, apply and alerts", async () =
   await run("signup");
   assert.equal(await run("whoami"), 0);
   assert.match(ctx.out(), /^unclaimed account\n/);
-  assert.match(ctx.out(), /3 monitors|0 of 3 monitors/);
-  assert.match(ctx.out(), /claim by \d{4}-\d\d-\d\d/);
+  assert.match(ctx.out(), new RegExp(`\\n${stored().team}  unclaimed  0 of 3 monitors  claim by \\d{4}-\\d\\d-\\d\\d\\n$`));
   write(ctx, stringify({ team: stored().team, revision: 0, monitors: [M("a", { channels: [] })] }));
   assert.equal(await run("plan"), 0, ctx.err());
   assert.equal(await run("apply"), 0, ctx.err());
@@ -150,7 +149,7 @@ test("a claim the API answers 404 keeps signup.json and says so", async () => {
   writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_wrong_secret" }));
   signIn(ctx);
   assert.equal(await ctx.lookout("claim"), EXIT.not_found);
-  assert.match(ctx.err(), /not found or is already claimed/);
+  assert.match(ctx.err(), /was not found, was claimed by someone else, or has expired; lookout whoami shows your teams/);
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer|test-token/);
   assert.equal(stored().team, s.team);
   assert.equal(await ctx.lookout("claim", "--json"), EXIT.not_found);
@@ -178,4 +177,84 @@ test("a sign-up for a different API is never sent here", async () => {
 test("signed out with nothing stored, the hint names lookout signup", async () => {
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
   assert.match(ctx.err(), /lookout signup to start without an account/);
+});
+
+test("LOOKOUT_TOKEN and stored credentials both win over a stored sign-up", async () => {
+  await run("signup");
+  ctx.io.env.LOOKOUT_TOKEN = "test-token";
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), /^dev@example\.com\n/);
+  delete ctx.io.env.LOOKOUT_TOKEN;
+  signIn(ctx);
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), /^dev@example\.com\n/);
+});
+
+test("a rejected sign-up token keeps signup.json, exits 10 and does not point at login", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret" }));
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /the stored sign-up token was rejected/);
+  assert.doesNotMatch(ctx.err(), /lookout login/);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
+  assert.equal(stored().team, s.team);
+});
+
+test("signup text omits claim by and deleted when the API sends neither", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ team: { slug: "a-" + "1".repeat(32), name: "Unclaimed", plan: "unclaimed", monitors: { current: 0, limit: 3 }, role: "member" }, token: "lkt_stub" }));
+  });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url;
+    assert.equal(await ctx.lookout("signup"), 0);
+    assert.doesNotMatch(ctx.out(), /undefined|claim by/);
+    assert.match(ctx.out(), /3 monitors\nclaim it with: lookout claim/);
+  } finally { await stub.close(); }
+});
+
+test("a claim that already committed is recognised: signup.json is cleared and claim exits 0", async () => {
+  await run("signup");
+  const saved = readFileSync(signupPath(), "utf8");
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.equal(existsSync(signupPath()), false);
+  writeFileSync(signupPath(), saved);
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.match(ctx.out(), new RegExp(`claimed ${JSON.parse(saved).team}`));
+  assert.equal(existsSync(signupPath()), false);
+});
+
+test("a sign-up past delete_at is replaced by signup, with a one-line notice and no waiting line", async () => {
+  await run("signup");
+  const old = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...old, delete_at: new Date(Date.now() - 1000).toISOString() }));
+  signIn(ctx);
+  assert.equal(await run("whoami"), 0);
+  assert.doesNotMatch(ctx.out(), /is waiting/);
+  await ctx.lookout("logout");
+  assert.equal(await run("signup"), 0, ctx.err());
+  assert.match(ctx.out() + ctx.err(), /the earlier unclaimed account had expired/);
+  assert.notEqual(stored().team, old.team);
+  assert.ok(!ctx.out().includes(old.team));
+  assert.ok(stored().delete_at);
+});
+
+test("a sign-up file without delete_at counts as not expired", async () => {
+  await run("signup");
+  const { delete_at, ...old } = JSON.parse(readFileSync(signupPath(), "utf8"));
+  writeFileSync(signupPath(), JSON.stringify(old));
+  assert.equal(await run("signup"), EXIT.usage);
+});
+
+test("a sign-up stored for another API is refused, naming that API and the file, never the token", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, api_url: "http://127.0.0.1:9", delete_at: new Date(Date.now() - 1000).toISOString() }));
+  assert.equal(await ctx.lookout("signup"), EXIT.usage);
+  assert.ok(ctx.err().includes("http://127.0.0.1:9"));
+  assert.ok(ctx.err().includes(signupPath()));
+  assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
+  assert.equal(stored().team, s.team);
 });

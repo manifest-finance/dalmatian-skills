@@ -1,5 +1,5 @@
 import { EXIT, LookoutError, type ErrorCode } from "./errors.js";
-import { clearCredentials, readCredentials, readSignup, writeCredentials } from "./config.js";
+import { clearCredentials, readCredentials, readSignup, signupPath, writeCredentials } from "./config.js";
 import type { Io } from "./main.js";
 
 /**
@@ -184,7 +184,14 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
     if (!s) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
     // The sign-up token goes only to the API that issued it.
     if (!sameApi(io, s.api_url)) throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
-    return request<T>(io, method, path, s.token, opts);
+    try { return await request<T>(io, method, path, s.token, opts); } catch (e) {
+      // Not the login hint: signing in as a person does not revive an unclaimed account.
+      if (e instanceof LookoutError && e.code === "unauthorized") {
+        throw new LookoutError("unauthorized", `the stored sign-up token was rejected; the unclaimed account ${s.team} has probably expired. `
+          + `lookout signup replaces an expired account; if it refuses, remove ${signupPath(io)}`);
+      }
+      throw e;
+    }
   }
   if (!sameApi(io, creds.api_url)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
 

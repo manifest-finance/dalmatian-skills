@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
-import { clearCredentials, readPrivate, readSignup, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { clearCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate } from "../config.js";
 import { emit } from "../output.js";
 import { NO_TEAM } from "../team.js";
 const PENDING = "pending-login.json";
@@ -94,7 +94,7 @@ export async function whoami(io, args, json) {
     if (!me.teams.length)
         lines.push(NO_TEAM);
     const waiting = readSignup(io);
-    if (waiting && me.user.email)
+    if (waiting && me.user.email && !signupExpired(waiting))
         lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
     emit(io, json, me, lines.join("\n"));
 }

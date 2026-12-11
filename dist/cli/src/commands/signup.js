@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api, apiPublic, baseUrl, sameApi } from "../api.js";
-import { clearSignup, readCredentials, readSignup, writeSignup } from "../config.js";
+import { clearSignup, readCredentials, readSignup, signupExpired, signupPath, writeSignup } from "../config.js";
 import { emit } from "../output.js";
 import { loginStart, loginWait } from "./auth.js";
 export async function signup(io, args, json) {
@@ -12,13 +12,21 @@ export async function signup(io, args, json) {
     if (readCredentials(io))
         throw new LookoutError("usage", "you are signed in; sign up is for use without an account");
     const old = readSignup(io);
-    if (old)
+    // Another API's account may still be live there, so it is never replaced; the person decides.
+    if (old && !sameApi(io, old.api_url)) {
+        throw new LookoutError("usage", `an unclaimed account (${old.team}) exists for another API, ${old.api_url}; if it is no longer wanted, remove ${signupPath(io)}`);
+    }
+    if (old && !signupExpired(old))
         throw new LookoutError("usage", `an unclaimed account already exists (${old.team}); claim it with: lookout claim`);
     const r = await apiPublic(io, "POST", "/v1/signup");
-    writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token });
+    writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token, ...(r.team.delete_at && { delete_at: r.team.delete_at }) });
+    if (old)
+        io.stderr("the earlier unclaimed account had expired; this is a new one\n");
     const t = r.team;
-    emit(io, json, t, () => [t.slug, `${t.monitors.limit} monitors`, `claim by ${t.claim_by?.slice(0, 10)}, deleted ${t.delete_at?.slice(0, 10)}`,
-        "claim it with: lookout claim"].join("\n"));
+    emit(io, json, t, () => {
+        const dates = [t.claim_by && `claim by ${t.claim_by.slice(0, 10)}`, t.delete_at && `deleted ${t.delete_at.slice(0, 10)}`].filter(Boolean).join(", ");
+        return [t.slug, `${t.monitors.limit} monitors`, ...(dates ? [dates] : []), "claim it with: lookout claim"].join("\n");
+    });
 }
 export async function claim(io, args, json) {
     const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
@@ -43,9 +51,14 @@ export async function claim(io, args, json) {
         emit(io, json, t, `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors`);
     }
     catch (e) {
-        if (e instanceof LookoutError && e.http?.status === 404) {
-            throw new LookoutError("not_found", `the account ${s.team} was not found or is already claimed; the stored sign-up is kept`);
+        if (!(e instanceof LookoutError && e.http?.status === 404))
+            throw e;
+        // The claim may have committed before an earlier run could clear the file: the team is then the person's.
+        const mine = (await api(io, "GET", "/v1/me")).teams.find((t) => t.slug === s.team);
+        if (!mine) {
+            throw new LookoutError("not_found", `the account ${s.team} was not found, was claimed by someone else, or has expired; lookout whoami shows your teams; the stored sign-up is kept`);
         }
-        throw e;
+        clearSignup(io);
+        emit(io, json, mine, `claimed ${mine.slug}: ${mine.plan} plan, up to ${mine.monitors.limit} monitors`);
     }
 }

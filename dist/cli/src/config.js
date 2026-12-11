@@ -48,9 +48,13 @@ export const writeCredentials = (io, c) => writePrivate(io, "credentials.json", 
 export const clearCredentials = (io) => removePrivate(io, "credentials.json");
 export function readSignup(io) {
     const s = readPrivate(io, "signup.json");
-    if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string")
+    if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string"
+        || (s.delete_at !== undefined && typeof s.delete_at !== "string"))
         return null;
     return s;
 }
+/** The team is gone at delete_at, so nothing remains to claim. The wall clock: delete_at is a calendar time. */
+export const signupExpired = (s) => s.delete_at !== undefined && Date.parse(s.delete_at) <= Date.now();
+export const signupPath = (io) => file(io, "signup.json");
 export const writeSignup = (io, s) => writePrivate(io, "signup.json", JSON.stringify(s));
 export const clearSignup = (io) => removePrivate(io, "signup.json");

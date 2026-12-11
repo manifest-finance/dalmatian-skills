@@ -54,13 +54,21 @@ export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(i
 export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");
 
 /** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
-export interface Signup { api_url: string; team: string; token: string }
+export interface Signup {
+  api_url: string; team: string; token: string;
+  /** When the team is deleted; absent in files written before it was stored, which count as not expired. */
+  delete_at?: string;
+}
 
 export function readSignup(io: Io): Signup | null {
   const s = readPrivate(io, "signup.json") as Partial<Signup> | null;
-  if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string") return null;
+  if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string"
+    || (s.delete_at !== undefined && typeof s.delete_at !== "string")) return null;
   return s as Signup;
 }
 
+/** The team is gone at delete_at, so nothing remains to claim. The wall clock: delete_at is a calendar time. */
+export const signupExpired = (s: Signup): boolean => s.delete_at !== undefined && Date.parse(s.delete_at) <= Date.now();
+export const signupPath = (io: Io): string => file(io, "signup.json");
 export const writeSignup = (io: Io, s: Signup): void => writePrivate(io, "signup.json", JSON.stringify(s));
 export const clearSignup = (io: Io): void => removePrivate(io, "signup.json");
