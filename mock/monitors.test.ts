@@ -143,7 +143,7 @@ test("a reason is optional, stored and returned as written", async () => {
 });
 
 test("a reason is one line of text, 1 to 300 characters", async () => {
-  for (const reason of [42, "", "  ", "two\nlines", "a".repeat(301)]) {
+  for (const reason of [42, "", "  ", "two\nlines", "two\u2028lines", "a".repeat(301)]) {
     const r = await plan(0, [M("A", { reason })]);
     assert.equal(r.status, 422, JSON.stringify(reason)); assert.equal(r.body.error.code, "validation_failed");
     assert.ok(r.body.error.details.errors.some((e: any) => e.monitor === "A" && e.field === "reason"), JSON.stringify(reason));

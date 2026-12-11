@@ -37,8 +37,9 @@ export function listKey(list: unknown[]): string {
 const KNOWN = ["name", "network", "address", "addresses", "events", "functions", "transaction", "expression", "check", "severity", "channels", "enabled", "reason"];
 const REQUIRED = ["name", "network", "severity", "channels"];
 const STATUSES = ["any", "success", "failure"];
+// Control characters, and the Unicode line breaks (NEL, line and paragraph separators) that would start a second line.
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const FRAGMENT = { events: /^event \w+\(.*\)$/, functions: /^function \w+\(.*\)$/ };
 // The filter script reads `spender` and the amount from this one event.

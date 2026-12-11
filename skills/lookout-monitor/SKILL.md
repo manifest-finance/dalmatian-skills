@@ -23,7 +23,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
    For transfers of the network's native coin (ETH, POL, BNB and the like, not an ERC-20 token), lead your answer with the cause before any caveat. A token transfer emits the standard ERC-20 `Transfer` event, which a monitor on the token contract sees for every holder. A native coin transfer has no such event; the portable trace is the `value` field of the transaction that carries it. So Lookout watches native transfers as a `transaction` monitor on specific addresses (`address`, or up to 20 `addresses`), with `transaction.expression` over `value` in the network's smallest native unit (1,000 ETH, at 18 decimals, is `value >= 1000000000000000000000`). Take the decimals of transaction `value` for that network from the network's own documentation, never from `decimals()` at the watched address, and show the conversion. Do not build a native transfer monitor on a chain-specific system log. The engine admits a transaction when a watched address is its `from`, its `to`, or emits a log during it, so `value` alone would also fire when someone sends 1,000 ETH to a router that merely calls a watched contract. Pin the endpoints in the expression: `value >= 1000000000000000000000 AND (from == 0x… OR to == 0x…)` with each watched address, keeping only the side the user asked about. Because a `transaction` monitor needs those addresses, there is no chain-wide mode; because it reads only the top-level `value`, native coin a contract sends during a call is not seen. Ask which addresses to watch, and say the monitor also alerts when the transaction reverted.
 5. **Propose.** Show the proposed monitors as a table: name, contract, events or functions, condition, severity, why. Use each pattern's default severity, or the severity the user named (informational is `INFO`). Then state what is not covered: unmonitored ABI events, contracts without an address, checks left out for want of a threshold, that event monitors see only emitted events (a native `transaction` monitor sees only top-level `value`, as step 4 says) and, where you propose `functions`, transactions sent straight to the contract, that a `functions` monitor misses the same call made through a Safe, timelock, router or multicall, and that it also alerts when the call reverted. Ask for every threshold a check needs; without an answer, leave the check out.
 6. **Channels.** Run `lookout channel list`. If the user named one channel for all alerts and it is listed, use it; otherwise ask which channel each severity goes to. The user adds a missing channel in their own terminal with `lookout channel add`; never create one yourself.
-7. **Write** the new monitors into the team's monitor file (shape below), each with its `reason`: the why from your proposal, in one line of up to 300 characters. Every alert from the monitor shows it.
+7. **Write** the new monitors into the team's monitor file (shape below), each with its `reason`: the why from your proposal, in one line of up to 300 characters, in double quotes so a `:` or `#` in it stays text. Every alert from the monitor shows it.
 8. **Plan.** Run `lookout plan`. Restore as pulled any monitor on a `- delete` or `~ update` line that you were not asked to change, and plan again. This skill only adds monitors and updates the ones the user asked about: the plan you show must contain no `- delete`. If the user asks to remove or rename a monitor, hand over to the `lookout-tune` skill, which does both from a private file. If the output says `does not fit the team's monitor limit`, the team is at its limit: tell the user the limit from the plan's `monitors:` line and ask whether they want to upgrade the team's plan. Never upgrade unasked. If they say yes, follow the `lookout-upgrade` skill with the same `--team` or `--file` as that plan and, once it reports the new plan, run the same `lookout plan` again; if they say no, or the upgrade cannot be started, stop.
 9. **Ask, then apply.** End your turn with a message that ends like this, every line of the plan output copied unchanged:
 
@@ -63,7 +63,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
     severity: HIGH
     channels: [<channel from step 6>]
     enabled: true
-    reason: A mint the team did not plan is the first sign of a compromised minter
+    reason: "A mint the team did not plan is the first sign of a compromised minter"
   - name: Vault sweep called directly
     network: ethereum_mainnet
     address: "<address found in the repository>"
@@ -73,7 +73,7 @@ Monitors go live when `lookout apply` runs; nobody at Manifest reviews them firs
     severity: HIGH
     channels: [<channel from step 6>]
     enabled: true
-    reason: sweep can move any token out of the vault
+    reason: "sweep can move any token out of the vault"
 ```
 
 ## When you are tempted
