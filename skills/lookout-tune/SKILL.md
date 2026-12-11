@@ -26,7 +26,7 @@ A change goes live when `lookout apply` runs; nobody at Manifest reviews it firs
    | Narrow `transaction.expression` | Transactions that no longer match it, whatever event or call they carry |
    | Remove an entry from `events` or `functions` | Every occurrence of that event or call. If no event or function would be left, propose `enabled: false` or removal instead: a monitor left with only its `transaction` block matches every such transaction |
    | Remove an entry from `addresses` | Everything at that contract. A monitor left with one contract takes `address` in place of `addresses` |
-   | Add a `check` | Each event on its own; the monitor alerts only when the check's condition is met over its window, such as a `rate_limit` total passing its limit |
+   | Add a `check` | Each event on its own; the monitor alerts only when the check's condition is met. Lookout runs only `eoa_approval` today; a monitor with any other check never alerts (`lookout-monitor/patterns.md`, Checks), so do not propose one |
    | Raise a check's threshold | Activity between the old and the new threshold |
    | Lower the `severity` | Nothing; the alerts arrive at the lower severity |
    | Move the `channels` | Nothing; the alerts go to the other channel |
