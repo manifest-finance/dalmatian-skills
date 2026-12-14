@@ -121,6 +121,7 @@ The `lookout-monitor` skill handles the rest:
 - It reads USDC's decimals from `decimals()` on the contract or from its verified source, or asks you, and shows the conversion: 1,000,000,000 USDC with 6 decimals is `value >= 1000000000000000`.
 - It adds your monitor as one more entry in `lookout.yaml` and leaves every other monitor as pulled.
 - It runs `lookout plan`, shows you the plan output unchanged and asks `Apply this plan?`. **Read the plan before you answer.** It should list exactly one change, `+ create <your monitor>`. The skill applies only after you say yes, plans again just before applying, and confirms with `lookout status` that the monitor is `active`. It reports the monitor's exact name; use that name in later requests.
+- When the monitors watch contracts from your repository, it adds a short `## Lookout` section to `AGENTS.md` (or `CLAUDE.md`, if that is the file your repository uses) saying the repository is watched, so later agent sessions know. It does not commit the change.
 
 `lookout-monitor` only adds monitors and updates the ones you ask about. It never deletes a monitor and never runs `lookout apply --prune`.
 
