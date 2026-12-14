@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { api } from "../api.js";
+import { readSignup } from "../config.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
@@ -12,13 +13,15 @@ const table = (rows: string[][]) => {
 export async function status(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
   const path = await teamPath(io, values);
-  const r = await api<{ revision: number; claim_by?: string; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
+  const r = await api<{ revision: number; claim_by?: string; delete_at?: string; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
     io, "GET", `${path}/status`);
-  // The status route does not carry the claim deadline; slugs starting a- are reserved for unclaimed teams.
+  // The status route does not carry the deadlines. The stored sign-up tells an unclaimed team apart: a claimed team
+  // keeps its a- slug, and must not cost a second request for good.
   const slug = decodeURIComponent(path.split("/").pop()!);
-  if (slug.startsWith("a-")) {
-    const mine = (await api<{ teams: { slug: string; claim_by?: string }[] }>(io, "GET", "/v1/me")).teams.find((t) => t.slug === slug);
+  if (readSignup(io)?.team === slug) {
+    const mine = (await api<{ teams: { slug: string; claim_by?: string; delete_at?: string }[] }>(io, "GET", "/v1/me")).teams.find((t) => t.slug === slug);
     if (mine?.claim_by) r.claim_by = mine.claim_by;
+    if (mine?.delete_at) r.delete_at = mine.delete_at;
   }
   const unclaimed = r.claim_by
     ? `unclaimed, ${Math.max(0, Math.ceil((Date.parse(r.claim_by) - Date.now()) / 86_400_000))} days left (claim by ${r.claim_by.slice(0, 10)}): lookout claim\n` : "";

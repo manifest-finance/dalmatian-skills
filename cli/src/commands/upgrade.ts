@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
 import { api } from "../api.js";
+import { readSignup } from "../config.js";
 import type { Io } from "../main.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
@@ -262,6 +263,8 @@ async function start(io: Io, args: string[], json: boolean): Promise<void> {
         await io.sleep(RESERVING_WAIT_MS);
         continue;
       }
+      // An unclaimed account is refused whatever the plan, and the API's message names lookout claim: no plans hint.
+      if (e.code === "validation_failed" && readSignup(io)?.team === team) throw e;
       throw explain(e, t);
     }
   }

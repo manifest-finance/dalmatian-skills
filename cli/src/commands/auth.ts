@@ -87,10 +87,11 @@ export async function logout(io: Io, args: string[], json: boolean): Promise<voi
   parseArgs({ args, options: {}, allowPositionals: false });
   clearCredentials(io);
   removePrivate(io, PENDING);
-  // The sign-up is kept: deleting it would lose the account.
+  // The sign-up is kept: deleting it would lose the account. One past delete_at has nothing left to claim, as in whoami.
   const s = readSignup(io);
-  emit(io, json, { signed_out: true, ...(s && { unclaimed_team: s.team }) },
-    `signed out${s ? `; the unclaimed account ${s.team} is kept, claim it with: lookout claim` : ""}`);
+  const kept = s && !signupExpired(s) ? s : null;
+  emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }) },
+    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: lookout claim` : ""}`);
 }
 
 interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string }[] }

@@ -258,7 +258,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 
 | Command | What it does |
 | --- | --- |
-| `signup` | Open an unclaimed account with no sign-in: 3 monitors, monitors stop after 14 days and the account is deleted after 30 unless it is claimed. Stores the token privately and prints the team slug and dates. Exits 2 when you are signed in to the same API, `LOOKOUT_TOKEN` is set, or an unclaimed account is already stored (it replaces one whose deletion date has passed); exits 24 when sign-up is limited. |
+| `signup` | Open an unclaimed account with no sign-in: 3 monitors, monitors stop after 14 days and the account is deleted after 30 unless it is claimed. Stores the token privately and prints the team slug and dates. Exits 2 when you are signed in to the same API, `LOOKOUT_TOKEN` is set, an unclaimed account is already stored (it replaces one whose deletion date has passed), or the token could not be stored, in which case no account is opened; exits 24 when sign-up is limited, or the API does not offer it. |
 | `claim [--start \| --wait]` | Claim the stored unclaimed account: the team moves to your sign-in on the `personal` plan with a limit of 10 monitors, and the stored sign-up is removed. Without a sign-in it runs the device flow itself; `--start` prints the code and link and exits, `--wait` waits for the approval and then claims. Exits 2 with nothing to claim, and 11 when the account was not found, was claimed by someone else or has expired (the stored sign-up is kept). |
 | `login` / `logout` / `whoami` | Sign in with the device flow (`--start` and `--wait` split it into two steps), forget the stored credentials, show the user and team usage. For a person in no team, `whoami` says how to create or join one. For a signed-in person with a stored unclaimed account on the same API that has not expired, `whoami` says it is waiting, and `whoami --json` adds `unclaimed_team` (`slug`, and `delete_at` when known). |
 | `team create <name>` | Create a team (`--slug <slug>`, otherwise derived from the name). You become its owner, and it starts on the `personal` plan. A team token cannot create teams. |
@@ -308,7 +308,7 @@ A command with neither `--team` nor `--file` behaves as before: it uses `lookout
 | 21 | `upgrade_in_progress` | `upgrade`: an upgrade for the team is already under way; follow it with `lookout upgrade status --wait` |
 | 22 | `forbidden` | Only a team owner may do this, such as `billing` |
 | 23 | `team_not_empty` | The team still has monitors, a live subscription or an upgrade in progress, so it cannot be deleted |
-| 24 | `rate_limited` | `signup`: sign-up is limited; sign in instead, and do not retry in a loop |
+| 24 | `rate_limited` | `signup`: sign-up is limited, or the API does not offer it; sign in instead, and do not retry in a loop |
 
 ## Agent skills
 

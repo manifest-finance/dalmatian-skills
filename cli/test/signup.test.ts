@@ -1,7 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
 import { setup, signIn, startStub, write, M, type Ctx } from "./helpers.js";
@@ -63,6 +62,66 @@ test("status shows the unclaimed line with the days left, and claim_by in --json
   assert.match(ctx.out(), /^unclaimed, 14 days left \(claim by \d{4}-\d\d-\d\d\): lookout claim\nno monitors/);
   assert.equal(await run("status", "--json"), 0);
   assert.match(JSON.parse(ctx.out()).claim_by, /^\d{4}-/);
+  assert.equal(JSON.parse(ctx.out()).delete_at, stored().delete_at);
+});
+
+test("status reads the deadlines for the stored unclaimed account only: a claimed team costs no second request", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  const before = ctx.mock.usage.length;
+  assert.equal(await run("status", "--team", team), 0, ctx.err());
+  assert.deepEqual(ctx.mock.usage.slice(before).map((u) => u.template), ["/v1/teams/{team}/status"]);
+});
+
+test("upgrade on an unclaimed account says to claim, with no plans hint", async () => {
+  await run("signup");
+  assert.equal(await run("upgrade", "--plan", "pro", "--start"), EXIT.validation_failed);
+  assert.match(ctx.err(), /lookout claim/);
+  assert.doesNotMatch(ctx.err(), /lookout plans/);
+});
+
+test("an API without the sign-up route answers 404: signup exits 24 and says to sign in", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "not_found", message: "no route POST /v1/signup" } }));
+  });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url;
+    assert.equal(await ctx.lookout("signup"), EXIT.rate_limited);
+    assert.match(ctx.err(), /does not offer sign-up without an account[^\n]*run: lookout login/);
+    assert.equal(existsSync(signupPath()), false);
+  } finally { await stub.close(); }
+});
+
+test("a signup.json that cannot be read is not replaced: signup refuses, names the file and opens no account", async () => {
+  mkdirSync(join(ctx.configHome, "lookout"), { recursive: true });
+  writeFileSync(signupPath(), "{ not json");
+  assert.equal(await ctx.lookout("signup"), EXIT.usage);
+  assert.ok(ctx.err().includes(signupPath()), ctx.err());
+  assert.equal(readFileSync(signupPath(), "utf8"), "{ not json");
+  assert.equal(Object.values(ctx.mock.state.teams).some((t) => t.plan === "unclaimed"), false);
+});
+
+test("signup opens no account when the token could not be stored", async () => {
+  // A configuration directory under a regular file cannot be created, whoever runs the test.
+  const blocker = join(ctx.configHome, "..", "blocker");
+  writeFileSync(blocker, "");
+  ctx.io.env.XDG_CONFIG_HOME = join(blocker, "config");
+  assert.equal(await ctx.lookout("signup"), EXIT.usage);
+  assert.match(ctx.err(), /cannot store the account's token[^\n]*no account was opened/);
+  assert.equal(Object.values(ctx.mock.state.teams).some((t) => t.plan === "unclaimed"), false);
+});
+
+test("logout names the kept account as whoami does, and offers no claim for a sign-up past delete_at", async () => {
+  await run("signup");
+  const s = stored();
+  assert.equal(await run("logout", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()).unclaimed_team, { slug: s.team });
+  writeFileSync(signupPath(), JSON.stringify({ ...s, delete_at: new Date(Date.now() - 1000).toISOString() }));
+  assert.equal(await run("logout"), 0);
+  assert.equal(ctx.out(), "signed out\n");
 });
 
 test("a second signup is refused and leaves signup.json alone", async () => {
@@ -87,11 +146,12 @@ test("signup is refused with a person session or LOOKOUT_TOKEN", async () => {
 });
 
 test("the sixth signup from one address is rate_limited with exit 24, and prints no secret", async () => {
+  // Each sign-up gets its own configuration directory, under the test's root so that close() removes it.
   for (let i = 0; i < 5; i++) {
-    ctx.io.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "lookout-cfg-"));
+    ctx.io.env.XDG_CONFIG_HOME = join(ctx.configHome, `n${i}`);
     assert.equal(await ctx.lookout("signup"), 0);
   }
-  ctx.io.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "lookout-cfg-"));
+  ctx.io.env.XDG_CONFIG_HOME = join(ctx.configHome, "n5");
   assert.equal(await ctx.lookout("signup"), 24);
   assert.equal(EXIT.rate_limited, 24);
   assert.match(ctx.err(), /rate_limited/);

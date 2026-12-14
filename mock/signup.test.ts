@@ -52,6 +52,12 @@ test("sign-up opens an unclaimed team and returns a token that works for that te
   assert.equal((await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token: other.token })).status, 404);
 });
 
+test("sign-up reads no body: one that is not JSON still opens an account, as in the API", async () => {
+  await boot();
+  const res = await fetch(mock.url + SIGNUP, { method: "POST", body: "not json" });
+  assert.equal(res.status, 201);
+});
+
 test("an unclaimed team takes 3 monitors with no channels and refuses a 4th at apply", async () => {
   await boot();
   const { team, token } = (await signup()).body;

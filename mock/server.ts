@@ -370,13 +370,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       claimBy: createdAt + 14 * 86_400_000, deleteAt: createdAt + 30 * 86_400_000,
     };
     teamTokens.set(id, {
-      id, team: t.slug, name: "sign-up", token, created_by: "", created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),
+      id, team: t.slug, name: "signup", token, created_by: "signup", created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),
     });
     state.users[`token:${id}`] = { id: `token:${id}`, email: "" };
     accessTokens.set(token, { email: `token:${id}`, expired: false, expiresAt });
     state.teams[t.slug] = t;
     return { status: 201, body: { team: summary(t, `token:${id}`), token } };
-  });
+  }, true);   // raw, as in the API: sign-up takes no body and reads none, so a body that is not JSON is no error
   route("POST", "/v1/teams/{team}/claim", true, (c) => {
     person(c, "claim teams");
     const { token, ...extra } = c.body ?? {};
