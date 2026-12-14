@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
-import { clearCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi, signupGone, signupInUse } from "../api.js";
+import { clearCredentials, clearSignedOut, readCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate, writeSignedOut } from "../config.js";
 import type { Io } from "../main.js";
-import { emit } from "../output.js";
+import { emit, utc } from "../output.js";
 import { NO_TEAM } from "../team.js";
 
 const PENDING = "pending-login.json";
@@ -59,6 +59,7 @@ export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = 
       writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, client_id: p.client_id, access_token: t.access_token,
         refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
       removePrivate(io, PENDING);
+      clearSignedOut(io);
       emit(io, json, { signed_in: true }, "signed in");
       return;
     }
@@ -85,6 +86,9 @@ export async function login(io: Io, args: string[], json: boolean): Promise<void
 
 export async function logout(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
+  // A person who signs out still has an account: later commands say so, and signup asks before opening another.
+  const creds = readCredentials(io);
+  if (creds) writeSignedOut(io, { api_url: creds.api_url, reason: "logout" });
   clearCredentials(io);
   removePrivate(io, PENDING);
   // The sign-up is kept: deleting it would lose the account. One past delete_at has nothing left to claim, as in whoami.
@@ -100,8 +104,13 @@ export async function whoami(io: Io, args: string[], json: boolean): Promise<voi
   parseArgs({ args, options: {}, allowPositionals: false });
   const me = await api<Me>(io, "GET", "/v1/me");
   const lines = [me.user.email || (me.teams.some((t) => t.claim_by) ? "unclaimed account" : ""),
-    ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${t.claim_by.slice(0, 10)}` : ""}`)];
-  if (!me.teams.length) lines.push(NO_TEAM);
+    ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${utc(t.claim_by)}` : ""}`)];
+  if (!me.teams.length) {
+    // The stored sign-up's token reaches no team: its account is gone, and creating a team cannot help.
+    const mine = signupInUse(io);
+    if (mine) throw signupGone(io, mine);
+    lines.push(NO_TEAM);
+  }
   // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
   const s = readSignup(io);
   const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;

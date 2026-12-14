@@ -1,5 +1,5 @@
 import { EXIT, LookoutError } from "./errors.js";
-import { clearCredentials, readCredentials, readSignup, signupExpired, signupPath, writeCredentials } from "./config.js";
+import { clearCredentials, readCredentials, readSignedOut, readSignup, signupExpired, signupPath, writeCredentials, writeSignedOut } from "./config.js";
 /**
  * The API used when LOOKOUT_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
  * stable domain; there is no production API yet.
@@ -151,16 +151,30 @@ async function request(io, method, path, token, opts) {
 /** Credentials written before the client id was configurable were issued to this id. */
 const LEGACY_CLIENT_ID = "lookout-cli";
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or lookout signup to start without an account`;
-/** A stored session that could not be refreshed: the person had an account, so this is not a reason to sign up. */
+/**
+ * A stored session that could not be refreshed: the person had an account, so this is not a reason to sign up. Said
+ * again by every later command until a sign-in or a sign-up, as SIGNED_OUT is after `lookout logout` (config.ts SignedOut).
+ */
 const SESSION_ENDED = `your session ended; ${LOGIN_HINT}`;
+const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
 /**
  * The stored sign-up's account is gone. Not the login hint: signing in as a person does not revive it. signup replaces
  * a file whose delete_at has passed and refuses any other, so the message says which applies to this file.
  */
-const signupGone = (io, s) => new LookoutError("unauthorized", signupExpired(s)
+export const signupGone = (io, s) => new LookoutError("unauthorized", signupExpired(s)
     ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account`
     : `the stored sign-up token was rejected; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
         + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
+/** The stored sign-up when api() sends its token: LOOKOUT_TOKEN is unset and no session is stored for this API. */
+export function signupInUse(io) {
+    if (io.env.LOOKOUT_TOKEN)
+        return null;
+    const c = readCredentials(io);
+    if (c && sameApi(io, c.api_url))
+        return null;
+    const s = readSignup(io);
+    return s && sameApi(io, s.api_url) ? s : null;
+}
 /** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
 export const apiPublic = (io, method, path, opts = {}) => request(io, method, path, null, opts);
 export async function api(io, method, path, opts = {}) {
@@ -192,7 +206,11 @@ export async function api(io, method, path, opts = {}) {
         if (!s || !sameApi(io, s.api_url)) {
             if (stored)
                 throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
-            throw new LookoutError("unauthorized", s ? `signed up on a different API; ${LOGIN_HINT}` : NOT_SIGNED_IN);
+            if (s)
+                throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
+            const out = readSignedOut(io);
+            const gone = out && sameApi(io, out.api_url) ? (out.reason === "ended" ? SESSION_ENDED : SIGNED_OUT) : null;
+            throw new LookoutError("unauthorized", gone ?? NOT_SIGNED_IN);
         }
         // Past delete_at the API still answers /v1/me with no teams; the CLI says what happened instead.
         if (signupExpired(s))
@@ -213,7 +231,11 @@ export async function api(io, method, path, opts = {}) {
         if (!(e instanceof LookoutError) || e.code !== "unauthorized")
             throw e;
     }
-    const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", SESSION_ENDED); };
+    const fail = () => {
+        clearCredentials(io);
+        writeSignedOut(io, { api_url: creds.api_url, reason: "ended" });
+        return new LookoutError("unauthorized", SESSION_ENDED);
+    };
     if (!creds.refresh_token)
         throw fail(); // the provider issued none at login
     // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.

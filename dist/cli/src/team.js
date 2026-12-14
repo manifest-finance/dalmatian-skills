@@ -1,5 +1,5 @@
 import { LookoutError } from "./errors.js";
-import { api } from "./api.js";
+import { api, signupGone, signupInUse } from "./api.js";
 import { assertTeamSlug, filePath, readFile } from "./file.js";
 /** What to do when the signed-in person belongs to no team yet. */
 export const NO_TEAM = "you are in no team yet; create one with: lookout team create <name>, "
@@ -18,8 +18,11 @@ export async function resolveTeam(io, flag, fileTeam) {
     if (flag)
         return flag;
     const me = await api(io, "GET", "/v1/me");
-    if (!me.teams.length)
-        throw new LookoutError("usage", NO_TEAM);
+    if (!me.teams.length) {
+        // The stored sign-up's token reaches no team: its account is gone, and creating a team cannot help.
+        const s = signupInUse(io);
+        throw s ? signupGone(io, s) : new LookoutError("usage", NO_TEAM);
+    }
     if (me.teams.length !== 1)
         throw new LookoutError("usage", `choose a team with --team: ${me.teams.map((t) => t.slug).join(", ")}`);
     return me.teams[0].slug;

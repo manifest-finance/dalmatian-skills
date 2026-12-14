@@ -46,6 +46,14 @@ export function readCredentials(io) {
 }
 export const writeCredentials = (io, c) => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io) => removePrivate(io, "credentials.json");
+export function readSignedOut(io) {
+    const m = readPrivate(io, "signed-out.json");
+    if (!m || typeof m !== "object" || typeof m.api_url !== "string" || (m.reason !== "ended" && m.reason !== "logout"))
+        return null;
+    return m;
+}
+export const writeSignedOut = (io, m) => writePrivate(io, "signed-out.json", JSON.stringify(m));
+export const clearSignedOut = (io) => removePrivate(io, "signed-out.json");
 /** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */
 export const isSignupTeam = (io, team) => readSignup(io)?.team === team;
 export function readSignup(io) {

@@ -53,6 +53,20 @@ export function readCredentials(io: Io): Credentials | null {
 export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");
 
+/**
+ * Left when a person's session goes, by a failed refresh ("ended") or by `lookout logout`, so that later commands do
+ * not take a person with an account for a new user. A sign-in or a sign-up removes it.
+ */
+export interface SignedOut { api_url: string; reason: "ended" | "logout" }
+
+export function readSignedOut(io: Io): SignedOut | null {
+  const m = readPrivate(io, "signed-out.json") as Partial<SignedOut> | null;
+  if (!m || typeof m !== "object" || typeof m.api_url !== "string" || (m.reason !== "ended" && m.reason !== "logout")) return null;
+  return m as SignedOut;
+}
+export const writeSignedOut = (io: Io, m: SignedOut): void => writePrivate(io, "signed-out.json", JSON.stringify(m));
+export const clearSignedOut = (io: Io): void => removePrivate(io, "signed-out.json");
+
 /** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
 export interface Signup {
   api_url: string; team: string; token: string;

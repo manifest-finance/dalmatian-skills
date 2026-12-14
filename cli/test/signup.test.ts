@@ -33,7 +33,9 @@ test("signup opens an account, prints no token and stores it privately", async (
   assert.ok(ctx.out().includes(s.team));
   assert.match(ctx.out(), /3 monitors/);
   assert.match(ctx.out(), /claim it with: lookout claim/);
-  assert.match(ctx.out(), /claim by \d{4}-\d\d-\d\d, deleted \d{4}-\d\d-\d\d/);
+  assert.match(ctx.out(), /\nclaim by \d{4}-\d\d-\d\d \d\d:\d\d UTC, deleted \d{4}-\d\d-\d\d \d\d:\d\d UTC\n/);
+  assert.ok(ctx.out().includes(`deleted ${s.delete_at!.slice(0, 16).replace("T", " ")} UTC`));
+  assert.match(ctx.out(), /\nan account with no monitor after 24 hours is deleted\nclaim it with: lookout claim\n$/);
 });
 
 test("signup --json prints the team only", async () => {
@@ -48,7 +50,7 @@ test("an unclaimed account works for whoami, plan, apply and alerts", async () =
   await run("signup");
   assert.equal(await run("whoami"), 0);
   assert.match(ctx.out(), /^unclaimed account\n/);
-  assert.match(ctx.out(), new RegExp(`\\n${stored().team}  unclaimed  0 of 3 monitors  claim by \\d{4}-\\d\\d-\\d\\d\\n$`));
+  assert.match(ctx.out(), new RegExp(`\\n${stored().team}  unclaimed  0 of 3 monitors  claim by \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC\\n$`));
   write(ctx, stringify({ team: stored().team, revision: 0, monitors: [M("a", { channels: [] })] }));
   assert.equal(await run("plan"), 0, ctx.err());
   assert.equal(await run("apply"), 0, ctx.err());
@@ -59,7 +61,7 @@ test("an unclaimed account works for whoami, plan, apply and alerts", async () =
 test("status shows the unclaimed line with the days left, and claim_by in --json", async () => {
   await run("signup");
   assert.equal(await run("status"), 0);
-  assert.match(ctx.out(), /^unclaimed, 14 days left \(claim by \d{4}-\d\d-\d\d\): lookout claim\nno monitors/);
+  assert.match(ctx.out(), /^unclaimed, 14 days left \(claim by \d{4}-\d\d-\d\d \d\d:\d\d UTC\): lookout claim\nno monitors/);
   assert.equal(await run("status", "--json"), 0);
   assert.match(JSON.parse(ctx.out()).claim_by, /^\d{4}-/);
   assert.equal(JSON.parse(ctx.out()).delete_at, stored().delete_at);
@@ -362,7 +364,7 @@ test("signup text omits claim by and deleted when the API sends neither", async 
     ctx.io.env.LOOKOUT_API_URL = stub.url;
     assert.equal(await ctx.lookout("signup"), 0);
     assert.doesNotMatch(ctx.out(), /undefined|claim by/);
-    assert.match(ctx.out(), /3 monitors\nclaim it with: lookout claim/);
+    assert.match(ctx.out(), /3 monitors\nan account with no monitor after 24 hours is deleted\nclaim it with: lookout claim/);
   } finally { await stub.close(); }
 });
 
@@ -386,7 +388,8 @@ test("a sign-up past delete_at is replaced by signup, with a one-line notice and
   assert.equal(await run("whoami"), 0);
   assert.doesNotMatch(ctx.out(), /is waiting/);
   await ctx.lookout("logout");
-  assert.equal(await run("signup"), 0, ctx.err());
+  // After a logout signup asks for --new-account: the person has an account to sign in to.
+  assert.equal(await run("signup", "--new-account"), 0, ctx.err());
   assert.match(ctx.out() + ctx.err(), /the earlier unclaimed account had expired/);
   assert.notEqual(stored().team, old.team);
   assert.ok(!ctx.out().includes(old.team));
@@ -409,4 +412,62 @@ test("a sign-up stored for another API is refused, naming that API and the file,
   assert.ok(ctx.err().includes(signupPath()));
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
   assert.equal(stored().team, s.team);
+});
+
+test("status past claim_by says the monitors have stopped, not 0 days left", async () => {
+  await run("signup");
+  ctx.mock.state.teams[stored().team].claimBy = Date.now() - 60_000;
+  assert.equal(await run("status"), 0, ctx.err());
+  assert.match(ctx.out(), /^unclaimed: the monitors stopped at \d{4}-\d\d-\d\d \d\d:\d\d UTC; claim the account to start them again: lookout claim\nno monitors/);
+  assert.doesNotMatch(ctx.out(), /days left/);
+});
+
+test("upgrade with no plan and billing status on an unclaimed account point at lookout claim, never at upgrade --plan", async () => {
+  await run("signup");
+  const before = ctx.mock.usage.length;
+  assert.equal(await run("upgrade"), EXIT.usage);
+  assert.match(ctx.err(), /no upgrade was started: an unclaimed account cannot upgrade; claim it first with: lookout claim/);
+  assert.doesNotMatch(ctx.out() + ctx.err(), /--plan/);
+  assert.deepEqual(ctx.mock.usage.slice(before), [], "nothing is read: no plan can be bought");
+  for (const argv of [["billing", "status"], ["upgrade", "status"]]) {
+    assert.equal(await run(...argv), 0, ctx.err());
+    assert.match(ctx.out(), /plan unclaimed, 3 monitors\nno upgrade has been started; an unclaimed account cannot upgrade; claim it first with: lookout claim\n$/, argv.join(" "));
+    assert.doesNotMatch(ctx.out(), /--plan/);
+  }
+});
+
+test("claim with LOOKOUT_TOKEN set to a team token names the variable, which signing in cannot get past", async () => {
+  await run("signup");
+  ctx.io.env.LOOKOUT_TOKEN = stored().token;
+  assert.equal(await run("claim"), EXIT.validation_failed);
+  assert.match(ctx.err(), /LOOKOUT_TOKEN is set, and the CLI uses it instead of a sign-in: unset LOOKOUT_TOKEN, then run lookout claim\n$/);
+  assert.ok(existsSync(signupPath()));
+});
+
+test("claim checks a stored sign-up past delete_at before any sign-in starts: exit 11 with the expired message", async () => {
+  await run("signup");
+  const s = stored();
+  writeFileSync(signupPath(), JSON.stringify({ ...s, delete_at: new Date(Date.now() - 1000).toISOString() }));
+  for (const argv of [["claim"], ["claim", "--start"]]) {
+    assert.equal(await run(...argv), EXIT.not_found, argv.join(" "));
+    assert.equal(ctx.err(), `error[not_found]: the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account\n`);
+  }
+  assert.equal(existsSync(join(ctx.configHome, "lookout", "pending-login.json")), false);
+  assert.equal([...ctx.mock.seen].some((x) => x.includes("/oauth/device")), false, "no device flow was started");
+});
+
+test("a sign-up token that reaches no team says the account is gone in whoami, status and team resolution", async () => {
+  const stub = await startStub((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ user: { id: "token:x", email: "" }, teams: [] })); });
+  try {
+    ctx.io.env.LOOKOUT_API_URL = stub.url;
+    mkdirSync(join(ctx.configHome, "lookout"), { recursive: true });
+    const team = "a-" + "2".repeat(32);
+    writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team, token: "lkt_gone_secret", delete_at: new Date(Date.now() + 86_400_000).toISOString() }));
+    for (const cmd of ["whoami", "status", "alerts"]) {
+      assert.equal(await ctx.lookout(cmd), EXIT.unauthorized, cmd);
+      assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token was rejected; the unclaimed account ${team} has expired or was deleted, `
+        + `with its monitors. lookout signup refuses while ${signupPath()} exists; remove it to open a new account\n`, cmd);
+      assert.doesNotMatch(ctx.out() + ctx.err(), /team create|no team|lkt_/, cmd);
+    }
+  } finally { await stub.close(); }
 });

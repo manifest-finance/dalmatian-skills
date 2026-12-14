@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api } from "../api.js";
+import { api, signupInUse } from "../api.js";
 import { isSignupTeam } from "../config.js";
 import type { Io } from "../main.js";
-import { emit, printable as p } from "../output.js";
+import { emit, printable as p, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 import { teamTarget } from "./sync.js";
 import { plansTable, readPlans } from "./plans.js";
@@ -41,7 +41,9 @@ const BILLING_USAGE = "usage: lookout billing | billing status";
 const LIVE = ["active", "trialing", "past_due"];
 const ended = (sub: Subscription | null | undefined) => !!sub && !LIVE.includes(sub.status);
 
-const at = (iso: string | null) => iso === null ? "an unknown time" : `${p(iso).slice(0, 16).replace("T", " ")} UTC`;
+const at = (iso: string | null) => iso === null ? "an unknown time" : utc(iso);
+/** lookout-api refuses any upgrade of an unclaimed team, so no plan is worth naming to it. */
+const CLAIM_FIRST = "an unclaimed account cannot upgrade; claim it first with: lookout claim";
 const limitText = (limit: number | null) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 /**
  * A pending attempt whose Checkout deadline has passed. The API reports it as stored when it could not ask Stripe
@@ -117,7 +119,10 @@ function describe(team: string, f: Followed, t: string): string {
   const sub = subscriptionText(s.subscription, t);
   const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}` + (sub === null ? "" : `\n${sub}`);
   const u = s.upgrade;
-  if (!u) return `${head}\nno upgrade has been started; to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>${t}`;
+  if (!u) {
+    return `${head}\nno upgrade has been started; ${s.plan === "unclaimed" ? CLAIM_FIRST
+      : `to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>${t}`}`;
+  }
   const stale = readError === undefined ? ""
     : `; the last status reads failed (${p(readError)}), so this is the state last read; the upgrade may still finish`;
   return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes${stale}` : ""}`;
@@ -201,6 +206,8 @@ async function target(io: Io, values: { team?: string; file?: string }): Promise
  * always an explicit choice (lookout-api#102). With --json the plans are in error.details.plans.
  */
 async function choose(io: Io, values: { team?: string; file?: string }, json: boolean): Promise<never> {
+  // The stored sign-up's token reaches its unclaimed team only, which no plan can be bought for.
+  if (signupInUse(io)) throw new LookoutError("usage", `no upgrade was started: ${CLAIM_FIRST}`);
   const t = teamTarget(values);
   let list: Awaited<ReturnType<typeof readPlans>>;
   try {

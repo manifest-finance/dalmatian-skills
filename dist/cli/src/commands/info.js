@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { api } from "../api.js";
 import { isSignupTeam } from "../config.js";
-import { emit } from "../output.js";
+import { emit, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 const table = (rows) => {
     const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
@@ -21,8 +21,10 @@ export async function status(io, args, json) {
         if (mine?.delete_at)
             r.delete_at = mine.delete_at;
     }
-    const unclaimed = r.claim_by
-        ? `unclaimed, ${Math.max(0, Math.ceil((Date.parse(r.claim_by) - Date.now()) / 86_400_000))} days left (claim by ${r.claim_by.slice(0, 10)}): lookout claim\n` : "";
+    const left = r.claim_by ? Date.parse(r.claim_by) - Date.now() : 0;
+    const unclaimed = !r.claim_by ? ""
+        : left <= 0 ? `unclaimed: the monitors stopped at ${utc(r.claim_by)}; claim the account to start them again: lookout claim\n`
+            : `unclaimed, ${Math.ceil(left / 86_400_000)} days left (claim by ${utc(r.claim_by)}): lookout claim\n`;
     emit(io, json, r, () => {
         if (!r.monitors.length)
             return unclaimed + "no monitors";

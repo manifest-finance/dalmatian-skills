@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, apiPublic, baseUrl, LOGIN_HINT, sameApi } from "../api.js";
-import { clearSignup, readCredentials, readSignup, removePrivate, signupExpired, signupPath, writePrivate, writeSignup } from "../config.js";
+import { api, apiPublic, baseUrl, LOGIN_HINT, sameApi, signupGone } from "../api.js";
+import { clearSignedOut, clearSignup, readCredentials, readSignedOut, readSignup, removePrivate, signupExpired, signupPath, writePrivate, writeSignup } from "../config.js";
 import type { Io } from "../main.js";
-import { emit } from "../output.js";
+import { emit, utc } from "../output.js";
 import { loginStart, loginWait } from "./auth.js";
 
 interface Team { slug: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string; delete_at?: string }
@@ -16,11 +16,17 @@ const signedIn = (io: Io): boolean => {
 };
 
 export async function signup(io: Io, args: string[], json: boolean): Promise<void> {
-  parseArgs({ args, options: {}, allowPositionals: false });
+  const { values } = parseArgs({ args, options: { "new-account": { type: "boolean" } }, allowPositionals: false });
   baseUrl(io);
   if (io.env.LOOKOUT_TOKEN) throw new LookoutError("usage", "LOOKOUT_TOKEN is set, so there is already an account to use; unset it to sign up");
   // A session stored for another API does not count here; signing up leaves it as it is.
   if (signedIn(io)) throw new LookoutError("usage", "you are signed in; sign up is for use without an account");
+  // A person whose session ended or who signed out has an account: a second one only when they ask for it by name.
+  const out = readSignedOut(io);
+  if (out && sameApi(io, out.api_url) && !values["new-account"]) {
+    throw new LookoutError("usage", `${out.reason === "ended" ? "your session ended" : "you signed out"}, so there is an account to sign in to; `
+      + `${LOGIN_HINT}. To open a second, separate account without a sign-in instead, run: lookout signup --new-account`);
+  }
   const old = readSignup(io);
   // A file that is there but cannot be read may hold an account's only token, so it is not replaced either.
   if (!old && existsSync(signupPath(io))) {
@@ -44,11 +50,13 @@ export async function signup(io: Io, args: string[], json: boolean): Promise<voi
     throw e;
   }
   writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token, ...(r.team.delete_at && { delete_at: r.team.delete_at }) });
+  clearSignedOut(io);
   if (old) io.stderr("the earlier unclaimed account had expired; this is a new one\n");
   const t = r.team;
   emit(io, json, t, () => {
-    const dates = [t.claim_by && `claim by ${t.claim_by.slice(0, 10)}`, t.delete_at && `deleted ${t.delete_at.slice(0, 10)}`].filter(Boolean).join(", ");
-    return [t.slug, `${t.monitors.limit} monitors`, ...(dates ? [dates] : []), "claim it with: lookout claim"].join("\n");
+    const dates = [t.claim_by && `claim by ${utc(t.claim_by)}`, t.delete_at && `deleted ${utc(t.delete_at)}`].filter(Boolean).join(", ");
+    return [t.slug, `${t.monitors.limit} monitors`, ...(dates ? [dates] : []), "an account with no monitor after 24 hours is deleted",
+      "claim it with: lookout claim"].join("\n");
   });
 }
 
@@ -62,6 +70,8 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
       + `to claim it, set LOOKOUT_API_URL to ${s.api_url} and run lookout claim again`);
   }
   if (!io.env.LOOKOUT_TOKEN && !signedIn(io)) {
+    // Nothing is left to claim past delete_at, so no one is asked to sign in for it.
+    if (!values.wait && signupExpired(s)) throw new LookoutError("not_found", signupGone(io, s).message);
     // The device flow `login` runs; its "signed in" line is dropped so the output is the claim's alone.
     if (!values.wait) await loginStart(io, json);
     if (values.start) return;
@@ -74,6 +84,10 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
   try {
     done(await api<Team>(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } }));
   } catch (e) {
+    // The variable wins over any sign-in, so the API's "sign in as a person" cannot help while it is set.
+    if (e instanceof LookoutError && e.code === "validation_failed" && io.env.LOOKOUT_TOKEN) {
+      throw new LookoutError(e.code, `${e.message}; LOOKOUT_TOKEN is set, and the CLI uses it instead of a sign-in: unset LOOKOUT_TOKEN, then run lookout claim`, e.details);
+    }
     if (!(e instanceof LookoutError && e.http?.status === 404)) throw e;
     // The claim may have committed before an earlier run could clear the file: the team is then the person's.
     const mine = (await api<{ teams: Team[] }>(io, "GET", "/v1/me")).teams.find((t) => t.slug === s.team);
