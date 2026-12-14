@@ -3,6 +3,7 @@ export const EXIT = {
     plan_required: 13, prune_required: 14, local_changes: 15, validation_failed: 16,
     unsupported_network: 17, quota_exceeded: 18, unavailable: 19,
     already_subscribed: 20, upgrade_in_progress: 21, forbidden: 22, team_not_empty: 23,
+    rate_limited: 24,
 };
 export class LookoutError extends Error {
     code;

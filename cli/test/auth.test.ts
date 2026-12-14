@@ -125,17 +125,62 @@ test("an expired access token is refreshed silently", async () => {
   assert.equal(ctx.err(), "");
 });
 
-test("a failed refresh is unauthorized, says to log in, and clears credentials", async () => {
+const ENDED = "error[unauthorized]: your session ended; run: lookout login (agents: lookout login --start, then lookout login --wait)\n";
+const SIGNED_OUT = "error[unauthorized]: signed out; run: lookout login (agents: lookout login --start, then lookout login --wait)\n";
+
+test("a failed refresh is unauthorized, says the session ended and to log in, and clears credentials", async () => {
   await loginViaDeviceFlow(ctx); ctx.mock.revokeAllTokens();
-  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized); assert.match(ctx.err(), /lookout login/);
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(ctx.err(), ENDED);
   assert.equal(existsSync(credsPath()), false);
+  // The person has an account: every later command keeps saying so, never "not signed in", until a sign-in.
+  for (const cmd of ["whoami", "status", "plans"]) {
+    assert.equal(await ctx.lookout(cmd), EXIT.unauthorized, cmd);
+    assert.equal(ctx.err(), ENDED, cmd);
+  }
+  await loginViaDeviceFlow(ctx);
+  assert.equal(await ctx.lookout("whoami"), 0);
+  await ctx.lookout("logout");
+  ctx.io.env.LOOKOUT_API_URL = "http://127.0.0.1:9";
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; /, "the marker is for the API the session was on");
 });
 
-test("logout clears credentials and pending state", async () => {
+test("logout clears credentials and pending state, and later commands say signed out, not not signed in", async () => {
   await loginViaDeviceFlow(ctx); await ctx.lookout("login", "--start", "--json");
   assert.equal(await ctx.lookout("logout"), 0);
   assert.equal(existsSync(credsPath()), false); assert.equal(existsSync(pendingPath()), false);
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(ctx.err(), SIGNED_OUT);
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(ctx.err(), SIGNED_OUT);
+  await loginViaDeviceFlow(ctx);
+  assert.equal(await ctx.lookout("whoami"), 0, "a sign-in clears it");
+});
+
+test("logout with no session stored leaves no marker", async () => {
+  assert.equal(await ctx.lookout("logout"), 0);
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; /);
+});
+
+test("signup refuses after an ended session or a logout unless --new-account is passed, which then clears the marker", async () => {
+  await loginViaDeviceFlow(ctx); ctx.mock.revokeAllTokens();
+  assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
+  assert.equal(await ctx.lookout("signup"), EXIT.usage);
+  assert.match(ctx.err(), /your session ended, so there is an account to sign in to; run: lookout login[^\n]*lookout signup --new-account/);
+  assert.equal(existsSync(join(dir(), "signup.json")), false);
+  assert.equal(await ctx.lookout("signup", "--new-account"), 0, ctx.err());
+  assert.ok(existsSync(join(dir(), "signup.json")));
+  assert.equal(await ctx.lookout("whoami"), 0, "the new account is used, and the marker is gone");
+
+  const fresh = await setup();
+  try {
+    await loginViaDeviceFlow(fresh);
+    assert.equal(await fresh.lookout("logout"), 0);
+    assert.equal(await fresh.lookout("signup"), EXIT.usage);
+    assert.match(fresh.err(), /you signed out, so there is an account to sign in to; /);
+  } finally { await fresh.close(); }
 });
 
 test("LOOKOUT_TOKEN is used and no credentials file is written", async () => {
@@ -285,7 +330,7 @@ test("--json errors are the wire shape on stdout", async () => {
 
 test("text errors go to stderr as error[code]: message", async () => {
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
-  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login \(agents: lookout login --start, then lookout login --wait\)\n$/);
+  assert.match(ctx.err(), /^error\[unauthorized\]: not signed in; run: lookout login \(agents: lookout login --start, then lookout login --wait\), or lookout signup to start without an account\n$/);
 });
 
 test("LOOKOUT_API_URL must be https, or http only on loopback; anything else is refused before any request", async () => {

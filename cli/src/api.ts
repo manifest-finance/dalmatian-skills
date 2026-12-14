@@ -1,5 +1,5 @@
 import { EXIT, LookoutError, type ErrorCode } from "./errors.js";
-import { clearCredentials, readCredentials, writeCredentials } from "./config.js";
+import { clearCredentials, readCredentials, readSignedOut, readSignup, signupExpired, signupPath, writeCredentials, writeSignedOut, type Signup } from "./config.js";
 import type { Io } from "./main.js";
 
 /**
@@ -119,14 +119,14 @@ export async function oauthPost(io: Io, endpoint: string, form: Record<string, s
  */
 type Opts = { body?: unknown; headers?: Record<string, string>; deadline?: number };
 
-async function request<T>(io: Io, method: string, path: string, token: string, opts: Opts): Promise<T> {
+async function request<T>(io: Io, method: string, path: string, token: string | null, opts: Opts): Promise<T> {
   const r = await send(io, baseUrl(io) + path, {
     method,
     headers: {
       ...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
       ...io.usage,
       ...opts.headers,
-      authorization: `Bearer ${token}`,
+      ...(token !== null ? { authorization: `Bearer ${token}` } : {}),
     },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   }, opts.deadline);
@@ -153,7 +153,35 @@ async function request<T>(io: Io, method: string, path: string, token: string, o
 /** Credentials written before the client id was configurable were issued to this id. */
 const LEGACY_CLIENT_ID = "lookout-cli";
 
-const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}`;
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or lookout signup to start without an account`;
+/**
+ * A stored session that could not be refreshed: the person had an account, so this is not a reason to sign up. Said
+ * again by every later command until a sign-in or a sign-up, as SIGNED_OUT is after `lookout logout` (config.ts SignedOut).
+ */
+const SESSION_ENDED = `your session ended; ${LOGIN_HINT}`;
+const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
+
+/**
+ * The stored sign-up's account is gone. Not the login hint: signing in as a person does not revive it. signup replaces
+ * a file whose delete_at has passed and refuses any other, so the message says which applies to this file.
+ */
+export const signupGone = (io: Io, s: Signup): LookoutError => new LookoutError("unauthorized", signupExpired(s)
+  ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account`
+  : `the stored sign-up token no longer reaches an account; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
+    + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
+
+/** The stored sign-up when api() sends its token: LOOKOUT_TOKEN is unset and no session is stored for this API. */
+export function signupInUse(io: Io): Signup | null {
+  if (io.env.LOOKOUT_TOKEN) return null;
+  const c = readCredentials(io);
+  if (c && sameApi(io, c.api_url)) return null;
+  const s = readSignup(io);
+  return s && sameApi(io, s.api_url) ? s : null;
+}
+
+/** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
+export const apiPublic = <T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> =>
+  request<T>(io, method, path, null, opts);
 
 export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
   baseUrl(io);   // fail early on an insecure LOOKOUT_API_URL
@@ -172,9 +200,26 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
     }
   }
 
-  const creds = readCredentials(io);
-  if (!creds) throw new LookoutError("unauthorized", NOT_SIGNED_IN);
-  if (!sameApi(io, creds.api_url)) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
+  // A session stored for another API is not used here, and does not hide a sign-up made on this one.
+  const stored = readCredentials(io);
+  const creds = stored && sameApi(io, stored.api_url) ? stored : null;
+  if (!creds) {
+    const s = readSignup(io);
+    // The sign-up token goes only to the API that issued it.
+    if (!s || !sameApi(io, s.api_url)) {
+      if (stored) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
+      if (s) throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
+      const out = readSignedOut(io);
+      const gone = out && sameApi(io, out.api_url) ? (out.reason === "ended" ? SESSION_ENDED : SIGNED_OUT) : null;
+      throw new LookoutError("unauthorized", gone ?? NOT_SIGNED_IN);
+    }
+    // Past delete_at the API still answers /v1/me with no teams; the CLI says what happened instead.
+    if (signupExpired(s)) throw signupGone(io, s);
+    try { return await request<T>(io, method, path, s.token, opts); } catch (e) {
+      if (e instanceof LookoutError && e.code === "unauthorized") throw signupGone(io, s);
+      throw e;
+    }
+  }
 
   try {
     return await request<T>(io, method, path, creds.access_token, opts);
@@ -182,7 +227,11 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
     if (!(e instanceof LookoutError) || e.code !== "unauthorized") throw e;
   }
 
-  const fail = () => { clearCredentials(io); return new LookoutError("unauthorized", NOT_SIGNED_IN); };
+  const fail = () => {
+    clearCredentials(io);
+    writeSignedOut(io, { api_url: creds.api_url, reason: "ended" });
+    return new LookoutError("unauthorized", SESSION_ENDED);
+  };
   if (!creds.refresh_token) throw fail();   // the provider issued none at login
   // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
   const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID }, opts.deadline);

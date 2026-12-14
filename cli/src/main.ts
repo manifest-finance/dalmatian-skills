@@ -8,6 +8,7 @@ import { token } from "./commands/token.js";
 import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { FEEDBACK_TYPES, feedback } from "./commands/feedback.js";
+import { claim, signup } from "./commands/signup.js";
 import { plans } from "./commands/plans.js";
 import { usageHeaders } from "./usage.js";
 import { VERSION, version } from "./version.js";
@@ -30,6 +31,8 @@ export type Command = (io: Io, args: string[], json: boolean) => Promise<void>;
 // Register new commands here.
 const COMMANDS: Record<string, { summary: string; run: Command }> = {
   login: { summary: "sign in with the device flow (--start, --wait)", run: login },
+  signup: { summary: "open an account without signing in (3 monitors, claim within 14 days); --new-account after a session ended or a logout", run: signup },
+  claim: { summary: "take over the account lookout signup opened, as the signed-in person (--start, --wait)", run: claim },
   logout: { summary: "forget the stored credentials", run: logout },
   whoami: { summary: "show the signed-in user and team usage", run: whoami },
   team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>]", run: team },

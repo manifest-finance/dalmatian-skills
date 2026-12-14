@@ -52,3 +52,43 @@ export function readCredentials(io: Io): Credentials | null {
 
 export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");
+
+/**
+ * Left when a person's session goes, by a failed refresh ("ended") or by `lookout logout`, so that later commands do
+ * not take a person with an account for a new user. A sign-in or a sign-up removes it.
+ */
+export interface SignedOut { api_url: string; reason: "ended" | "logout" }
+
+export function readSignedOut(io: Io): SignedOut | null {
+  const m = readPrivate(io, "signed-out.json") as Partial<SignedOut> | null;
+  if (!m || typeof m !== "object" || typeof m.api_url !== "string" || (m.reason !== "ended" && m.reason !== "logout")) return null;
+  return m as SignedOut;
+}
+export const writeSignedOut = (io: Io, m: SignedOut): void => writePrivate(io, "signed-out.json", JSON.stringify(m));
+/** Removes the marker for this API only: signing in elsewhere says nothing about the account here. */
+export const clearSignedOut = (io: Io, apiUrl: string): void => {
+  if (readSignedOut(io)?.api_url === apiUrl) removePrivate(io, "signed-out.json");
+};
+
+/** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
+export interface Signup {
+  api_url: string; team: string; token: string;
+  /** When the team is deleted; absent in files written before it was stored, which count as not expired. */
+  delete_at?: string;
+}
+
+/** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */
+export const isSignupTeam = (io: Io, team: string): boolean => readSignup(io)?.team === team;
+
+export function readSignup(io: Io): Signup | null {
+  const s = readPrivate(io, "signup.json") as Partial<Signup> | null;
+  if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string"
+    || (s.delete_at !== undefined && typeof s.delete_at !== "string")) return null;
+  return s as Signup;
+}
+
+/** The team is gone at delete_at, so nothing remains to claim. The wall clock: delete_at is a calendar time. */
+export const signupExpired = (s: Signup): boolean => s.delete_at !== undefined && Date.parse(s.delete_at) <= Date.now();
+export const signupPath = (io: Io): string => file(io, "signup.json");
+export const writeSignup = (io: Io, s: Signup): void => writePrivate(io, "signup.json", JSON.stringify(s));
+export const clearSignup = (io: Io): void => removePrivate(io, "signup.json");

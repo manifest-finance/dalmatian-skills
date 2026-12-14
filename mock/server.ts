@@ -43,6 +43,9 @@ export interface MockTeam {
   createdBy?: string;
   /** Submissions from POST /feedback (lookout-api ADR-0014), oldest first; created by the first one. */
   feedback?: MockFeedback[];
+  /** Set on an unclaimed team (epoch ms): claimBy is the deadline the API reports (the mock does not stop monitors at it), the team is gone at deleteAt. */
+  claimBy?: number;
+  deleteAt?: number;
 }
 export type Role = "owner" | "member";
 interface MockInvite { id: string; team: string; role: Role; label: string | null; code: string; created_by: string; created_at: string; expiresAt: number }
@@ -50,8 +53,9 @@ interface MockToken { id: string; team: string; name: string; token: string; cre
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
 
 /** `now` is the clock team-token expiry is read from (default Date.now), so tests can move it. */
+/** `maxUnclaimed` is the cap on unclaimed teams that POST /v1/signup honours (default 100; 0 closes sign-up). */
 /** `billing` false starts the mock as lookout-api runs with no Stripe configuration (staging until lookout-api #64). */
-export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number; billing?: boolean }
+export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number; billing?: boolean; maxUnclaimed?: number }
 export interface UsageSeen { method: string; template: string; client?: string; command?: string; skill?: string }
 
 export interface MockHandle {
@@ -75,6 +79,10 @@ export interface MockHandle {
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
+/** lookout-api src/domain/unclaimed.ts UNCLAIMED_NO_FUNCTIONS, word for word. */
+const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: lookout claim";
+/** lookout-api src/domain/unclaimed.ts UNCLAIMED_CHANNEL_TYPES, word for word. */
+const UNCLAIMED_CHANNEL_TYPES = "an unclaimed account can add only Discord and Slack channels; claim the account first: lookout claim";
 /** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
 export const CLIENT_ID = "lookout-cli";
 const SCHEMA = {
@@ -130,7 +138,7 @@ const SCHEMA = {
   },
 };
 
-interface Ctx { params: string[]; body: any; raw: Buffer; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
+interface Ctx { ip: string; params: string[]; body: any; raw: Buffer; email: string | null; query: URLSearchParams; headers: IncomingMessage["headers"] }
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 /** rawBody: the handler reads the body itself (the Stripe webhook verifies its signature before parsing). */
 interface Route { method: string; template: string; re: RegExp; auth: boolean; rawBody: boolean; handler: (c: Ctx) => Reply }
@@ -186,7 +194,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   let slowDown = false;
   let url = "";
 
-  const findTeam = (slug: string): MockTeam | undefined => Object.hasOwn(state.teams, slug) ? state.teams[slug] : undefined;
+  // Past delete_at an unclaimed team is gone for every route, as in the API.
+  const live = (t: MockTeam) => t.deleteAt === undefined || t.deleteAt > now();
+  const findTeam = (slug: string): MockTeam | undefined => Object.hasOwn(state.teams, slug) && live(state.teams[slug]) ? state.teams[slug] : undefined;
   const teamFor = (email: string, slug: string): MockTeam => {
     const t = findTeam(slug);
     if (!t || !t.members.includes(email)) throw new ApiError("not_found", "team not found");
@@ -221,7 +231,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const u = state.users[c.email!];
     return { status: 200, body: {
       user: { id: u.id, email: u.email },
-      teams: Object.values(state.teams).filter((t) => t.members.includes(c.email!)).map((t) => summary(t, c.email!)),
+      teams: Object.values(state.teams).filter((t) => live(t) && t.members.includes(c.email!)).map((t) => summary(t, c.email!)),
     } };
   });
   // Team tokens: issued by a person, scoped to one team through a "token:<id>" member.
@@ -274,6 +284,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const roleOf = (t: MockTeam, who: string): Role => who.startsWith("token:") ? "member" : t.roles?.[who]?.role ?? "owner";
   const summary = (t: MockTeam, who: string) => ({
     slug: t.slug, name: t.name, plan: t.plan, monitors: { current: t.monitors.length, limit: t.limit }, role: roleOf(t, who),
+    ...(t.claimBy !== undefined ? { claim_by: new Date(t.claimBy).toISOString() } : {}),
+    ...(t.deleteAt !== undefined ? { delete_at: new Date(t.deleteAt).toISOString() } : {}),
   });
   const person = (c: Ctx, what: string) => {
     if (c.email!.startsWith("token:")) throw new ApiError("validation_failed", `team tokens cannot ${what}; sign in as a person`);
@@ -325,6 +337,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       throw new ApiError("validation_failed", slug === undefined ? "the name gives no usable slug; pass slug" : "slug must be lowercase letters, digits and hyphens, starting with a letter or digit, at most 64");
     }
     if (s.startsWith("u-")) throw new ApiError("validation_failed", "slugs starting u- are reserved for personal teams");
+    if (/^a-[0-9a-f]{32}$/.test(s)) throw new ApiError("validation_failed", "slugs of a- and 32 hex characters are reserved for unclaimed teams");
     if (findTeam(s) || deletedSlugs.has(s) || Object.hasOwn(Object.prototype, s)) throw new ApiError("validation_failed", `slug ${s} is taken`);
     if (Object.values(state.teams).filter((t) => t.createdBy === c.email).length >= 10) {
       throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
@@ -336,6 +349,57 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     setRole(t, c.email!, "owner", null);
     state.teams[s] = t;
     return { status: 201, body: summary(t, c.email!) };
+  });
+  // Sign-up without a login: 5 per client address per UTC hour, and a cap on unclaimed teams.
+  const signups = new Map<string, number>();
+  const maxUnclaimed = opts.maxUnclaimed ?? 100;
+  route("POST", "/v1/signup", false, (c) => {
+    // The API's order: sign-up off, then the address's hour, then the cap, so ip wins when both refuse. A refused
+    // sign-up counts toward neither. A team frees its place in the cap at delete_at here; in the API only when the
+    // hourly sweep removes it, which also removes a team that applied no monitor within 24 hours. The mock has no
+    // sweep and does not model that.
+    const closed = new ApiError("rate_limited", "sign-up is closed for now; try again later", { reason: "cap" });
+    if (maxUnclaimed === 0) throw closed;
+    const hourKey = `${c.ip}:${Math.floor(now() / 3_600_000)}`;
+    const n = signups.get(hourKey) ?? 0;
+    if (n >= 5) throw new ApiError("rate_limited", "too many sign-ups from this address; try again in an hour", { reason: "ip" });
+    if (Object.values(state.teams).filter((t) => t.plan === "unclaimed" && live(t)).length >= maxUnclaimed) throw closed;
+    signups.set(hourKey, n + 1);
+    const createdAt = now(), id = randomBytes(16).toString("hex");
+    const token = `lkt_${id}_${randomBytes(32).toString("base64url")}`;
+    const expiresAt = createdAt + 90 * 86_400_000;
+    const t: MockTeam = {
+      slug: `a-${randomBytes(16).toString("hex")}`, name: "Unclaimed", plan: "unclaimed", members: [`token:${id}`], revision: 0,
+      monitors: [], channels: [], limit: 3, alerts: [], backtest: {}, notRunning: {}, feedback: [],
+      claimBy: createdAt + 14 * 86_400_000, deleteAt: createdAt + 30 * 86_400_000,
+    };
+    teamTokens.set(id, {
+      id, team: t.slug, name: "signup", token, created_by: "signup", created_at: new Date(createdAt).toISOString(), expires_at: new Date(expiresAt).toISOString(),
+    });
+    state.users[`token:${id}`] = { id: `token:${id}`, email: "" };
+    accessTokens.set(token, { email: `token:${id}`, expired: false, expiresAt });
+    state.teams[t.slug] = t;
+    return { status: 201, body: { team: summary(t, `token:${id}`), token } };
+  }, true);   // raw, as in the API: sign-up takes no body and reads none, so a body that is not JSON is no error
+  route("POST", "/v1/teams/{team}/claim", true, (c) => {
+    person(c, "claim teams");
+    const { token, ...extra } = c.body ?? {};
+    if (typeof token !== "string") throw new ApiError("validation_failed", "token is required");
+    noExtra(extra);
+    // One body for every refusal, so a caller learns nothing about the team or the token.
+    const notFound = new ApiError("not_found", "team not found");
+    const t = findTeam(decodeURIComponent(c.params[0]));
+    const entry = accessTokens.get(token);
+    const rec = entry?.email.startsWith("token:") ? teamTokens.get(entry.email.slice(6)) : undefined;
+    if (!t || t.plan !== "unclaimed" || !rec || rec.team !== t.slug || rec.token !== token || (entry?.expiresAt ?? Infinity) <= now()) throw notFound;
+    if (Object.values(state.teams).filter((x) => x.createdBy === c.email).length >= 10) {
+      throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
+    }
+    t.plan = "personal"; t.limit = 10; t.createdBy = c.email!;
+    delete t.claimBy; delete t.deleteAt;
+    t.members.push(c.email!);
+    setRole(t, c.email!, "owner", null);
+    return { status: 200, body: summary(t, c.email!) };
   });
   route("PATCH", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
@@ -452,6 +516,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const { name, type, secret } = c.body ?? {};
     if (typeof name !== "string" || !name) throw new ApiError("validation_failed", "name is required");
     if (!CHANNEL_TYPES.includes(type)) throw new ApiError("validation_failed", `type must be one of ${CHANNEL_TYPES.join(", ")}`);
+    if (t.plan === "unclaimed" && type !== "discord" && type !== "slack") throw new ApiError("validation_failed", UNCLAIMED_CHANNEL_TYPES);
     if (typeof secret !== "string" || !secret) throw new ApiError("validation_failed", "secret is required");
     if (t.channels.some((ch) => ch.name === name)) throw new ApiError("validation_failed", `channel ${name} already exists`);
     t.channels.push({ name, type, secret });
@@ -473,6 +538,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const { errors, badNetwork } = validate(monitors, t.channels.map((c) => c.name), SCHEMA.networks);
     if (errors.length) throw new ApiError("validation_failed", `${errors.length} validation error(s)`, { errors });
     if (badNetwork) throw new ApiError("unsupported_network", `network ${badNetwork} is not supported`, { network: badNetwork });
+    // As the API: function declarations are shared per address, so an unclaimed team may declare none.
+    const fns = t.plan === "unclaimed" ? monitors.filter((m) => Array.isArray(m.functions) && m.functions.length > 0) : [];
+    if (fns.length) {
+      throw new ApiError("validation_failed", `${fns.length} validation error(s)`, {
+        errors: fns.map((m) => ({ monitor: String(m.name), field: "functions", message: UNCLAIMED_NO_FUNCTIONS })),
+      });
+    }
     return monitors as Monitor[];
   };
   const stale = (t: MockTeam) => new ApiError("stale_revision", `team revision is ${t.revision}`, { current_revision: t.revision });
@@ -559,7 +631,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   // Feedback, bug reports and feature requests (lookout-api ADR-0014). Any member, team tokens included.
   route("POST", "/v1/teams/{team}/feedback", true, (c) => {
     const t = teamParam(c);
-    return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now());
+    return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now(), t.plan === "unclaimed");
   });
 
   // Paid-plan upgrades (lookout-api ADR-0009).
@@ -568,7 +640,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   let billingOn = opts.billing ?? true;
   const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam, enabled: () => billingOn });
   route("GET", "/v1/plans", true, () => billing.plans());
-  route("POST", "/v1/teams/{team}/upgrade", true, (c) => billing.start(teamParam(c), c.body, c.email!));
+  route("POST", "/v1/teams/{team}/upgrade", true, (c) => {
+    const t = teamParam(c);
+    if (t.plan === "unclaimed") throw new ApiError("validation_failed", "an unclaimed team cannot upgrade; claim it first with lookout claim");
+    return billing.start(t, c.body, c.email!);
+  });
   route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
   route("POST", "/v1/teams/{team}/billing-portal", true, (c) => {
     const t = teamParam(c);
@@ -670,7 +746,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
+          reply = r.handler({ ip: req.socket.remoteAddress ?? "", params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };

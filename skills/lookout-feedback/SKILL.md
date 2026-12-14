@@ -10,7 +10,7 @@ description: 'Use when the user wants to report a bug in Manifest Lookout, ask f
 **Usage attribution.** Put `LOOKOUT_SKILL=lookout-feedback` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-feedback lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `lookout` 0.5.0 or later. Before any other `lookout` command, run `lookout version --min 0.5.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `lookout` 0.6.0 or later. Before any other `lookout` command, run `lookout version --min 0.6.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 ## Flow
@@ -31,7 +31,7 @@ This flow is for bug reports, feature requests and feedback. A request Lookout c
 6. **Report.** On exit 0, tell the user it was recorded for the Lookout team and give the `id` as its reference. By exit status otherwise:
    - 16 (`validation_failed`): quote the message; fix what it names (a credential, an empty or overlong message) and go back to step 4.
    - 18 (`quota_exceeded`): the team has sent its 20 submissions for today (UTC). Say so and offer to send it tomorrow.
-   - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill, then come back.
+   - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill. When the feedback is about a team the user already has, tell it the request needs a team that already exists: that feedback is sent from the team's account, so the user signs in, and no new account is opened. Then come back.
    - anything else: say it was not sent, quote the error, and do not retry more than once.
 
 ## Feature gaps
@@ -64,6 +64,7 @@ The people who build Lookout want to know every time a user asks for something L
 
 - One submission per problem. Do not send the same bug report, feature request or feedback twice, and never send one unasked. Feature gaps follow their own section above.
 - Never read, ask for or echo a token or webhook URL; the CLI handles both.
+- When `lookout whoami --json` or `lookout status --json` shows a `claim_by` within 3 days, tell the user once per conversation, with the date: the account is unclaimed and its monitors stop that day unless it is claimed with `lookout claim`. If `claim_by` has passed, say the monitors have stopped and that claiming starts them again. If `delete_at` is within 3 days, say once that the account is deleted that day unless it is claimed.
 - Never promise a fix, a reply or a date: the report goes to the team, and nobody answers through the CLI.
 
 ## When you are tempted

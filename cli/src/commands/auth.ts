@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { LookoutError } from "../errors.js";
-import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi } from "../api.js";
-import { clearCredentials, readPrivate, removePrivate, writeCredentials, writePrivate } from "../config.js";
+import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi, signupGone, signupInUse } from "../api.js";
+import { clearCredentials, clearSignedOut, readCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate, writeSignedOut } from "../config.js";
 import type { Io } from "../main.js";
-import { emit } from "../output.js";
+import { emit, utc } from "../output.js";
 import { NO_TEAM } from "../team.js";
 
 const PENDING = "pending-login.json";
@@ -12,7 +12,7 @@ const SLOW_DOWN_STEP_MS = 5000;
 
 interface Pending { api_url: string; client_id: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number }
 
-async function start(io: Io, json: boolean): Promise<void> {
+export async function loginStart(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
   const found = await discover(io);
   const ep = found.endpoints;
@@ -35,17 +35,19 @@ async function start(io: Io, json: boolean): Promise<void> {
     complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
 }
 
-async function wait(io: Io, json: boolean): Promise<void> {
+/** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
+export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = "login"): Promise<void> {
+  const hint = cmd === "login" ? LOGIN_HINT : `run: lookout ${cmd} (agents: lookout ${cmd} --start, then lookout ${cmd} --wait)`;
   const p = readPrivate(io, PENDING) as Partial<Pending> | null;
   if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string" || typeof p.client_id !== "string"
     || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
     || !(p.interval! > 0) || !(p.expires_in! > 0)) {
     removePrivate(io, PENDING);
-    throw new LookoutError("usage", "no login in progress; run: lookout login --start");
+    throw new LookoutError("usage", `no login in progress; run: lookout ${cmd} --start`);
   }
   if (!sameApi(io, p.api_url)) {
     removePrivate(io, PENDING);
-    throw new LookoutError("usage", "the pending login was started against a different API; run: lookout login --start");
+    throw new LookoutError("usage", `the pending login was started against a different API; run: lookout ${cmd} --start`);
   }
   const polls = Math.ceil(p.expires_in! / p.interval!);
   let interval = p.interval! * 1000;
@@ -57,43 +59,62 @@ async function wait(io: Io, json: boolean): Promise<void> {
       writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, client_id: p.client_id, access_token: t.access_token,
         refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
       removePrivate(io, PENDING);
+      clearSignedOut(io, baseUrl(io));
       emit(io, json, { signed_in: true }, "signed in");
       return;
     }
     // A server fault says nothing about the device code, so the login stays pending.
-    if (r.status >= 500) throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout login --wait`);
+    if (r.status >= 500) throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout ${cmd} --wait`);
     if (t.error === "slow_down") interval += SLOW_DOWN_STEP_MS;
     else if (t.error !== "authorization_pending") {
       removePrivate(io, PENDING);
       throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
-        : t.error === "expired_token" ? `login expired; ${LOGIN_HINT}` : `login failed; ${LOGIN_HINT}`);
+        : t.error === "expired_token" ? `login expired; ${hint}` : `login failed; ${hint}`);
     }
     if (i < polls - 1) await io.sleep(interval);
   }
   removePrivate(io, PENDING);
-  throw new LookoutError("unauthorized", `login expired; ${LOGIN_HINT}`);
+  throw new LookoutError("unauthorized", `login expired; ${hint}`);
 }
 
 export async function login(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
   if (values.start && values.wait) throw new LookoutError("usage", "use --start or --wait, not both");
-  if (!values.wait) await start(io, json);
-  if (!values.start) await wait(io, json);
+  if (!values.wait) await loginStart(io, json);
+  if (!values.start) await loginWait(io, json);
 }
 
 export async function logout(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
+  // A person who signs out still has an account: later commands say so, and signup asks before opening another.
+  const creds = readCredentials(io);
+  if (creds) writeSignedOut(io, { api_url: creds.api_url, reason: "logout" });
   clearCredentials(io);
   removePrivate(io, PENDING);
-  emit(io, json, { signed_out: true }, "signed out");
+  // The sign-up is kept: deleting it would lose the account. One past delete_at has nothing left to claim, as in whoami.
+  const s = readSignup(io);
+  const kept = s && !signupExpired(s) ? s : null;
+  emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }) },
+    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: lookout claim` : ""}`);
 }
 
-interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null } }[] }
+interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string }[] }
 
 export async function whoami(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: {}, allowPositionals: false });
   const me = await api<Me>(io, "GET", "/v1/me");
-  const lines = [me.user.email, ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`)];
-  if (!me.teams.length) lines.push(NO_TEAM);
-  emit(io, json, me, lines.join("\n"));
+  const lines = [me.user.email || (me.teams.some((t) => t.claim_by) ? "unclaimed account" : ""),
+    ...me.teams.map((t) => `${t.slug}  ${t.plan}  ${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors${t.claim_by ? `  claim by ${utc(t.claim_by)}` : ""}`)];
+  if (!me.teams.length) {
+    // The stored sign-up's token reaches no team: its account is gone, and creating a team cannot help.
+    const mine = signupInUse(io);
+    if (mine) throw signupGone(io, mine);
+    lines.push(NO_TEAM);
+  }
+  // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
+  const s = readSignup(io);
+  const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;
+  if (waiting) lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
+  emit(io, json, waiting ? { ...me, unclaimed_team: { slug: waiting.team, ...(waiting.delete_at && { delete_at: waiting.delete_at }) } } : me,
+    lines.join("\n"));
 }
