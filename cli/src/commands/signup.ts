@@ -67,10 +67,12 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
     if (values.start) return;
     await loginWait({ ...io, stdout: () => {} }, json, "claim");
   }
-  try {
-    const t = await api<Team>(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } });
+  const done = (t: Team): void => {
     clearSignup(io);
     emit(io, json, t, `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors`);
+  };
+  try {
+    done(await api<Team>(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } }));
   } catch (e) {
     if (!(e instanceof LookoutError && e.http?.status === 404)) throw e;
     // The claim may have committed before an earlier run could clear the file: the team is then the person's.
@@ -78,7 +80,6 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
     if (!mine) {
       throw new LookoutError("not_found", `the account ${s.team} was not found, was claimed by someone else, or has expired; lookout whoami shows your teams; the stored sign-up is kept`);
     }
-    clearSignup(io);
-    emit(io, json, mine, `claimed ${mine.slug}: ${mine.plan} plan, up to ${mine.monitors.limit} monitors`);
+    done(mine);
   }
 }

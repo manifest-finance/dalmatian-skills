@@ -162,10 +162,7 @@ const signupGone = (io, s) => new LookoutError("unauthorized", signupExpired(s)
     : `the stored sign-up token was rejected; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
         + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
 /** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
-export const apiPublic = (io, method, path, opts = {}) => {
-    baseUrl(io);
-    return request(io, method, path, null, opts);
-};
+export const apiPublic = (io, method, path, opts = {}) => request(io, method, path, null, opts);
 export async function api(io, method, path, opts = {}) {
     baseUrl(io); // fail early on an insecure LOOKOUT_API_URL
     const envToken = io.env.LOOKOUT_TOKEN;

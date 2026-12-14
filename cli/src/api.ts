@@ -167,10 +167,8 @@ const signupGone = (io: Io, s: Signup): LookoutError => new LookoutError("unauth
     + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
 
 /** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
-export const apiPublic = <T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> => {
-  baseUrl(io);
-  return request<T>(io, method, path, null, opts);
-};
+export const apiPublic = <T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> =>
+  request<T>(io, method, path, null, opts);
 
 export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
   baseUrl(io);   // fail early on an insecure LOOKOUT_API_URL

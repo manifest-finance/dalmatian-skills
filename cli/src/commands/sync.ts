@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { LookoutError } from "../errors.js";
 import { api, baseUrl, sameApi } from "../api.js";
-import { readPrivate, readSignup, removePrivate, writePrivate } from "../config.js";
+import { isSignupTeam, readPrivate, removePrivate, writePrivate } from "../config.js";
 import { diff, digest, monitorFilePath, readFile, writeFile, type Change, type LookoutFile, type Monitor } from "../file.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
@@ -125,7 +125,7 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
   const next = () => {
     if (!r.changes.length) return "nothing to apply";
     // An unclaimed team cannot upgrade. Its stored sign-up tells it apart: a claimed team keeps its a- slug.
-    if (!r.fits && readSignup(io)?.team === f.team) return "does not fit the team's monitor limit; to raise the limit, claim the account: lookout claim";
+    if (!r.fits && isSignupTeam(io, f.team)) return "does not fit the team's monitor limit; to raise the limit, claim the account: lookout claim";
     if (!r.fits) return `does not fit the team's monitor limit; to raise the limit, see the plans with lookout plans, then run: lookout upgrade --plan <plan>${target}`;
     const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
     return `ready; run: lookout apply${target}${prune}`;

@@ -60,6 +60,9 @@ export interface Signup {
   delete_at?: string;
 }
 
+/** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */
+export const isSignupTeam = (io: Io, team: string): boolean => readSignup(io)?.team === team;
+
 export function readSignup(io: Io): Signup | null {
   const s = readPrivate(io, "signup.json") as Partial<Signup> | null;
   if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string"

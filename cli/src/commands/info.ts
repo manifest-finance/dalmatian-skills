@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { api } from "../api.js";
-import { readSignup } from "../config.js";
+import { isSignupTeam } from "../config.js";
 import type { Io } from "../main.js";
 import { emit } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
@@ -18,7 +18,7 @@ export async function status(io: Io, args: string[], json: boolean): Promise<voi
   // The status route does not carry the deadlines. The stored sign-up tells an unclaimed team apart: a claimed team
   // keeps its a- slug, and must not cost a second request for good.
   const slug = decodeURIComponent(path.split("/").pop()!);
-  if (readSignup(io)?.team === slug) {
+  if (isSignupTeam(io, slug)) {
     const mine = (await api<{ teams: { slug: string; claim_by?: string; delete_at?: string }[] }>(io, "GET", "/v1/me")).teams.find((t) => t.slug === slug);
     if (mine?.claim_by) r.claim_by = mine.claim_by;
     if (mine?.delete_at) r.delete_at = mine.delete_at;

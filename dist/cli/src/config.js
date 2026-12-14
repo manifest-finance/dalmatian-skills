@@ -46,6 +46,8 @@ export function readCredentials(io) {
 }
 export const writeCredentials = (io, c) => writePrivate(io, "credentials.json", JSON.stringify(c));
 export const clearCredentials = (io) => removePrivate(io, "credentials.json");
+/** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */
+export const isSignupTeam = (io, team) => readSignup(io)?.team === team;
 export function readSignup(io) {
     const s = readPrivate(io, "signup.json");
     if (!s || typeof s !== "object" || typeof s.api_url !== "string" || typeof s.team !== "string" || typeof s.token !== "string"
