@@ -81,6 +81,8 @@ export interface MockHandle {
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
 /** lookout-api src/domain/unclaimed.ts UNCLAIMED_NO_FUNCTIONS, word for word. */
 const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: lookout claim";
+/** lookout-api src/domain/unclaimed.ts UNCLAIMED_CHANNEL_TYPES, word for word. */
+const UNCLAIMED_CHANNEL_TYPES = "an unclaimed account can add only Discord and Slack channels; claim the account first: lookout claim";
 /** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
 export const CLIENT_ID = "lookout-cli";
 const SCHEMA = {
@@ -334,7 +336,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       throw new ApiError("validation_failed", slug === undefined ? "the name gives no usable slug; pass slug" : "slug must be lowercase letters, digits and hyphens, starting with a letter or digit, at most 64");
     }
     if (s.startsWith("u-")) throw new ApiError("validation_failed", "slugs starting u- are reserved for personal teams");
-    if (s.startsWith("a-")) throw new ApiError("validation_failed", "slugs starting a- are reserved for unclaimed teams");
+    if (/^a-[0-9a-f]{32}$/.test(s)) throw new ApiError("validation_failed", "slugs of a- and 32 hex characters are reserved for unclaimed teams");
     if (findTeam(s) || deletedSlugs.has(s) || Object.hasOwn(Object.prototype, s)) throw new ApiError("validation_failed", `slug ${s} is taken`);
     if (Object.values(state.teams).filter((t) => t.createdBy === c.email).length >= 10) {
       throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
@@ -353,7 +355,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   route("POST", "/v1/signup", false, (c) => {
     // The API's order: sign-up off, then the address's hour, then the cap, so ip wins when both refuse. A refused
     // sign-up counts toward neither. A team frees its place in the cap at delete_at here; in the API only when the
-    // hourly sweep removes it.
+    // hourly sweep removes it, which also removes a team that applied no monitor within 24 hours. The mock has no
+    // sweep and does not model that.
     const closed = new ApiError("rate_limited", "sign-up is closed for now; try again later", { reason: "cap" });
     if (maxUnclaimed === 0) throw closed;
     const hourKey = `${c.ip}:${Math.floor(now() / 3_600_000)}`;
@@ -387,7 +390,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const t = findTeam(decodeURIComponent(c.params[0]));
     const entry = accessTokens.get(token);
     const rec = entry?.email.startsWith("token:") ? teamTokens.get(entry.email.slice(6)) : undefined;
-    if (!t || t.plan !== "unclaimed" || !rec || rec.team !== t.slug || rec.token !== token) throw notFound;
+    if (!t || t.plan !== "unclaimed" || !rec || rec.team !== t.slug || rec.token !== token || (entry?.expiresAt ?? Infinity) <= now()) throw notFound;
     if (Object.values(state.teams).filter((x) => x.createdBy === c.email).length >= 10) {
       throw new ApiError("quota_exceeded", "a person can have created at most 10 teams; delete one first");
     }
@@ -512,6 +515,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const { name, type, secret } = c.body ?? {};
     if (typeof name !== "string" || !name) throw new ApiError("validation_failed", "name is required");
     if (!CHANNEL_TYPES.includes(type)) throw new ApiError("validation_failed", `type must be one of ${CHANNEL_TYPES.join(", ")}`);
+    if (t.plan === "unclaimed" && type !== "discord" && type !== "slack") throw new ApiError("validation_failed", UNCLAIMED_CHANNEL_TYPES);
     if (typeof secret !== "string" || !secret) throw new ApiError("validation_failed", "secret is required");
     if (t.channels.some((ch) => ch.name === name)) throw new ApiError("validation_failed", `channel ${name} already exists`);
     t.channels.push({ name, type, secret });
@@ -626,7 +630,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   // Feedback, bug reports and feature requests (lookout-api ADR-0014). Any member, team tokens included.
   route("POST", "/v1/teams/{team}/feedback", true, (c) => {
     const t = teamParam(c);
-    return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now());
+    return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now(), t.plan === "unclaimed");
   });
 
   // Paid-plan upgrades (lookout-api ADR-0009).

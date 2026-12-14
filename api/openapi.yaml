@@ -104,7 +104,9 @@ paths:
       description: >-
         Opens an unclaimed team without a login. The response carries the team and a team token; no other call
         returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
-        deleted after 30 days (delete_at). Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+        deleted after 30 days (delete_at). A team that has not applied a monitor 24 hours after it was opened, and is
+        still unclaimed, is deleted then, which frees its place in the total cap; claim_by and delete_at do not show
+        this. Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
       responses:
         "201":
           description: Unclaimed team created
@@ -534,7 +536,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: Duplicate name, unknown type or malformed body
+          description: >-
+            Duplicate name, unknown type or malformed body, or on an unclaimed team a type other than discord or
+            slack (a webhook channel needs the team claimed)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -995,7 +999,9 @@ paths:
         validation_failed and is not stored. Transaction hashes and contract addresses are fine. A team may send
         at most 20 feedback, bug and feature submissions per UTC day. A gap is never refused for volume, does not
         count toward that limit and is kept indefinitely; the Lookout team is emailed about the first 50 gaps of a
-        team's UTC day, and later ones are stored only.
+        team's UTC day, and later ones are stored only. An unclaimed team is the exception: its gaps count toward
+        the 20 a day and are refused with 403 past them, they expire after 180 days as other submissions do, and
+        nothing it sends is emailed.
       requestBody:
         required: true
         content:
@@ -1015,7 +1021,7 @@ paths:
         "403":
           description: >-
             quota_exceeded, carrying limit. The team has sent its 20 feedback, bug and feature submissions for the
-            current UTC day. Never answered for a gap.
+            current UTC day. Never answered for a gap, except from an unclaimed team, whose gaps count toward the 20.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1445,7 +1451,7 @@ components:
             message: { type: string }
             details:
               type: object
-              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named.
+              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named, rate_limited carries reason.
               properties:
                 errors:
                   description: validation_failed, one entry per problem; monitor is the name, or its position as "#0" when it has none.
@@ -1461,6 +1467,7 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
@@ -1530,7 +1537,7 @@ components:
           type: string
           pattern: "^[a-z0-9][a-z0-9-]*$"
           maxLength: 64
-          description: Derived from the name when omitted. The u- prefix is reserved for personal teams and the a- prefix for unclaimed teams.
+          description: Derived from the name when omitted. The u- prefix is reserved for personal teams, and a- followed by exactly 32 lowercase hex characters for unclaimed teams.
     TeamUpdate:
       type: object
       required: [name]

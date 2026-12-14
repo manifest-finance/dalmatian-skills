@@ -151,12 +151,57 @@ test("/v1/me with a sign-up token lists exactly the unclaimed team and an empty 
   assert.equal((await call("GET", "/v1/me", "/v1/me", { token })).status, 401);
 });
 
-test("POST /v1/teams refuses a given or derived slug that starts with a-", async () => {
+test("POST /v1/teams refuses a given or derived slug of a- and 32 hex characters, and takes other a- slugs", async () => {
   await boot();
-  for (const b of [{ name: "x", slug: "a-team" }, { name: "A-Team" }]) {
+  const hex = "0123456789abcdef".repeat(2);
+  for (const b of [{ name: "x", slug: `a-${hex}` }, { name: `A ${hex}` }]) {
     const r = await call("POST", "/v1/teams", "/v1/teams", { body: b });
     assert.equal(r.status, 422, JSON.stringify(b));
+    assert.match(r.body.error.message, /reserved for unclaimed teams/);
   }
+  for (const [b, slug] of [[{ name: "A Team" }, "a-team"], [{ name: "x", slug: `a-${hex}0` }, `a-${hex}0`], [{ name: "x", slug: `a-${hex.slice(0, 31)}g` }, `a-${hex.slice(0, 31)}g`]] as const) {
+    const r = await call("POST", "/v1/teams", "/v1/teams", { body: b });
+    assert.deepEqual([r.status, r.body.slug], [201, slug], JSON.stringify(b));
+  }
+});
+
+test("an unclaimed team adds Discord and Slack channels only, and a webhook channel once claimed", async () => {
+  await boot();
+  const { team, token } = (await signup()).body;
+  const add = (name: string, type: string) => call("POST", `/v1/teams/${team.slug}/channels`, "/v1/teams/{team}/channels", { token, body: { name, type, secret: "https://hooks.example/x" } });
+  const hook = await add("hook", "webhook");
+  assert.equal(hook.status, 422);
+  assert.equal(hook.body.error.message, "an unclaimed account can add only Discord and Slack channels; claim the account first: lookout claim");
+  assert.deepEqual(mock.state.teams[team.slug].channels, []);
+  assert.equal((await add("d", "discord")).status, 201);
+  assert.equal((await add("s", "slack")).status, 201);
+  assert.equal((await claim(team.slug, { token })).status, 200);
+  assert.equal((await add("hook", "webhook")).status, 201);
+});
+
+test("an unclaimed team's gaps count toward its 20 a day and are refused past them, as in the API; a claimed team's are not", async () => {
+  await boot();
+  const { team, token } = (await signup()).body;
+  const send = (type: string, t = token) => call("POST", `/v1/teams/${team.slug}/feedback`, "/v1/teams/{team}/feedback", { token: t, body: { type, message: `an unclaimed ${type}` } });
+  for (let i = 0; i < 10; i++) assert.equal((await send("bug")).status, 201);
+  for (let i = 0; i < 10; i++) assert.equal((await send("gap")).status, 201);
+  const over = await send("gap");
+  assert.deepEqual([over.status, over.body.error.code], [403, "quota_exceeded"]);
+  assert.deepEqual(over.body, (await send("feedback")).body, "the error ordinary feedback gives");
+  assert.equal((await claim(team.slug, { token })).status, 200);
+  assert.equal((await send("gap")).status, 201);
+});
+
+test("claim refuses an expired sign-up token with the same 404 as a wrong one, as the API does", async () => {
+  await boot();
+  const { team, token } = (await signup()).body;
+  // Keep the team live past the token's 90 days, so only the token's expiry can refuse.
+  mock.state.teams[team.slug].deleteAt = now + 200 * 86_400_000;
+  now += 91 * 86_400_000;
+  const expired = await claim(team.slug, { token });
+  const wrong = await claim(team.slug, { token: "lkt_wrong" });
+  assert.deepEqual([expired.status, expired.body], [404, wrong.body]);
+  assert.equal(mock.state.teams[team.slug].plan, "unclaimed");
 });
 
 test("the sixth sign-up from one address in an hour is 429 rate_limited ip; a new hour starts over", async () => {
