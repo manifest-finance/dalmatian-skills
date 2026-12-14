@@ -20,7 +20,7 @@ export interface Monitor {
   name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
   transaction?: { status: "any" | "success" | "failure"; expression: string | null };
   expression: string | null; check?: Check; severity: Severity;
-  channels: string[]; enabled: boolean;
+  channels: string[]; enabled: boolean; reason?: string;
 }
 export interface MockChannel { name: string; type: string; secret: string }
 export interface MockAlert {
@@ -100,6 +100,7 @@ const SCHEMA = {
     severity: "INFO, HIGH or CRITICAL",
     channels: "names of the channels that receive alerts",
     enabled: "true to run the monitor, false to pause it",
+    reason: "optional; why the monitor exists, in one line of up to 300 characters. Every alert from the monitor shows it",
   },
   networks: ["ethereum_mainnet"],
   severities: ["INFO", "HIGH", "CRITICAL"],
