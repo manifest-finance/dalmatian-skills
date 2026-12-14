@@ -1656,3 +1656,4 @@ components:
         severity: { enum: [INFO, HIGH, CRITICAL] }
         channels: { type: array, items: { type: string } }
         enabled: { type: boolean }
+        reason: { type: string, minLength: 1, maxLength: 300, description: "Why the monitor exists, in one line. Every alert from the monitor shows it." }
