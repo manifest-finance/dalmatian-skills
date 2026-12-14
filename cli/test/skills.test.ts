@@ -206,13 +206,13 @@ test("the deadline rule covers a claim date that has passed and an account about
 });
 
 test("lookout-setup does not sign in to revive an expired unclaimed account", () => {
-  assert.match(skill("lookout-setup"), /the stored sign-up token was rejected, that account is gone and signing in does not revive it: follow step 2 of the `lookout-get-started` skill, which tells the user and offers a new account/);
+  assert.match(skill("lookout-setup"), /the stored sign-up token no longer reaches an account, that account is gone and signing in does not revive it: follow step 2 of the `lookout-get-started` skill, which tells the user and offers a new account/);
 });
 
 // Final review of the agent-signup branch, items B1 to B16 (skills side).
 test("a gone unclaimed account is told to the user and a new one offered; signup.json is never deleted by the agent (B1, B13)", () => {
   const s = skill("lookout-get-started");
-  assert.match(s, /Exit 10 with a message saying the unclaimed account has expired, or that the stored sign-up token was rejected: the account opened without a sign-in is gone, with its monitors[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `lookout signup`/);
+  assert.match(s, /Exit 10 with a message saying the unclaimed account has expired, or that the stored sign-up token no longer reaches an account: the account opened without a sign-in is gone, with its monitors[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `lookout signup`/);
   assert.match(s, /If it refuses \(exit 2\), show the user its message and the one before it, which names the file to remove, and let the user decide/);
   assert.match(s, /Never delete `signup\.json` yourself: it is where the CLI keeps the account opened without a sign-in\. If a message names it, show the message and let the user decide\./);
   assert.match(s, /\| 10 \|[^\n]*for a gone account, tell the user and offer a new one \|/);

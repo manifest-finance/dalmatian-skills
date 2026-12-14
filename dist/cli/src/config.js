@@ -53,7 +53,11 @@ export function readSignedOut(io) {
     return m;
 }
 export const writeSignedOut = (io, m) => writePrivate(io, "signed-out.json", JSON.stringify(m));
-export const clearSignedOut = (io) => removePrivate(io, "signed-out.json");
+/** Removes the marker for this API only: signing in elsewhere says nothing about the account here. */
+export const clearSignedOut = (io, apiUrl) => {
+    if (readSignedOut(io)?.api_url === apiUrl)
+        removePrivate(io, "signed-out.json");
+};
 /** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */
 export const isSignupTeam = (io, team) => readSignup(io)?.team === team;
 export function readSignup(io) {

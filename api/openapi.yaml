@@ -1467,7 +1467,7 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
-                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]

@@ -52,7 +52,7 @@ export async function loginWait(io, json, cmd = "login") {
             writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, client_id: p.client_id, access_token: t.access_token,
                 refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
             removePrivate(io, PENDING);
-            clearSignedOut(io);
+            clearSignedOut(io, baseUrl(io));
             emit(io, json, { signed_in: true }, "signed in");
             return;
         }

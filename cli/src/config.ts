@@ -65,7 +65,10 @@ export function readSignedOut(io: Io): SignedOut | null {
   return m as SignedOut;
 }
 export const writeSignedOut = (io: Io, m: SignedOut): void => writePrivate(io, "signed-out.json", JSON.stringify(m));
-export const clearSignedOut = (io: Io): void => removePrivate(io, "signed-out.json");
+/** Removes the marker for this API only: signing in elsewhere says nothing about the account here. */
+export const clearSignedOut = (io: Io, apiUrl: string): void => {
+  if (readSignedOut(io)?.api_url === apiUrl) removePrivate(io, "signed-out.json");
+};
 
 /** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
 export interface Signup {

@@ -258,7 +258,7 @@ test("a rejected sign-up token keeps signup.json, exits 10, says the account is 
   const s = stored();
   writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret" }));
   assert.equal(await ctx.lookout("whoami"), EXIT.unauthorized);
-  assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token was rejected; the unclaimed account ${s.team} has expired or was deleted, `
+  assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token no longer reaches an account; the unclaimed account ${s.team} has expired or was deleted, `
     + `with its monitors. lookout signup refuses while ${signupPath()} exists; remove it to open a new account\n`);
   assert.doesNotMatch(ctx.err(), /lookout login/);
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
@@ -465,7 +465,7 @@ test("a sign-up token that reaches no team says the account is gone in whoami, s
     writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team, token: "lkt_gone_secret", delete_at: new Date(Date.now() + 86_400_000).toISOString() }));
     for (const cmd of ["whoami", "status", "alerts"]) {
       assert.equal(await ctx.lookout(cmd), EXIT.unauthorized, cmd);
-      assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token was rejected; the unclaimed account ${team} has expired or was deleted, `
+      assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token no longer reaches an account; the unclaimed account ${team} has expired or was deleted, `
         + `with its monitors. lookout signup refuses while ${signupPath()} exists; remove it to open a new account\n`, cmd);
       assert.doesNotMatch(ctx.out() + ctx.err(), /team create|no team|lkt_/, cmd);
     }

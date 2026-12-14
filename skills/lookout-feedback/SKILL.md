@@ -31,7 +31,7 @@ This flow is for bug reports, feature requests and feedback. A request Lookout c
 6. **Report.** On exit 0, tell the user it was recorded for the Lookout team and give the `id` as its reference. By exit status otherwise:
    - 16 (`validation_failed`): quote the message; fix what it names (a credential, an empty or overlong message) and go back to step 4.
    - 18 (`quota_exceeded`): the team has sent its 20 submissions for today (UTC). Say so and offer to send it tomorrow.
-   - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill, and tell it the request needs a team that already exists: feedback about a team is sent from that team's account, so the user signs in, and no new account is opened. Then come back.
+   - 10 (`unauthorized`), or 2 naming `LOOKOUT_API_URL`: hand over to the `lookout-setup` skill. When the feedback is about a team the user already has, tell it the request needs a team that already exists: that feedback is sent from the team's account, so the user signs in, and no new account is opened. Then come back.
    - anything else: say it was not sent, quote the error, and do not retry more than once.
 
 ## Feature gaps

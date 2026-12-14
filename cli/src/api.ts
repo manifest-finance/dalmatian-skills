@@ -167,7 +167,7 @@ const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
  */
 export const signupGone = (io: Io, s: Signup): LookoutError => new LookoutError("unauthorized", signupExpired(s)
   ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account`
-  : `the stored sign-up token was rejected; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
+  : `the stored sign-up token no longer reaches an account; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
     + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
 
 /** The stored sign-up when api() sends its token: LOOKOUT_TOKEN is unset and no session is stored for this API. */

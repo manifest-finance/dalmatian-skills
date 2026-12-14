@@ -50,7 +50,7 @@ export async function signup(io: Io, args: string[], json: boolean): Promise<voi
     throw e;
   }
   writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token, ...(r.team.delete_at && { delete_at: r.team.delete_at }) });
-  clearSignedOut(io);
+  clearSignedOut(io, baseUrl(io));
   if (old) io.stderr("the earlier unclaimed account had expired; this is a new one\n");
   const t = r.team;
   emit(io, json, t, () => {
