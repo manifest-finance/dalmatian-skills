@@ -3,12 +3,14 @@
   "version": "0.7.0",
   "description": "The dalmatian command line tool, a mock API server and agent skills for Dalmatian.",
   "repository": "github:manifest-finance/dalmatian",
+  "license": "PolyForm-Shield-1.0.0",
   "private": true,
   "type": "module",
   "files": [
     "dist/cli",
     "!dist/cli/test",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
