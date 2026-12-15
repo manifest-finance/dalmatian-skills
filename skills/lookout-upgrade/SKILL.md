@@ -1,19 +1,19 @@
 ---
 name: lookout-upgrade
-description: 'Use when a Manifest Lookout team is at its monitor limit and the user agrees to upgrade, when the user asks to upgrade or buy a paid Lookout plan or asks which plans there are and what they cost, or when they ask about or want to manage billing: cancel the subscription, change the card, see invoices or receipts, a failed payment, or which plan the team is on and when its period ends.'
+description: 'Use when a Dalmatian (formerly Lookout) team is at its monitor limit and the user agrees to upgrade, when the user asks to upgrade or buy a paid Dalmatian plan or asks which plans there are and what they cost, or when they ask about or want to manage billing: cancel the subscription, change the card, see invoices or receipts, a failed payment, or which plan the team is on and when its period ends.'
 ---
 
-# Lookout upgrade
+# Dalmatian upgrade
 
-A paid plan raises the team's monitor limit. The person pays on a Stripe-hosted page; you only print the link and follow the result. Lookout and you never see the card, and a link costs nothing until the person pays on that page.
+A paid plan raises the team's monitor limit. The person pays on a Stripe-hosted page; you only print the link and follow the result. Dalmatian and you never see the card, and a link costs nothing until the person pays on that page.
 
-**Usage attribution.** Put `LOOKOUT_SKILL=lookout-upgrade` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-upgrade lookout whoami --json`. It tells the Lookout operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
+**Usage attribution.** Put `LOOKOUT_SKILL=lookout-upgrade` in front of every `lookout` command you run for this skill, for example `LOOKOUT_SKILL=lookout-upgrade lookout whoami --json`. It tells the Dalmatian operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
 **CLI version.** These instructions assume `lookout` 0.6.0 or later. Before any other `lookout` command, run `lookout version --min 0.6.0`. If it exits 0, go on. If `lookout` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `lookout` command and stop. Tell the user: "Your lookout CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/lookout-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
-If another Lookout skill sent you here because the team is at its limit, go back to that skill when this flow ends and rerun its `lookout plan` with the same target.
+If another Dalmatian skill sent you here because the team is at its limit, go back to that skill when this flow ends and rerun its `lookout plan` with the same target.
 
 **Billing questions, not an upgrade.** When the user only asks where billing stands (the plan, whether the team pays, when the period ends, a failed payment) or wants to cancel, update the card or see invoices, do not start an upgrade. Pick the target as in step 1, run `lookout billing status --json` (any member or team token may), and report the team, its `plan` and `limit` and its `subscription` as step 8 says. Go on with the rest of step 8 if they want to cancel, update the card or see invoices. When they only ask which plans there are or what they cost, run `lookout plans --json` and show the table as step 3 describes, without asking to start a checkout unless they want one.
 
@@ -42,7 +42,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
    ```text
    Open this link on any device to approve the upgrade of team <team> to <plan>:
    <url>
-   Payment is handled by Stripe. Lookout and this agent never see your card.
+   Payment is handled by Stripe. Dalmatian and this agent never see your card.
    The link expires at <expires_at>.
    ```
 
@@ -63,7 +63,7 @@ If another Lookout skill sent you here because the team is at its limit, go back
 - Never start a new link while one is `pending`, `reserving` or `processing`, and never start more than one without the user's yes.
 - Never start a checkout for a plan the user has not seen in the `lookout plans` table and said yes to, by name, in this conversation. The one exception is a deployment whose `lookout plans` exits 11 (`not_found`) because its API does not list plans yet: there, the plan is the one that message names, you tell the user its price is not available here, and you still need a fresh yes to that plan by name before starting.
 - The checkout and billing links belong to the user: show them only in your reply to the user, never in a file, commit or another service.
-- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
+- When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked. When the user wants something Dalmatian cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line.
 
 ## When you are tempted
 

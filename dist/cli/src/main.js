@@ -32,7 +32,7 @@ const COMMANDS = {
     upgrade: { summary: "upgrade --plan <plan> [--start] | upgrade status [--wait]: buy a paid plan through Stripe; without --plan, lists the plans", run: upgrade },
     billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
     version: { summary: "version [--min <version>]: print the CLI version; with --min, fail unless it is at least that version", run: version },
-    feedback: { summary: `feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Lookout team`, run: feedback },
+    feedback: { summary: `feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Dalmatian team`, run: feedback },
 };
 const help = () => "usage: lookout <command> [--json]\n\ncommands:\n"
     + Object.entries(COMMANDS).map(([n, c]) => `  ${n.padEnd(10)}${c.summary}`).join("\n") + "\n";

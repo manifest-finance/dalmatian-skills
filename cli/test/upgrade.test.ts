@@ -54,7 +54,7 @@ test("upgrade --start prints the Checkout link for the named team and returns wi
   const lines = ctx.out().split("\n");
   assert.equal(lines[0], "Open this link on any device to approve the upgrade of team acme to pro:");
   assert.match(lines[1], /^ {2}https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_/);
-  assert.equal(lines[2], "Payment is handled by Stripe. Lookout and this agent never see your card.");
+  assert.equal(lines[2], "Payment is handled by Stripe. Dalmatian and this agent never see your card.");
   assert.match(lines[3], /^The link expires at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\.$/);
   assert.equal(lines[4], "To follow the payment, run: lookout upgrade status --wait");
   assert.deepEqual(ctx.sleeps, []);

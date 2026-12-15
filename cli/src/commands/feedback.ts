@@ -8,7 +8,7 @@ import { TEAM_OPTS, teamPath } from "../team.js";
 export const FEEDBACK_TYPES = ["bug", "feature", "feedback", "gap"];
 const USAGE = `usage: lookout feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<command>"]`;
 
-/** Sends a bug report, feature request or feedback to the Lookout team, or records a feature gap (lookout-api ADR-0014). */
+/** Sends a bug report, feature request or feedback to the Dalmatian team, or records a feature gap (lookout-api ADR-0014). */
 export async function feedback(io: Io, args: string[], json: boolean): Promise<void> {
   const { values, positionals } = parseArgs({
     args, options: { ...TEAM_OPTS, monitor: { type: "string" }, command: { type: "string" } }, allowPositionals: true,
@@ -23,5 +23,5 @@ export async function feedback(io: Io, args: string[], json: boolean): Promise<v
   const r = await api<{ id: string; type: string; created_at: string }>(
     io, "POST", `${await teamPath(io, values)}/feedback`, { body: { type, message, context } },
   );
-  emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Lookout team; thank you`);
+  emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Dalmatian team; thank you`);
 }

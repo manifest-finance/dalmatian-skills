@@ -72,19 +72,19 @@ test("lookout-feedback confirms before sending and keeps secrets out", () => {
   for (const other of ["lookout-get-started", "lookout-setup", "lookout-monitor", "lookout-tune", "lookout-upgrade"]) {
     const o = skill(other);
     assert.match(o, /When something fails that this skill cannot fix, offer to report it with the `lookout-feedback` skill; send nothing unasked\./, other);
-    assert.match(o, /When the user wants something Lookout cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line\./, other);
-    assert.doesNotMatch(o, /or the user wants something Lookout cannot do, offer to report it/, other);
+    assert.match(o, /When the user wants something Dalmatian cannot do, record it as a feature gap as the `lookout-feedback` skill's "Feature gaps" section says, without asking, and tell the user in one line\./, other);
+    assert.doesNotMatch(o, /or the user wants something Dalmatian cannot do, offer to report it/, other);
   }
 });
 
 test("lookout-feedback records a feature gap without asking, once, and tells the user (feature gaps design 2026-12-10)", () => {
   const s = skill("lookout-feedback");
-  assert.match(s, /^description: '[^\n]*the user asked for something Lookout cannot do/m);
+  assert.match(s, /^description: '[^\n]*the user asked for something Dalmatian cannot do/m);
   assert.match(s, /^## Feature gaps$/m);
   assert.match(s, /lookout feedback gap "<message>"/);
   for (const line of ["Wanted: ", "Why not: ", "Offered instead: ", "Skill: "]) assert.ok(s.includes(line), line);
   assert.match(s, /Record it without asking/);
-  assert.match(s, /I've noted this for the Lookout team as a missing feature\./);
+  assert.match(s, /I've noted this for the Dalmatian team as a missing feature\./);
   assert.match(s, /Once per request/);
   assert.match(s, /Not a gap:/);
   assert.match(s, /the first team `lookout whoami --json` lists/);
@@ -92,7 +92,7 @@ test("lookout-feedback records a feature gap without asking, once, and tells the
   assert.match(s, /never push sign-in only to record a gap/);
   assert.match(s, /Never paste the conversation/);
   // Final review: an explicit refusal holds; a declined bug-report offer does not stop a gap.
-  assert.match(s, /If the user asks you not to send anything to the Lookout team, record no gap for the rest of the conversation\./);
+  assert.match(s, /If the user asks you not to send anything to the Dalmatian team, record no gap for the rest of the conversation\./);
   assert.doesNotMatch(s, /The user said no to reporting it, so I will not record the gap/);
   // `lookout feedback gap` first shipped in 0.5.0: an older CLI passes the guard and then refuses the type.
   const min = /lookout version --min (\d+\.\d+\.\d+)/.exec(s)![1];
@@ -139,9 +139,9 @@ test("every skill attributes its commands with LOOKOUT_SKILL set to its own name
 
 test("lookout-get-started opens an account without a sign-in only under the opening rule, and says what it costs", () => {
   const s = skill("lookout-get-started");
-  assert.match(s, /Run `lookout signup` only when `lookout whoami --json` exits 10 with `not signed in`, no command in this conversation said the session ended or signed out, the user has not said they have a Lookout account and has not asked to sign in, and the request does not need a team that already exists/);
+  assert.match(s, /Run `lookout signup` only when `lookout whoami --json` exits 10 with `not signed in`, no command in this conversation said the session ended or signed out, the user has not said they have a Dalmatian account and has not asked to sign in, and the request does not need a team that already exists/);
   assert.match(s, /Never run `lookout signup` a second time to get around a limit, and never to replace an account you cannot find/);
-  assert.match(s, /I opened a Lookout account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30, or after 24 hours if it has no monitor by then\. To keep it, claim it with `lookout claim`; I can start that whenever you want\./);
+  assert.match(s, /I opened a Dalmatian account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30, or after 24 hours if it has no monitor by then\. To keep it, claim it with `lookout claim`; I can start that whenever you want\./);
   assert.match(s, /Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes/);
   assert.match(s, /`lookout claim --start`[^\n]*`lookout claim --wait`/);
   assert.match(s, /Show the link and code `lookout claim --start` printed, exactly as printed; you handle no other code or secret/);
@@ -150,7 +150,7 @@ test("lookout-get-started opens an account without a sign-in only under the open
   assert.doesNotMatch(s, /cannot tell them apart|covers both a new user and a person whose session ended/);
   assert.match(s, /Exit 10 with a message saying `your session ended` or `signed out`, or any exit 10 after a command in this conversation said so: the user had an account\.[^\n]*do not open a new account/);
   assert.match(s, /\| 10 \|[^\n]*`your session ended` or `signed out`: the user had an account[^\n]*sign in after `your session ended` or `signed out`/);
-  assert.match(s, /If you already have a Lookout account, tell me and I will sign you in instead; this new account can then be claimed into yours with `lookout claim`, or left to expire\./);
+  assert.match(s, /If you already have a Dalmatian account, tell me and I will sign you in instead; this new account can then be claimed into yours with `lookout claim`, or left to expire\./);
   assert.ok(s.includes("| 24 |"), "exit 24");
   assert.match(s, /\| 24 \|[^\n]*`rate_limited`[^\n]*sign in[^\n]*never retry in a loop/i);
   assert.match(s, /The user wants alerts, so I will ask for the webhook/);
@@ -230,7 +230,7 @@ test("claiming on request has a way in: the get-started description names it (B3
 
 test("one rule for exit 10: lookout-setup sends a new user to get-started step 2 and signs in an ended session (B4, B15)", () => {
   const s = skill("lookout-setup");
-  assert.match(s, /Any other exit 10: if the user has said they have a Lookout account or asked to sign in, or the request that brought you here needs a team that already exists \([^)]*\), sign in with step 3; a new account has no such team\. Otherwise go to step 2 of the `lookout-get-started` skill, which opens an account without a sign-in, then come back to step 5 here\./);
+  assert.match(s, /Any other exit 10: if the user has said they have a Dalmatian account or asked to sign in, or the request that brought you here needs a team that already exists \([^)]*\), sign in with step 3; a new account has no such team\. Otherwise go to step 2 of the `lookout-get-started` skill, which opens an account without a sign-in, then come back to step 5 here\./);
   assert.match(s, /If it exits 10 with a message saying `your session ended` or `signed out`, or a command in this conversation exited 10 saying so, the user had an account: sign in with step 3/);
 });
 
@@ -291,7 +291,7 @@ test("a failed claim says what is true, names its command, and the claim's exit 
   const s = skill("lookout-get-started");
   assert.match(s, /If `lookout claim --wait` exits 11 \(or `lookout claim --start` does, when it claimed at once\)[^\n]*The user is signed in now, the account was not claimed, and the stored sign-up is kept; while it has not expired, `lookout whoami --json` shows it under `unclaimed_team`/);
   assert.match(s, /\| 18, from `claim` \| The person has reached the limit of teams they may create[^\n]*deleting one of their teams frees a place\. Do not offer the claim again in this conversation \|/);
-  assert.doesNotMatch(s, /ask whether (they have|the user has) (a Lookout account|an account) to sign in with/);
+  assert.doesNotMatch(s, /ask whether (they have|the user has) (a Dalmatian account|an account) to sign in with/);
 });
 
 test("an unclaimed team is proposed no function monitors, and the README says so (B11)", () => {

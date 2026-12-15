@@ -9,7 +9,7 @@ import { teamTarget } from "./sync.js";
 import { plansTable, readPlans } from "./plans.js";
 
 // Paid-plan upgrades (lookout-api ADR-0009, "Skill flow"). The person pays on a Stripe-hosted page; the CLI only
-// prints the link and follows the attempt, so no card data reaches Lookout, the CLI or an agent.
+// prints the link and follows the attempt, so no card data reaches Dalmatian, the CLI or an agent.
 //
 // Exit status: `upgrade status` (with or without --wait) exits 0 whenever it read the attempt, whatever its state,
 // including no attempt and a --wait that ran out of time; the state is in the output. A --wait whose later reads
@@ -62,7 +62,7 @@ const followedJson = (team: string, f: Followed) => ({ ...statusJson(team, f.s),
 const linkText = (team: string, u: Upgrade) => [
   `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
   `  ${p(u.url ?? "")}`,
-  "Payment is handled by Stripe. Lookout and this agent never see your card.",
+  "Payment is handled by Stripe. Dalmatian and this agent never see your card.",
   `The link expires at ${at(u.expires_at)}.`,
 ].join("\n");
 

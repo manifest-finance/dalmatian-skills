@@ -25,7 +25,7 @@ test("pull with no file writes the team's monitors and revision", async () => {
   await seed(ctx, [M("A")]); assert.equal(await ctx.lookout("pull"), 0, ctx.err());
   const f = readFile(path())!;
   assert.equal(f.team, "acme"); assert.equal(f.revision, 1); assert.equal(f.monitors[0].name, "A");
-  assert.match(readFileSync(path(), "utf8"), /^# Lookout monitors for team acme\. The server is the source of truth; run "lookout pull" to refresh\.\n/);
+  assert.match(readFileSync(path(), "utf8"), /^# Dalmatian monitors for team acme\. The server is the source of truth; run "lookout pull" to refresh\.\n/);
 });
 
 test("pull with an equal file says up to date and refreshes the revision", async () => {

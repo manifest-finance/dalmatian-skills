@@ -66,7 +66,7 @@ export function readFile(path: string): LookoutFile | null {
 /** Temp file + rename in the target's directory; follows a symlink so the link itself survives. */
 export function writeFile(path: string, f: LookoutFile): void {
   const target = existsSync(path) ? realpathSync(path) : path;
-  const body = `# Lookout monitors for team ${f.team}. The server is the source of truth; run "lookout pull" to refresh.\n`
+  const body = `# Dalmatian monitors for team ${f.team}. The server is the source of truth; run "lookout pull" to refresh.\n`
     + stringify({ team: f.team, revision: f.revision, monitors: f.monitors });
   const tmp = join(dirname(target), `.lookout-${randomBytes(6).toString("hex")}.tmp`);
   mkdirSync(dirname(target), { recursive: true });

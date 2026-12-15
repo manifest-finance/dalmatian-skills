@@ -9,7 +9,7 @@ afterEach(async () => { await ctx.close(); });
 
 test("feedback sends the type, message and context, and prints the reference", async () => {
   assert.equal(await ctx.lookout("feedback", "bug", "apply", "hangs", "--monitor", "Bridge paused", "--command", "lookout apply"), 0, ctx.err());
-  assert.match(ctx.out(), /^recorded bug [0-9a-f]{32} for the Lookout team; thank you\n$/);
+  assert.match(ctx.out(), /^recorded bug [0-9a-f]{32} for the Dalmatian team; thank you\n$/);
   const [f] = ctx.mock.state.teams.acme.feedback!;
   assert.equal(f.type, "bug");
   assert.equal(f.message, "apply hangs");

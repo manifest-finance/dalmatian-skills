@@ -40,7 +40,7 @@ const followedJson = (team, f) => ({ ...statusJson(team, f.s), timed_out: f.time
 const linkText = (team, u) => [
     `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
     `  ${p(u.url ?? "")}`,
-    "Payment is handled by Stripe. Lookout and this agent never see your card.",
+    "Payment is handled by Stripe. Dalmatian and this agent never see your card.",
     `The link expires at ${at(u.expires_at)}.`,
 ].join("\n");
 /** Where the attempt stands and what to run next. `team` is the team's plan and limit, when the response has them. */
