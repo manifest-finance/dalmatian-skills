@@ -11,21 +11,21 @@ import { writeCredentials } from "../src/config.js";
 
 export type Ctx = {
   mock: MockHandle; io: Io; out(): string; err(): string; cwd: string; configHome: string;
-  sleeps: number[]; lookout(...argv: string[]): Promise<number>; close(): Promise<void>;
+  sleeps: number[]; dalmatian(...argv: string[]): Promise<number>; close(): Promise<void>;
   /** The fake monotonic clock behind io.now; io.sleep advances it, and tests may move it to simulate request time. */
   clock: { ms: number };
 };
 
 export async function setup(): Promise<Ctx> {
   const mock = await startMock();
-  const root = mkdtempSync(join(tmpdir(), "lookout-test-"));
+  const root = mkdtempSync(join(tmpdir(), "dalmatian-test-"));
   const cwd = join(root, "cwd"), configHome = join(root, "config");
   let out = "", err = "";
   const sleeps: number[] = [];
   const clock = { ms: 0 };
   const io: Io = {
     stdout: (s) => { out += s; }, stderr: (s) => { err += s; },
-    env: { XDG_CONFIG_HOME: configHome, LOOKOUT_API_URL: mock.url, LOOKOUT_CLIENT_ID: "lookout-cli" },
+    env: { XDG_CONFIG_HOME: configHome, DALMATIAN_API_URL: mock.url, DALMATIAN_CLIENT_ID: "dalmatian-cli" },
     cwd,
     promptSecret: async () => { throw new Error("no prompt in tests"); },
     sleep: async (ms) => { sleeps.push(ms); clock.ms += ms; },
@@ -33,7 +33,7 @@ export async function setup(): Promise<Ctx> {
   };
   return {
     mock, io, cwd, configHome, sleeps, clock, out: () => out, err: () => err,
-    lookout: async (...argv) => { out = ""; err = ""; return run(argv, io); },
+    dalmatian: async (...argv) => { out = ""; err = ""; return run(argv, io); },
     close: async () => { await mock.close(); rmSync(root, { recursive: true, force: true }); },
   };
 }
@@ -43,9 +43,9 @@ export function signIn(ctx: Ctx): void {
 }
 
 export async function loginViaDeviceFlow(ctx: Ctx): Promise<void> {
-  await ctx.lookout("login", "--start", "--json");
+  await ctx.dalmatian("login", "--start", "--json");
   ctx.mock.approve(JSON.parse(ctx.out()).user_code);
-  const code = await ctx.lookout("login", "--wait");
+  const code = await ctx.dalmatian("login", "--wait");
   if (code !== 0) throw new Error(`login --wait failed with ${code}: ${ctx.err()}`);
 }
 
@@ -69,8 +69,8 @@ export async function startStub(handler: Parameters<typeof createServer>[1]) {
   };
 }
 
-/** Write `lookout.yaml` (or `name`) in the test's working directory. */
-export function write(ctx: Ctx, yamlText: string, name = "lookout.yaml"): string {
+/** Write `dalmatian.yaml` (or `name`) in the test's working directory. */
+export function write(ctx: Ctx, yamlText: string, name = "dalmatian.yaml"): string {
   mkdirSync(ctx.cwd, { recursive: true });
   const p = join(ctx.cwd, name);
   writeFileSync(p, yamlText);

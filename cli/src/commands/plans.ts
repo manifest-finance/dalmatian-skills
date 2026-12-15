@@ -1,12 +1,12 @@
 import { parseArgs } from "node:util";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api } from "../api.js";
 import type { Io } from "../main.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS } from "../team.js";
 
-// The plan catalogue (lookout-api#102): GET /v1/plans, the same for every caller. `lookout plans` prints it, and
-// `lookout upgrade` shows it when no --plan is given and checks a --plan value against it before starting a checkout.
+// The plan catalogue (lookout-api#102): GET /v1/plans, the same for every caller. `dalmatian plans` prints it, and
+// `dalmatian upgrade` shows it when no --plan is given and checks a --plan value against it before starting a checkout.
 
 export interface Price { amount: number; currency: string; interval: string; interval_count: number }
 export interface CataloguePlan { plan: string; limit: number | null; purchasable: boolean; price: Price | null }
@@ -19,7 +19,7 @@ export async function readPlans(io: Io): Promise<CataloguePlan[] | null> {
   try {
     return (await api<{ plans: CataloguePlan[] }>(io, "GET", "/v1/plans")).plans;
   } catch (e) {
-    if (e instanceof LookoutError && e.code === "not_found") return null;
+    if (e instanceof DalmatianError && e.code === "not_found") return null;
     throw e;
   }
 }
@@ -49,21 +49,21 @@ export function plansTable(plans: CataloguePlan[], t = ""): string {
   const table = rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");
   const buyable = plans.filter((x) => x.purchasable);
   const how = buyable.length
-    ? `to buy a plan, run: lookout upgrade --plan <plan>${t} (one of: ${buyable.map((x) => p(x.plan)).join(", ")})`
+    ? `to buy a plan, run: dalmatian upgrade --plan <plan>${t} (one of: ${buyable.map((x) => p(x.plan)).join(", ")})`
     : "no plan can be bought on this deployment";
   return `${table}\n\n${how}`;
 }
 
 /**
- * `lookout plans`: the plans, their monitor limits and prices. The listing names no team; --team and --file are
+ * `dalmatian plans`: the plans, their monitor limits and prices. The listing names no team; --team and --file are
  * accepted and ignored, so an agent that carries its target on every command of the upgrade flow is not refused.
  */
 export async function plans(io: Io, args: string[], json: boolean): Promise<void> {
   parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
   const list = await readPlans(io);
   if (list === null) {
-    throw new LookoutError("not_found", "this deployment's API does not list plans yet (GET /v1/plans answered 404); "
-      + "until it does, the paid plan is pro: run lookout upgrade --plan pro");
+    throw new DalmatianError("not_found", "this deployment's API does not list plans yet (GET /v1/plans answered 404); "
+      + "until it does, the paid plan is pro: run dalmatian upgrade --plan pro");
   }
   emit(io, json, { plans: list }, () => plansTable(list));
 }

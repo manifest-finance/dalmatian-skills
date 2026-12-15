@@ -345,7 +345,7 @@ test("the webhook verifies Stripe-Signature over the raw body, with 300 seconds 
   assert.equal((await deliver("", {}, { raw, sig: signStripe(mock.webhookSecret, raw, t - 300) })).status, 200, "at the tolerance");
 });
 
-test("an event without Lookout's metadata, for an unknown team or of an unhandled type is answered 200 and changes nothing", async () => {
+test("an event without Dalmatian's metadata, for an unknown team or of an unhandled type is answered 200 and changes nothing", async () => {
   const up = (await start()).body;
   const s = sessionOf(up.upgrade_id);
   for (const [type, object] of [

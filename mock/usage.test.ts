@@ -9,7 +9,7 @@ import { startMock } from "./server.js";
 
 // Runs from dist/mock, so the repo root is two levels up.
 const doc = parse(readFileSync(fileURLToPath(new URL("../../api/openapi.yaml", import.meta.url)), "utf8"));
-const HEADERS = { lookoutClient: "Lookout-Client", lookoutCommand: "Lookout-Command", lookoutSkill: "Lookout-Skill" };
+const HEADERS = { dalmatianClient: "Dalmatian-Client", dalmatianCommand: "Dalmatian-Command", dalmatianSkill: "Dalmatian-Skill" };
 
 test("the contract documents the three headers as optional request headers on every /v1 path", () => {
   for (const [key, name] of Object.entries(HEADERS)) {
@@ -30,11 +30,11 @@ test("the mock accepts the headers, with any value, and records them", async () 
     const call = (headers: Record<string, string>) =>
       fetch(`${mock.url}/v1/me`, { headers: { authorization: "Bearer test-token", ...headers } });
     assert.equal((await call({})).status, 200);
-    assert.equal((await call({ "lookout-client": "cli/9.9.9", "lookout-command": "whoami", "lookout-skill": "lookout-setup" })).status, 200);
-    assert.equal((await call({ "lookout-client": "x".repeat(200), "lookout-command": "rm -rf", "lookout-skill": "?" })).status, 200);
+    assert.equal((await call({ "dalmatian-client": "cli/9.9.9", "dalmatian-command": "whoami", "dalmatian-skill": "dalmatian-setup" })).status, 200);
+    assert.equal((await call({ "dalmatian-client": "x".repeat(200), "dalmatian-command": "rm -rf", "dalmatian-skill": "?" })).status, 200);
     assert.deepEqual(mock.usage.slice(0, 2), [
       { method: "GET", template: "/v1/me" },
-      { method: "GET", template: "/v1/me", client: "cli/9.9.9", command: "whoami", skill: "lookout-setup" },
+      { method: "GET", template: "/v1/me", client: "cli/9.9.9", command: "whoami", skill: "dalmatian-setup" },
     ]);
   } finally {
     await mock.close();

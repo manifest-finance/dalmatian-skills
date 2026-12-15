@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api, signupInUse } from "../api.js";
 import { isSignupTeam } from "../config.js";
 import { emit, printable as p, utc } from "../output.js";
@@ -17,14 +17,14 @@ const RESERVING_RETRIES = 3;
 const RESERVING_WAIT_MS = 2000;
 /** lookout-api's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
 export const BILLING_OFF = "billing is not configured on this deployment";
-const USAGE = "usage: lookout upgrade --plan <plan> [--start] | upgrade status [--wait]";
-const BILLING_USAGE = "usage: lookout billing | billing status";
+const USAGE = "usage: dalmatian upgrade --plan <plan> [--start] | upgrade status [--wait]";
+const BILLING_USAGE = "usage: dalmatian billing | billing status";
 /** Statuses under which a subscription holds the paid plan, as lookout-api's LIVE_STATUSES. */
 const LIVE = ["active", "trialing", "past_due"];
 const ended = (sub) => !!sub && !LIVE.includes(sub.status);
 const at = (iso) => iso === null ? "an unknown time" : utc(iso);
 /** lookout-api refuses any upgrade of an unclaimed team, so no plan is worth naming to it. */
-const CLAIM_FIRST = "an unclaimed account cannot upgrade; claim it first with: lookout claim";
+const CLAIM_FIRST = "an unclaimed account cannot upgrade; claim it first with: dalmatian claim";
 const limitText = (limit) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 /**
  * A pending attempt whose Checkout deadline has passed. The API reports it as stored when it could not ask Stripe
@@ -40,13 +40,13 @@ const followedJson = (team, f) => ({ ...statusJson(team, f.s), timed_out: f.time
 const linkText = (team, u) => [
     `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
     `  ${p(u.url ?? "")}`,
-    "Payment is handled by Stripe. Lookout and this agent never see your card.",
+    "Payment is handled by Stripe. Dalmatian and this agent never see your card.",
     `The link expires at ${at(u.expires_at)}.`,
 ].join("\n");
 /** Where the attempt stands and what to run next. `team` is the team's plan and limit, when the response has them. */
 function stateText(u, t, team) {
     const plan = p(u.plan);
-    const again = `run: lookout upgrade --plan ${plan}${t}`, follow = `run: lookout upgrade status${t} --wait`;
+    const again = `run: dalmatian upgrade --plan ${plan}${t}`, follow = `run: dalmatian upgrade status${t} --wait`;
     switch (u.state) {
         case "reserving": return `the upgrade to ${plan} is starting; ${follow}`;
         case "pending": return linkExpired(u)
@@ -68,7 +68,7 @@ function stateText(u, t, team) {
             + `to try again, ${again}`;
         case "duplicate": return "this payment duplicated a subscription the team already had: it is being canceled and refunded"
             + (team ? `, and the team keeps plan ${p(team.plan)}` : "");
-        default: return `the upgrade is ${p(String(u.state))}; run: lookout upgrade status${t}`;
+        default: return `the upgrade is ${p(String(u.state))}; run: dalmatian upgrade status${t}`;
     }
 }
 /**
@@ -79,16 +79,16 @@ function subscriptionText(sub, t) {
     if (!sub)
         return null;
     const head = `subscription: ${p(sub.plan ?? "unknown plan")}, ${p(sub.status)}`;
-    const manage = `to cancel, update the card or see invoices, a team owner runs: lookout billing${t}`;
+    const manage = `to cancel, update the card or see invoices, a team owner runs: dalmatian billing${t}`;
     const end = sub.current_period_end === null ? "" : `; the current period ends at ${at(sub.current_period_end)}`;
     if (sub.status === "past_due") {
         return `${head}: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile${end}; `
-            + `to update the card or see invoices, a team owner runs: lookout billing${t}`;
+            + `to update the card or see invoices, a team owner runs: dalmatian billing${t}`;
     }
     if (LIVE.includes(sub.status))
         return `${head}${end}; ${manage}`;
     // The team keeps its Stripe Customer after the subscription ends, so the portal still shows its past invoices.
-    return `${head}: it no longer holds the paid plan; to see past invoices, a team owner runs: lookout billing${t}`;
+    return `${head}: it no longer holds the paid plan; to see past invoices, a team owner runs: dalmatian billing${t}`;
 }
 /** The team, its plan and limit, its subscription, then where its upgrade stands. */
 function describe(team, f, t) {
@@ -98,7 +98,7 @@ function describe(team, f, t) {
     const u = s.upgrade;
     if (!u) {
         return `${head}\nno upgrade has been started; ${s.plan === "unclaimed" ? CLAIM_FIRST
-            : `to see the plans, run: lookout plans; to start one, run: lookout upgrade --plan <plan>${t}`}`;
+            : `to see the plans, run: dalmatian plans; to start one, run: dalmatian upgrade --plan <plan>${t}`}`;
     }
     const stale = readError === undefined ? ""
         : `; the last status reads failed (${p(readError)}), so this is the state last read; the upgrade may still finish`;
@@ -130,7 +130,7 @@ async function follow(io, base, t, json) {
             }
         }
         catch (e) {
-            if (!(e instanceof LookoutError) || !TRANSIENT.includes(e.code))
+            if (!(e instanceof DalmatianError) || !TRANSIENT.includes(e.code))
                 throw e;
             failure = e;
             if (!json)
@@ -141,36 +141,36 @@ async function follow(io, base, t, json) {
             await io.sleep(pause);
     }
     if (!last) {
-        throw new LookoutError(failure?.code ?? "unavailable", `could not read the upgrade status before the 15 minutes ran out `
-            + `(${p(failure?.message ?? "no response")}); the upgrade may still finish; run: lookout upgrade status${t} --wait`);
+        throw new DalmatianError(failure?.code ?? "unavailable", `could not read the upgrade status before the 15 minutes ran out `
+            + `(${p(failure?.message ?? "no response")}); the upgrade may still finish; run: dalmatian upgrade status${t} --wait`);
     }
     return { s: last, timedOut: true, ...(failure && { readError: failure.message }) };
 }
 /** The API's refusals and lost answers, with the next step a person or an agent can take. */
 function explain(e, t) {
     const state = e.details?.state;
-    const check = `check with: lookout upgrade status${t}`;
+    const check = `check with: dalmatian upgrade status${t}`;
     if (e.code === "already_subscribed") {
-        return new LookoutError(e.code, "the team already has a paid subscription; to cancel it, update the card or see invoices, "
-            + `run: lookout billing${t}; changing plans is not offered yet`, e.details);
+        return new DalmatianError(e.code, "the team already has a paid subscription; to cancel it, update the card or see invoices, "
+            + `run: dalmatian billing${t}; changing plans is not offered yet`, e.details);
     }
     if (e.code === "validation_failed") {
         // The request carries only the plan, so the API refused the plan: point at the listing.
-        return new LookoutError(e.code, `${e.message}; to see the plans, run: lookout plans`, e.details);
+        return new DalmatianError(e.code, `${e.message}; to see the plans, run: dalmatian plans`, e.details);
     }
     if (e.code === "upgrade_in_progress") {
         const what = typeof state === "string" ? `an upgrade for this team is already ${p(state)}` : "another upgrade for this team is starting";
-        return new LookoutError(e.code, `${what}; run: lookout upgrade status${t} --wait`, e.details);
+        return new DalmatianError(e.code, `${what}; run: dalmatian upgrade status${t} --wait`, e.details);
     }
     if (e.http?.status === 503 && e.http.code === "internal" && e.message === BILLING_OFF) {
         // The API's explicit refusal, made before it stores anything or calls Stripe: this request started no upgrade.
         // The same words in any other answer (a gateway's 502, another code) prove nothing, so they stay outcome_unknown.
-        return new LookoutError(e.code, `upgrades are not available on this deployment (${BILLING_OFF}); no upgrade was started `
+        return new DalmatianError(e.code, `upgrades are not available on this deployment (${BILLING_OFF}); no upgrade was started `
             + "and the plan is unchanged", { ...e.details, reason: "billing_disabled" });
     }
     if (e.code === "unavailable" || e.code === "internal") {
         // A timeout, a network error or a 5xx: the request may have started an upgrade, or another may have settled.
-        return new LookoutError(e.code, `the upgrade request did not complete (${p(e.message || "no answer")}), so whether an `
+        return new DalmatianError(e.code, `the upgrade request did not complete (${p(e.message || "no answer")}), so whether an `
             + `upgrade started is not known; ${check} before trying again`, { ...e.details, reason: "outcome_unknown" });
     }
     return e;
@@ -181,13 +181,13 @@ async function target(io, values) {
     return { base, team: decodeURIComponent(base.slice(base.lastIndexOf("/") + 1)), t: teamTarget(values) };
 }
 /**
- * `lookout upgrade` with no --plan: print the plans and exit 2 (usage) without starting anything, so a checkout is
+ * `dalmatian upgrade` with no --plan: print the plans and exit 2 (usage) without starting anything, so a checkout is
  * always an explicit choice (lookout-api#102). With --json the plans are in error.details.plans.
  */
 async function choose(io, values, json) {
     // The stored sign-up's token reaches its unclaimed team only, which no plan can be bought for.
     if (signupInUse(io))
-        throw new LookoutError("usage", `no upgrade was started: ${CLAIM_FIRST}`);
+        throw new DalmatianError("usage", `no upgrade was started: ${CLAIM_FIRST}`);
     const t = teamTarget(values);
     let list;
     try {
@@ -196,20 +196,20 @@ async function choose(io, values, json) {
     catch (e) {
         // Signed out keeps exit 10, so the skills send the user to sign in. Any other failure still answers the missing
         // --plan (exit 2): the guidance matters more than the listing, and nothing was started either way.
-        if (!(e instanceof LookoutError) || e.code === "unauthorized")
+        if (!(e instanceof DalmatianError) || e.code === "unauthorized")
             throw e;
-        throw new LookoutError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>${t}; the plans could `
-            + `not be read (${p(e.message || "no answer")}), so try lookout plans again shortly to see them`, { reason: "plans_unavailable" });
+        throw new DalmatianError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>${t}; the plans could `
+            + `not be read (${p(e.message || "no answer")}), so try dalmatian plans again shortly to see them`, { reason: "plans_unavailable" });
     }
     if (list === null) {
-        throw new LookoutError("usage", "choose a plan: re-run with --plan <plan>; this deployment's API does not list plans yet "
-            + `(GET /v1/plans answered 404), and until it does the paid plan is pro: lookout upgrade --plan pro${t}`);
+        throw new DalmatianError("usage", "choose a plan: re-run with --plan <plan>; this deployment's API does not list plans yet "
+            + `(GET /v1/plans answered 404), and until it does the paid plan is pro: dalmatian upgrade --plan pro${t}`);
     }
     if (!json)
         io.stdout(plansTable(list, t) + "\n");
     const names = list.filter((x) => x.purchasable).map((x) => p(x.plan));
-    throw new LookoutError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>, such as: `
-        + `lookout upgrade --plan ${names[0] ?? "<plan>"}${t}`, { plans: list });
+    throw new DalmatianError("usage", `choose a plan: no upgrade was started; re-run with --plan <plan>, such as: `
+        + `dalmatian upgrade --plan ${names[0] ?? "<plan>"}${t}`, { plans: list });
 }
 /**
  * Refuses a --plan the catalogue does not sell, before any checkout starts, with the same exit status (16,
@@ -221,11 +221,11 @@ async function checkPlan(io, plan) {
         list = await readPlans(io);
     }
     catch (e) {
-        // Signed out or a rejected token: the usual message and exit status, which the skills hand to lookout-setup.
-        if (!(e instanceof LookoutError) || e.code === "unauthorized")
+        // Signed out or a rejected token: the usual message and exit status, which the skills hand to dalmatian-setup.
+        if (!(e instanceof DalmatianError) || e.code === "unauthorized")
             throw e;
         // Read before the upgrade request, so unlike a lost upgrade answer this one certainly started nothing.
-        throw new LookoutError(e.code, `could not read the plans (${p(e.message || "no answer")}), so no upgrade was started; `
+        throw new DalmatianError(e.code, `could not read the plans (${p(e.message || "no answer")}), so no upgrade was started; `
             + "try again shortly", { ...e.details, reason: "plans_unavailable" });
     }
     if (list === null)
@@ -234,8 +234,8 @@ async function checkPlan(io, plan) {
     if (buyable.includes(plan))
         return;
     const why = list.some((x) => x.plan === plan) ? `plan ${p(plan)} cannot be bought` : `there is no plan ${p(plan)}`;
-    throw new LookoutError("validation_failed", `${why}; choose one of: ${buyable.map(p).join(", ") || "none"}; `
-        + "to see the plans, run: lookout plans", { plan, purchasable: buyable });
+    throw new DalmatianError("validation_failed", `${why}; choose one of: ${buyable.map(p).join(", ") || "none"}; `
+        + "to see the plans, run: dalmatian plans", { plan, purchasable: buyable });
 }
 async function start(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, plan: { type: "string" }, start: { type: "boolean" } }, allowPositionals: false });
@@ -243,7 +243,7 @@ async function start(io, args, json) {
     if (plan === undefined)
         return choose(io, values, json);
     if (!plan.trim())
-        throw new LookoutError("usage", "--plan needs a plan name; to see the plans, run: lookout plans");
+        throw new DalmatianError("usage", "--plan needs a plan name; to see the plans, run: dalmatian plans");
     await checkPlan(io, plan);
     const { base, team, t } = await target(io, values);
     let u;
@@ -252,13 +252,13 @@ async function start(io, args, json) {
             u = await api(io, "POST", `${base}/upgrade`, { body: { plan } });
         }
         catch (e) {
-            if (!(e instanceof LookoutError))
+            if (!(e instanceof DalmatianError))
                 throw e;
             if (e.code === "upgrade_in_progress" && e.details?.state === "reserving" && i < RESERVING_RETRIES) {
                 await io.sleep(RESERVING_WAIT_MS);
                 continue;
             }
-            // An unclaimed account is refused whatever the plan, and the API's message names lookout claim: no plans hint.
+            // An unclaimed account is refused whatever the plan, and the API's message names dalmatian claim: no plans hint.
             if (e.code === "validation_failed" && isSignupTeam(io, team))
                 throw e;
             throw explain(e, t);
@@ -268,7 +268,7 @@ async function start(io, args, json) {
     // A webhook can move the attempt before the route stores its Checkout response; then there may be no link to show.
     const open = attempt.state === "pending" && !linkExpired(attempt);
     emit(io, json, { team, ...withLink(attempt) }, () => !open ? stateText(attempt, t)
-        : linkText(team, attempt) + (values.start ? `\nTo follow the payment, run: lookout upgrade status${t} --wait` : ""));
+        : linkText(team, attempt) + (values.start ? `\nTo follow the payment, run: dalmatian upgrade status${t} --wait` : ""));
     if (values.start)
         return;
     const f = await follow(io, base, t, json);
@@ -293,20 +293,20 @@ export async function upgrade(io, args, json) {
     else if (sub === undefined || sub.startsWith("-"))
         await start(io, args, json);
     else
-        throw new LookoutError("usage", USAGE);
+        throw new DalmatianError("usage", USAGE);
 }
 /** The portal's refusals and failures, with the next step that applies. */
 function explainPortal(io, e) {
-    if (e.code === "validation_failed" && io.env.LOOKOUT_TOKEN) {
-        // The team token wins over a stored login for as long as LOOKOUT_TOKEN is set, so signing in alone changes nothing.
-        return new LookoutError(e.code, `${e.message}; LOOKOUT_TOKEN is set, and the CLI uses it even after lookout login: `
-            + "a team owner runs lookout billing in a shell where LOOKOUT_TOKEN is not set, signed in with lookout login", e.details);
+    if (e.code === "validation_failed" && io.env.DALMATIAN_TOKEN) {
+        // The team token wins over a stored login for as long as DALMATIAN_TOKEN is set, so signing in alone changes nothing.
+        return new DalmatianError(e.code, `${e.message}; DALMATIAN_TOKEN is set, and the CLI uses it even after dalmatian login: `
+            + "a team owner runs dalmatian billing in a shell where DALMATIAN_TOKEN is not set, signed in with dalmatian login", e.details);
     }
     if (e.code === "internal" && e.http?.status === 500) {
         // The API answers the same 500 for a portal that is not configured and for a Stripe call that failed.
-        return new LookoutError(e.code, `the billing portal could not be opened (${p(e.message)}): the deployment's portal may not `
+        return new DalmatianError(e.code, `the billing portal could not be opened (${p(e.message)}): the deployment's portal may not `
             + "be set up, or a call to Stripe failed; no change was made; try again later, and if it keeps failing, report it with "
-            + "lookout feedback", e.details);
+            + "dalmatian feedback", e.details);
     }
     return e;
 }
@@ -319,7 +319,7 @@ export async function billing(io, args, json) {
     if (sub === "status")
         return status(io, rest, json);
     if (sub !== undefined && !sub.startsWith("-"))
-        throw new LookoutError("usage", BILLING_USAGE);
+        throw new DalmatianError("usage", BILLING_USAGE);
     const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
     const { base, team } = await target(io, values);
     let r;
@@ -327,7 +327,7 @@ export async function billing(io, args, json) {
         r = await api(io, "POST", `${base}/billing-portal`);
     }
     catch (e) {
-        throw e instanceof LookoutError ? explainPortal(io, e) : e;
+        throw e instanceof DalmatianError ? explainPortal(io, e) : e;
     }
     emit(io, json, { team, ...r }, () => [
         `Open this link to manage team ${p(team)}'s subscription: cancel it, update the card or see invoices.`,

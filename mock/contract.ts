@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import Ajv2020 from "ajv/dist/2020.js";
 
-const ID = "https://lookout.invalid/openapi";
+const ID = "https://dalmatian.invalid/openapi";
 // Runs from dist/mock/contract.js, so the repo root is two levels up.
 const doc = parse(readFileSync(fileURLToPath(new URL("../../api/openapi.yaml", import.meta.url)), "utf8"));
 const ajv = new (Ajv2020 as unknown as typeof Ajv2020.default)({ strict: false, allErrors: true });

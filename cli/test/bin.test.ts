@@ -14,7 +14,7 @@ const bin = join(root, "dist", "cli", "src", "bin.js");
 // The mock lives in this process, so the child must not block it: run asynchronously.
 const runBin = (ctx: Ctx, args: string[], o: { token?: string; cwd?: string; stdin?: string; stopEarly?: boolean } = {}) =>
   new Promise<{ status: number | null; stdout: string; stderr: string }>((ok) => {
-    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, LOOKOUT_API_URL: ctx.mock.url, LOOKOUT_CLIENT_ID: "lookout-cli", ...(o.token ? { LOOKOUT_TOKEN: o.token } : {}) };
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, DALMATIAN_API_URL: ctx.mock.url, DALMATIAN_CLIENT_ID: "dalmatian-cli", ...(o.token ? { DALMATIAN_TOKEN: o.token } : {}) };
     const p = spawn("node", [bin, ...args], { env, cwd: o.cwd });
     let stdout = "", stderr = "";
     p.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; if (o.stopEarly) p.stdout.destroy(); });   // like `| head -c`
@@ -29,8 +29,8 @@ test("the binary prints help and exits 0", () => {
   assert.match(r.stdout, /channel add/);
 });
 
-test("in a fresh shell with no LOOKOUT_* variables, whoami is signed out (exit 10), not a usage error", () => {
-  const configHome = mkdtempSync(join(tmpdir(), "lookout-fresh-"));
+test("in a fresh shell with no DALMATIAN_* variables, whoami is signed out (exit 10), not a usage error", () => {
+  const configHome = mkdtempSync(join(tmpdir(), "dalmatian-fresh-"));
   try {
     // whoami with no credentials fails before any request, so this reaches no network.
     const r = spawnSync("node", [bin, "whoami"], { encoding: "utf8", env: { PATH: process.env.PATH, XDG_CONFIG_HOME: configHome } });
@@ -58,18 +58,18 @@ test("--json output read through a pipe is complete, and a reader that stops ear
       network: "ethereum_mainnet", tx_hash: `0x${i.toString(16).padStart(64, "0")}`, summary,
     }));
     mkdirSync(ctx.cwd, { recursive: true });
-    const lookout = (stopEarly: boolean) => runBin(ctx, ["alerts", "--team", "acme", "--since", "7d", "--json"], { token: "test-token", cwd: ctx.cwd, stopEarly });
-    const r = await lookout(false);
+    const dalmatian = (stopEarly: boolean) => runBin(ctx, ["alerts", "--team", "acme", "--since", "7d", "--json"], { token: "test-token", cwd: ctx.cwd, stopEarly });
+    const r = await dalmatian(false);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.length > 200_000, `only ${r.stdout.length} bytes`);
     assert.deepEqual(JSON.parse(r.stdout).alerts.map((a: { id: string }) => a.id), Array.from({ length: n }, (_, i) => String(i)));
-    const early = await lookout(true);
+    const early = await dalmatian(true);
     assert.equal(early.status, 0, early.stderr); assert.equal(early.stderr, "");
   } finally { await ctx.close(); }
 });
 
 test("the packed tarball installs and runs", { timeout: 300_000 }, () => {
-  const tmp = mkdtempSync(join(tmpdir(), "lookout-pack-"));
+  const tmp = mkdtempSync(join(tmpdir(), "dalmatian-pack-"));
   try {
     const packDir = join(tmp, "pack"), installDir = join(tmp, "install");
     for (const d of [packDir, installDir]) mkdirSync(d);
@@ -81,8 +81,8 @@ test("the packed tarball installs and runs", { timeout: 300_000 }, () => {
     assert.equal(init.status, 0, `npm init failed: ${init.stderr}`);
     const inst = spawnSync("npm", ["install", "--no-audit", "--no-fund", join(packDir, tgz[0])], { cwd: installDir, encoding: "utf8" });
     assert.equal(inst.status, 0, `npm install of the tarball failed (the registry must be reachable for the yaml dependency): ${inst.stderr}`);
-    const installed = join(installDir, "node_modules", ".bin", "lookout");
-    assert.ok(existsSync(installed), "lookout bin was not linked");
+    const installed = join(installDir, "node_modules", ".bin", "dalmatian");
+    assert.ok(existsSync(installed), "dalmatian bin was not linked");
     const r = spawnSync(installed, ["--help"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /channel add/);

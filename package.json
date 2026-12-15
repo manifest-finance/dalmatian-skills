@@ -1,8 +1,8 @@
 {
-  "name": "@manifest-finance/lookout",
-  "version": "0.6.0",
-  "description": "The lookout command line tool, a mock API server and agent skills for Manifest Lookout.",
-  "repository": "github:manifest-finance/lookout-skills",
+  "name": "@manifest-finance/dalmatian",
+  "version": "0.7.0",
+  "description": "The dalmatian command line tool, a mock API server and agent skills for Dalmatian.",
+  "repository": "github:manifest-finance/dalmatian",
   "private": true,
   "type": "module",
   "files": [
@@ -14,7 +14,7 @@
     "node": ">=20"
   },
   "bin": {
-    "lookout": "dist/cli/src/bin.js"
+    "dalmatian": "dist/cli/src/bin.js"
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json && node scripts/sync-version.mjs",

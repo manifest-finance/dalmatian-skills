@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi, signupGone, signupInUse } from "../api.js";
 import { clearCredentials, clearSignedOut, readCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate, writeSignedOut } from "../config.js";
 import type { Io } from "../main.js";
@@ -23,7 +23,7 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
   const complete = typeof d.verification_uri_complete === "string";
   if (r.status !== 200 || typeof d.device_code !== "string" || typeof d.user_code !== "string"
     || (!complete && typeof d.verification_uri !== "string")) {
-    throw new LookoutError("unavailable", "the API did not issue a device code");
+    throw new DalmatianError("unavailable", "the API did not issue a device code");
   }
   const pending: Pending = {
     api_url: base, client_id, ...ep, device_code: d.device_code,
@@ -37,17 +37,17 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
 
 /** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
 export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = "login"): Promise<void> {
-  const hint = cmd === "login" ? LOGIN_HINT : `run: lookout ${cmd} (agents: lookout ${cmd} --start, then lookout ${cmd} --wait)`;
+  const hint = cmd === "login" ? LOGIN_HINT : `run: dalmatian ${cmd} (agents: dalmatian ${cmd} --start, then dalmatian ${cmd} --wait)`;
   const p = readPrivate(io, PENDING) as Partial<Pending> | null;
   if (!p || typeof p.device_code !== "string" || typeof p.api_url !== "string" || typeof p.client_id !== "string"
     || !URL.canParse(p.api_url) || !endpointOk(p.token_endpoint) || !endpointOk(p.device_authorization_endpoint)
     || !(p.interval! > 0) || !(p.expires_in! > 0)) {
     removePrivate(io, PENDING);
-    throw new LookoutError("usage", `no login in progress; run: lookout ${cmd} --start`);
+    throw new DalmatianError("usage", `no login in progress; run: dalmatian ${cmd} --start`);
   }
   if (!sameApi(io, p.api_url)) {
     removePrivate(io, PENDING);
-    throw new LookoutError("usage", `the pending login was started against a different API; run: lookout ${cmd} --start`);
+    throw new DalmatianError("usage", `the pending login was started against a different API; run: dalmatian ${cmd} --start`);
   }
   const polls = Math.ceil(p.expires_in! / p.interval!);
   let interval = p.interval! * 1000;
@@ -64,22 +64,22 @@ export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = 
       return;
     }
     // A server fault says nothing about the device code, so the login stays pending.
-    if (r.status >= 500) throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: lookout ${cmd} --wait`);
+    if (r.status >= 500) throw new DalmatianError("unavailable", `the identity provider returned HTTP ${r.status}; try again with: dalmatian ${cmd} --wait`);
     if (t.error === "slow_down") interval += SLOW_DOWN_STEP_MS;
     else if (t.error !== "authorization_pending") {
       removePrivate(io, PENDING);
-      throw new LookoutError("unauthorized", t.error === "access_denied" ? "login was denied"
+      throw new DalmatianError("unauthorized", t.error === "access_denied" ? "login was denied"
         : t.error === "expired_token" ? `login expired; ${hint}` : `login failed; ${hint}`);
     }
     if (i < polls - 1) await io.sleep(interval);
   }
   removePrivate(io, PENDING);
-  throw new LookoutError("unauthorized", `login expired; ${hint}`);
+  throw new DalmatianError("unauthorized", `login expired; ${hint}`);
 }
 
 export async function login(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
-  if (values.start && values.wait) throw new LookoutError("usage", "use --start or --wait, not both");
+  if (values.start && values.wait) throw new DalmatianError("usage", "use --start or --wait, not both");
   if (!values.wait) await loginStart(io, json);
   if (!values.start) await loginWait(io, json);
 }
@@ -95,7 +95,7 @@ export async function logout(io: Io, args: string[], json: boolean): Promise<voi
   const s = readSignup(io);
   const kept = s && !signupExpired(s) ? s : null;
   emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }) },
-    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: lookout claim` : ""}`);
+    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: dalmatian claim` : ""}`);
 }
 
 interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string }[] }
@@ -114,7 +114,7 @@ export async function whoami(io: Io, args: string[], json: boolean): Promise<voi
   // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
   const s = readSignup(io);
   const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;
-  if (waiting) lines.push(`an unclaimed account ${waiting.team} is waiting: lookout claim`);
+  if (waiting) lines.push(`an unclaimed account ${waiting.team} is waiting: dalmatian claim`);
   emit(io, json, waiting ? { ...me, unclaimed_team: { slug: waiting.team, ...(waiting.delete_at && { delete_at: waiting.delete_at }) } } : me,
     lines.join("\n"));
 }

@@ -1,6 +1,6 @@
 // POST /v1/teams/{team}/feedback (lookout-api ADR-0014): body checks, the credential scan and the daily limit,
 // as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes). A gap
-// (something a person asked for that Lookout cannot do, recorded by their agent) is never refused for volume and
+// (something a person asked for that Dalmatian cannot do, recorded by their agent) is never refused for volume and
 // does not count toward the daily limit, except an unclaimed team's (lookout-api ADR-0017).
 import { randomBytes } from "node:crypto";
 import { ApiError } from "./errors.js";
@@ -22,7 +22,7 @@ export interface MockFeedback {
  * kind, never the value. Transaction hashes and addresses are not on the list: bug reports need them.
  */
 export const CREDENTIAL_SHAPES: { kind: string; re: RegExp }[] = [
-  { kind: "a Lookout team token", re: /lkt_[0-9a-f]{32}_[A-Za-z0-9_-]{20,}/ },
+  { kind: "a Dalmatian team token", re: /lkt_[0-9a-f]{32}_[A-Za-z0-9_-]{20,}/ },
   { kind: "a Discord webhook URL", re: /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/i },
   { kind: "a Slack webhook URL", re: /hooks\.slack\.com\/(?:services|workflows|triggers)\/[\w/-]{20,}/i },
   { kind: "a private key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },

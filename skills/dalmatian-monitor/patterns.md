@@ -12,16 +12,16 @@ When the same contract is deployed at several addresses, write one monitor with 
 | Access control | `AccessControl`, `onlyRole`, `grantRole`, role constants such as `PAUSER_ROLE` | `RoleGranted`, `RoleRevoked`, `RoleAdminChanged` | HIGH | A second monitor at CRITICAL for the default admin role (`role == 0x00…00`). |
 | Ownership | `Ownable`, `Ownable2Step`, `onlyOwner`, `transferOwnership` | `OwnershipTransferred`, `OwnershipTransferStarted` | HIGH | CRITICAL when `newOwner` is the zero address. |
 | Pause | `Pausable`, `whenNotPaused`, `pause()` | `Paused`, `Unpaused` | HIGH | |
-| Mint and burn | `_mint`, `_burn`, public `mint` or `burn` functions | `Transfer` with `from` or `to` the zero address | HIGH | A `rate_limit` or `supply_change` check would alert on totals instead; Lookout does not run either yet (see Checks). |
+| Mint and burn | `_mint`, `_burn`, public `mint` or `burn` functions | `Transfer` with `from` or `to` the zero address | HIGH | A `rate_limit` or `supply_change` check would alert on totals instead; Dalmatian does not run either yet (see Checks). |
 | Privileged setters | Functions behind `onlyOwner`, `onlyRole` or a `msg.sender` check, and the events they `emit` | Each event emitted by a function behind an owner or role modifier | HIGH | Project specific; from the ABI. |
 | Timelock | `TimelockController`, `schedule`, `execute`, a timelock address in the deployments | `CallScheduled`, `CallExecuted`, `Cancelled`, `MinDelayChange` | INFO, HIGH for `MinDelayChange` | |
-| Price feed dependency | `AggregatorV3Interface`, `latestRoundData`, feed addresses in config | `AnswerUpdated` on the feed | HIGH | Needs `oracle_change`, which Lookout does not run yet (see Checks). Do not add the event monitor alone: it alerts on every update. |
+| Price feed dependency | `AggregatorV3Interface`, `latestRoundData`, feed addresses in config | `AnswerUpdated` on the feed | HIGH | Needs `oracle_change`, which Dalmatian does not run yet (see Checks). Do not add the event monitor alone: it alerts on every update. |
 | Treasury outflow | A treasury or multisig address in config or deployments | `Transfer` with `from` a named treasury and `to` outside its allow list | HIGH | Ask for the treasury address, the addresses it normally pays (its allow list) and any amount threshold; never guess them. Condition under Conditions. |
 | Safe signers and settings | A Safe address in config or deployments (`safe`, `multisig`), or an address whose code is a Safe proxy | `AddedOwner`, `RemovedOwner`, `ChangedThreshold`, `EnabledModule`, `DisabledModule`, `ChangedGuard`, `ChangedFallbackHandler`, and `ChangedModuleGuard` on Safe 1.5.0 and later | HIGH | On the Safe's own address. A Safe is a proxy that keeps its singleton address in storage slot 0, not in the EIP-1967 slot: read slot 0 and take the event fragments from that singleton's verified ABI. The version decides whether the parameters are `indexed` (1.3.0 does not index them, 1.4.1 does), so never write these fragments from memory. |
 | Privileged function with no event | A function behind `onlyOwner`, `onlyRole` or a `msg.sender` check whose body has no `emit` and that calls no internal function that emits | none; `functions` with the function's fragment | HIGH | Sees direct calls only; say so. Skip view functions and functions an earlier row covers by their event. |
-| Keeper or bot calls | Functions meant for a bot: `onlyKeeper`, `onlyBot`, `rebalance`, `harvest`, `poke` | none; `functions` with `transaction: { status: failure, expression: null }` | HIGH | Alerts when the bot's call reverts. Never add `events` to it. Only where `lookout schema` offers `failure` with `functions`; otherwise leave it out and say reverted calls are not covered. |
-| Approval to a plain account | An ERC-20 token of the project | `Approval` | HIGH | With `check: { type: eoa_approval }`, the one check Lookout runs; the monitor carries that one event and nothing else. Offer it; add it only if the user wants it. |
-| Burst of activity | Deposit, withdraw or bridge functions and their events | Deposit, withdraw or bridge events | INFO | Needs `frequency`, which Lookout does not run yet (see Checks). Do not add the event monitor alone: it alerts on every event. |
+| Keeper or bot calls | Functions meant for a bot: `onlyKeeper`, `onlyBot`, `rebalance`, `harvest`, `poke` | none; `functions` with `transaction: { status: failure, expression: null }` | HIGH | Alerts when the bot's call reverts. Never add `events` to it. Only where `dalmatian schema` offers `failure` with `functions`; otherwise leave it out and say reverted calls are not covered. |
+| Approval to a plain account | An ERC-20 token of the project | `Approval` | HIGH | With `check: { type: eoa_approval }`, the one check Dalmatian runs; the monitor carries that one event and nothing else. Offer it; add it only if the user wants it. |
+| Burst of activity | Deposit, withdraw or bridge functions and their events | Deposit, withdraw or bridge events | INFO | Needs `frequency`, which Dalmatian does not run yet (see Checks). Do not add the event monitor alone: it alerts on every event. |
 
 ## Conditions
 
@@ -34,7 +34,7 @@ Write zero values in full:
 
 ## Checks
 
-Lookout runs one check today: `eoa_approval`. `lookout schema` also lists `frequency`, `rate_limit`, `supply_change`, `oracle_change` and `depeg`, but the control plane does not compile them yet: a monitor that carries one is stored, shows as `not_running` and never alerts. Do not propose a monitor that carries one of them. Where a row above names one, list it under what is not covered as "needs a check Lookout does not run yet".
+Dalmatian runs one check today: `eoa_approval`. `dalmatian schema` also lists `frequency`, `rate_limit`, `supply_change`, `oracle_change` and `depeg`, but the control plane does not compile them yet: a monitor that carries one is stored, shows as `not_running` and never alerts. Do not propose a monitor that carries one of them. Where a row above names one, list it under what is not covered as "needs a check Dalmatian does not run yet".
 
 ## Severity
 

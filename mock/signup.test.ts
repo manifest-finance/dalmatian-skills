@@ -71,12 +71,12 @@ test("an unclaimed team takes 3 monitors with no channels and refuses a 4th at a
   assert.equal(r.body.error.code, "quota_exceeded");
 });
 
-test("an unclaimed team cannot upgrade, and the message names lookout claim", async () => {
+test("an unclaimed team cannot upgrade, and the message names dalmatian claim", async () => {
   await boot();
   const { team, token } = (await signup()).body;
   const r = await call("POST", `/v1/teams/${team.slug}/upgrade`, "/v1/teams/{team}/upgrade", { token, body: { plan: "pro" } });
   assert.equal(r.status, 422);
-  assert.match(r.body.error.message, /lookout claim/);
+  assert.match(r.body.error.message, /dalmatian claim/);
 });
 
 test("a person claims the team: owner, personal plan, limit 10, monitors kept, sign-up token still valid", async () => {
@@ -171,7 +171,7 @@ test("an unclaimed team adds Discord and Slack channels only, and a webhook chan
   const add = (name: string, type: string) => call("POST", `/v1/teams/${team.slug}/channels`, "/v1/teams/{team}/channels", { token, body: { name, type, secret: "https://hooks.example/x" } });
   const hook = await add("hook", "webhook");
   assert.equal(hook.status, 422);
-  assert.equal(hook.body.error.message, "an unclaimed account can add only Discord and Slack channels; claim the account first: lookout claim");
+  assert.equal(hook.body.error.message, "an unclaimed account can add only Discord and Slack channels; claim the account first: dalmatian claim");
   assert.deepEqual(mock.state.teams[team.slug].channels, []);
   assert.equal((await add("d", "discord")).status, 201);
   assert.equal((await add("s", "slack")).status, 201);
@@ -247,7 +247,7 @@ test("an unclaimed team cannot declare functions at plan or apply; an events-onl
   const { team, token } = (await signup()).body;
   const fn = { name: "F", network: "ethereum_mainnet", address: "0x0000000000000000000000000000000000000001", functions: ["function sweep(address token, address to)"], severity: "INFO", channels: [] };
   const list = [M("E"), fn];
-  const refused = [{ monitor: "F", field: "functions", message: "an unclaimed account cannot watch function calls; claim the account first: lookout claim" }];
+  const refused = [{ monitor: "F", field: "functions", message: "an unclaimed account cannot watch function calls; claim the account first: dalmatian claim" }];
   const plan = (monitors: unknown[], base: number, t = token) =>
     call("POST", `/v1/teams/${team.slug}/plan`, "/v1/teams/{team}/plan", { token: t, body: { base_revision: base, monitors } });
   const p = await plan(list, 0);

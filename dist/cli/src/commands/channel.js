@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api } from "../api.js";
 import { emit } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
@@ -14,22 +14,22 @@ export async function channel(io, args, json) {
         // No --secret option exists: parseArgs rejects it as unknown, so a secret never reaches argv or shell history.
         const { values, positionals } = parseArgs({ args: rest, options: { ...TEAM_OPTS, type: { type: "string" } }, allowPositionals: true });
         if (positionals.length !== 1 || !values.type)
-            throw new LookoutError("usage", "usage: lookout channel add <name> --type <type>");
+            throw new DalmatianError("usage", "usage: dalmatian channel add <name> --type <type>");
         const name = positionals[0];
         const base = await teamPath(io, values);
         const secret = (await io.promptSecret(`Secret for ${name}`)).trim();
         if (!secret)
-            throw new LookoutError("usage", "the secret is empty");
+            throw new DalmatianError("usage", "the secret is empty");
         const r = await api(io, "POST", `${base}/channels`, { body: { name, type: values.type, secret } });
         emit(io, json, r, `added channel ${r.name} (${r.type})`);
     }
     else if (sub === "remove") {
         const { values, positionals } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: true });
         if (positionals.length !== 1)
-            throw new LookoutError("usage", "usage: lookout channel remove <name>");
+            throw new DalmatianError("usage", "usage: dalmatian channel remove <name>");
         await api(io, "DELETE", `${await teamPath(io, values)}/channels/${encodeURIComponent(positionals[0])}`);
         emit(io, json, { removed: positionals[0] }, `removed channel ${positionals[0]}`);
     }
     else
-        throw new LookoutError("usage", "usage: lookout channel list | add <name> --type <type> | remove <name>");
+        throw new DalmatianError("usage", "usage: dalmatian channel list | add <name> --type <type> | remove <name>");
 }

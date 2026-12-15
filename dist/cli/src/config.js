@@ -1,10 +1,17 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 export function configDir(io) {
     const xdg = io.env.XDG_CONFIG_HOME;
-    return join(xdg ? xdg : join(io.env.HOME || homedir(), ".config"), "lookout");
+    const base = xdg ? xdg : join(io.env.HOME || homedir(), ".config"), dir = join(base, "dalmatian"), old = join(base, "lookout");
+    // The command was `lookout` before 0.7.0: carry its session and sign-up over once, so nobody is signed out by the rename.
+    if (!existsSync(dir) && existsSync(old))
+        try {
+            renameSync(old, dir);
+        }
+        catch { /* unreadable: start fresh */ }
+    return dir;
 }
 const file = (io, name) => join(configDir(io), name);
 /** Temp file + rename, so a reader never sees a partial file; modes are forced because mkdir/open modes do not apply to existing paths. */

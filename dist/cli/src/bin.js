@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { LookoutError } from "./errors.js";
+import { DalmatianError } from "./errors.js";
 import { run } from "./main.js";
 function promptSecret(label) {
     const stdin = process.stdin;
     if (!stdin.isTTY)
-        throw new LookoutError("usage", "run this command yourself in a terminal");
+        throw new DalmatianError("usage", "run this command yourself in a terminal");
     return new Promise((resolve, reject) => {
         process.stderr.write(`${label}: `);
         let value = "";
@@ -14,7 +14,7 @@ function promptSecret(label) {
                 if (ch === "\r" || ch === "\n")
                     return done(() => resolve(value));
                 if (ch === "\u0003")
-                    return done(() => reject(new LookoutError("usage", "cancelled")));
+                    return done(() => reject(new DalmatianError("usage", "cancelled")));
                 // The input is hidden, so a stray key must not end up in the secret unseen.
                 if (ch === "\u001b")
                     return; // an arrow or function key: drop the rest of its escape sequence
@@ -37,7 +37,7 @@ const io = {
     promptSecret: async (label) => promptSecret(label),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
-// A reader that stops early (`lookout alerts | head`) closes the pipe; that is not worth a stack trace.
+// A reader that stops early (`dalmatian alerts | head`) closes the pipe; that is not worth a stack trace.
 for (const s of [process.stdout, process.stderr])
     s.on("error", () => { });
 const code = await run(process.argv.slice(2), io);

@@ -28,10 +28,10 @@ export function commandName(name: string, rest: string[]): string {
 const SKILL = /^[a-z][a-z0-9-]{0,63}$/;
 
 export function usageHeaders(name: string, rest: string[], env: Record<string, string | undefined>): Record<string, string> {
-  const skill = env.LOOKOUT_SKILL;
+  const skill = env.DALMATIAN_SKILL;
   return {
-    "lookout-client": CLIENT,
-    "lookout-command": commandName(name, rest),
-    ...(skill !== undefined && SKILL.test(skill) ? { "lookout-skill": skill } : {}),
+    "dalmatian-client": CLIENT,
+    "dalmatian-command": commandName(name, rest),
+    ...(skill !== undefined && SKILL.test(skill) ? { "dalmatian-skill": skill } : {}),
   };
 }

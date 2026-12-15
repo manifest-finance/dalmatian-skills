@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -12,7 +12,10 @@ export interface Credentials {
 
 export function configDir(io: Io): string {
   const xdg = io.env.XDG_CONFIG_HOME;
-  return join(xdg ? xdg : join(io.env.HOME || homedir(), ".config"), "lookout");
+  const base = xdg ? xdg : join(io.env.HOME || homedir(), ".config"), dir = join(base, "dalmatian"), old = join(base, "lookout");
+  // The command was `lookout` before 0.7.0: carry its session and sign-up over once, so nobody is signed out by the rename.
+  if (!existsSync(dir) && existsSync(old)) try { renameSync(old, dir); } catch { /* unreadable: start fresh */ }
+  return dir;
 }
 
 const file = (io: Io, name: string) => join(configDir(io), name);
@@ -54,7 +57,7 @@ export const writeCredentials = (io: Io, c: Credentials): void => writePrivate(i
 export const clearCredentials = (io: Io): void => removePrivate(io, "credentials.json");
 
 /**
- * Left when a person's session goes, by a failed refresh ("ended") or by `lookout logout`, so that later commands do
+ * Left when a person's session goes, by a failed refresh ("ended") or by `dalmatian logout`, so that later commands do
  * not take a person with an account for a new user. A sign-in or a sign-up removes it.
  */
 export interface SignedOut { api_url: string; reason: "ended" | "logout" }
@@ -70,7 +73,7 @@ export const clearSignedOut = (io: Io, apiUrl: string): void => {
   if (readSignedOut(io)?.api_url === apiUrl) removePrivate(io, "signed-out.json");
 };
 
-/** An unclaimed account opened by `lookout signup`; the token is the only way to claim it, so it never leaves this file. */
+/** An unclaimed account opened by `dalmatian signup`; the token is the only way to claim it, so it never leaves this file. */
 export interface Signup {
   api_url: string; team: string; token: string;
   /** When the team is deleted; absent in files written before it was stored, which count as not expired. */

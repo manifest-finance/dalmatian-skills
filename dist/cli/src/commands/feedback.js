@@ -1,26 +1,26 @@
 import { parseArgs } from "node:util";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api } from "../api.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 export const FEEDBACK_TYPES = ["bug", "feature", "feedback", "gap"];
-const USAGE = `usage: lookout feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<command>"]`;
-/** Sends a bug report, feature request or feedback to the Lookout team, or records a feature gap (lookout-api ADR-0014). */
+const USAGE = `usage: dalmatian feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<command>"]`;
+/** Sends a bug report, feature request or feedback to the Dalmatian team, or records a feature gap (lookout-api ADR-0014). */
 export async function feedback(io, args, json) {
     const { values, positionals } = parseArgs({
         args, options: { ...TEAM_OPTS, monitor: { type: "string" }, command: { type: "string" } }, allowPositionals: true,
     });
     const [type, ...words] = positionals;
     if (!type || !FEEDBACK_TYPES.includes(type) || words.length === 0)
-        throw new LookoutError("usage", USAGE);
+        throw new DalmatianError("usage", USAGE);
     const message = words.join(" ");
     if (!message.trim())
-        throw new LookoutError("usage", "the message is empty");
-    const context = { client: "lookout-cli" };
+        throw new DalmatianError("usage", "the message is empty");
+    const context = { client: "dalmatian-cli" };
     if (values.monitor !== undefined)
         context.monitor = values.monitor;
     if (values.command !== undefined)
         context.command = values.command;
     const r = await api(io, "POST", `${await teamPath(io, values)}/feedback`, { body: { type, message, context } });
-    emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Lookout team; thank you`);
+    emit(io, json, r, `recorded ${p(r.type)} ${p(r.id)} for the Dalmatian team; thank you`);
 }
