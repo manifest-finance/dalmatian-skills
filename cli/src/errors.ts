@@ -12,12 +12,12 @@ export const EXIT: Record<ErrorCode, number> = {
   rate_limited: 24,
 };
 
-export class LookoutError extends Error {
+export class DalmatianError extends Error {
   /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
   http?: { status: number; code: string };
   constructor(public code: ErrorCode, message: string, public details?: Record<string, unknown>) {
     super(message);
-    this.name = "LookoutError";
+    this.name = "DalmatianError";
   }
   toJSON(): { error: { code: ErrorCode; message: string; details?: Record<string, unknown> } } {
     return { error: { code: this.code, message: this.message, ...(this.details && { details: this.details }) } };

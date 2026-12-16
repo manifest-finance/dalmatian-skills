@@ -23,8 +23,8 @@ export async function status(io, args, json) {
     }
     const left = r.claim_by ? Date.parse(r.claim_by) - Date.now() : 0;
     const unclaimed = !r.claim_by ? ""
-        : left <= 0 ? `unclaimed: the monitors stopped at ${utc(r.claim_by)}; claim the account to start them again: lookout claim\n`
-            : `unclaimed, ${Math.ceil(left / 86_400_000)} days left (claim by ${utc(r.claim_by)}): lookout claim\n`;
+        : left <= 0 ? `unclaimed: the monitors stopped at ${utc(r.claim_by)}; claim the account to start them again: dalmatian claim\n`
+            : `unclaimed, ${Math.ceil(left / 86_400_000)} days left (claim by ${utc(r.claim_by)}): dalmatian claim\n`;
     emit(io, json, r, () => {
         if (!r.monitors.length)
             return unclaimed + "no monitors";
@@ -47,7 +47,7 @@ export async function alerts(io, args, json) {
 export async function schema(io, args, json) {
     parseArgs({ args, options: {}, allowPositionals: false });
     const s = await api(io, "GET", "/v1/schema");
-    emit(io, json, s, () => ["lookout.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(12)}${v}`),
+    emit(io, json, s, () => ["dalmatian.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(12)}${v}`),
         "", `networks: ${s.networks.join(", ")}`, `severities: ${s.severities.join(", ")}`, `channel types: ${s.channel_types.join(", ")}`,
         "", "checks (set as check: { type: <name>, ... }):",
         ...Object.entries(s.checks).flatMap(([name, params]) => [`  ${name}`, ...Object.entries(params).map(([p, d]) => `    ${p.padEnd(16)}${d}`)])].join("\n"));

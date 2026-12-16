@@ -80,11 +80,11 @@ export interface MockHandle {
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
 /** lookout-api src/domain/unclaimed.ts UNCLAIMED_NO_FUNCTIONS, word for word. */
-const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: lookout claim";
+const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: dalmatian claim";
 /** lookout-api src/domain/unclaimed.ts UNCLAIMED_CHANNEL_TYPES, word for word. */
-const UNCLAIMED_CHANNEL_TYPES = "an unclaimed account can add only Discord and Slack channels; claim the account first: lookout claim";
+const UNCLAIMED_CHANNEL_TYPES = "an unclaimed account can add only Discord and Slack channels; claim the account first: dalmatian claim";
 /** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
-export const CLIENT_ID = "lookout-cli";
+export const CLIENT_ID = "dalmatian-cli";
 const SCHEMA = {
   version: 1,
   fields: {
@@ -642,7 +642,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   route("GET", "/v1/plans", true, () => billing.plans());
   route("POST", "/v1/teams/{team}/upgrade", true, (c) => {
     const t = teamParam(c);
-    if (t.plan === "unclaimed") throw new ApiError("validation_failed", "an unclaimed team cannot upgrade; claim it first with lookout claim");
+    if (t.plan === "unclaimed") throw new ApiError("validation_failed", "an unclaimed team cannot upgrade; claim it first with dalmatian claim");
     return billing.start(t, c.body, c.email!);
   });
   route("GET", "/v1/teams/{team}/upgrade", true, (c) => billing.status(teamParam(c)));
@@ -730,8 +730,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       else {
         const { r, m } = match;
         // Like the API, the mock accepts the optional usage headers on any route and never fails a request over them.
-        const header = (h: string) => (typeof req.headers[h] === "string" ? { [h.slice("lookout-".length)]: req.headers[h] as string } : {});
-        usage.push({ method, template: r.template, ...header("lookout-client"), ...header("lookout-command"), ...header("lookout-skill") });
+        const header = (h: string) => (typeof req.headers[h] === "string" ? { [h.slice("dalmatian-".length)]: req.headers[h] as string } : {});
+        usage.push({ method, template: r.template, ...header("dalmatian-client"), ...header("dalmatian-command"), ...header("dalmatian-skill") });
         try {
           let email: string | null = null;
           if (r.auth) {

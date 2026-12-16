@@ -26,7 +26,7 @@ test("a member sends feedback with context; it is stored and acknowledged with a
   const r = await send({
     type: "bug",
     message: "apply printed 500 twice.\nTx 0x" + "ab".repeat(32) + " on 0x" + "cd".repeat(20),
-    context: { monitor: "Bridge paused", command: "lookout apply --team acme", client: "lookout-cli/0.1.0" },
+    context: { monitor: "Bridge paused", command: "dalmatian apply --team acme", client: "dalmatian-cli/0.1.0" },
   });
   assert.equal(r.status, 201);
   assert.match(r.body.id, /^[0-9a-f]{32}$/);
@@ -35,7 +35,7 @@ test("a member sends feedback with context; it is stored and acknowledged with a
   const [stored] = mock.state.teams.acme.feedback!;
   assert.equal(stored.id, r.body.id);
   assert.equal(stored.submitted_by, "user_1");
-  assert.deepEqual(stored.context, { monitor: "Bridge paused", command: "lookout apply --team acme", client: "lookout-cli/0.1.0" });
+  assert.deepEqual(stored.context, { monitor: "Bridge paused", command: "dalmatian apply --team acme", client: "dalmatian-cli/0.1.0" });
   for (const type of ["feedback", "feature"]) assert.equal((await send({ type, message: "x" })).status, 201, type);
 });
 

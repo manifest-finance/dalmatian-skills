@@ -22,10 +22,10 @@ export function commandName(name, rest) {
 /** A skill name as the skills spell it; anything else is left out rather than sent. */
 const SKILL = /^[a-z][a-z0-9-]{0,63}$/;
 export function usageHeaders(name, rest, env) {
-    const skill = env.LOOKOUT_SKILL;
+    const skill = env.DALMATIAN_SKILL;
     return {
-        "lookout-client": CLIENT,
-        "lookout-command": commandName(name, rest),
-        ...(skill !== undefined && SKILL.test(skill) ? { "lookout-skill": skill } : {}),
+        "dalmatian-client": CLIENT,
+        "dalmatian-command": commandName(name, rest),
+        ...(skill !== undefined && SKILL.test(skill) ? { "dalmatian-skill": skill } : {}),
     };
 }

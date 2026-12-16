@@ -27,24 +27,24 @@ test("a command's name is the command and a known subcommand, never an argument"
   assert.equal(commandName("channel", ["frobnicate"]), "channel");
 });
 
-test("every call carries the client and the command, and the skill from LOOKOUT_SKILL", async () => {
-  assert.equal(await ctx.lookout("token", "issue", "ci"), 0, ctx.err());
+test("every call carries the client and the command, and the skill from DALMATIAN_SKILL", async () => {
+  assert.equal(await ctx.dalmatian("token", "issue", "ci"), 0, ctx.err());
   assert.deepEqual(ctx.mock.usage.at(-1), { method: "POST", template: "/v1/teams/{team}/tokens", client: CLIENT, command: "token issue" });
 
-  ctx.io.env.LOOKOUT_SKILL = "lookout-monitor";
-  assert.equal(await ctx.lookout("status", "--team", "acme"), 0, ctx.err());
-  assert.deepEqual(ctx.mock.usage.at(-1), { method: "GET", template: "/v1/teams/{team}/status", client: CLIENT, command: "status", skill: "lookout-monitor" });
+  ctx.io.env.DALMATIAN_SKILL = "dalmatian-monitor";
+  assert.equal(await ctx.dalmatian("status", "--team", "acme"), 0, ctx.err());
+  assert.deepEqual(ctx.mock.usage.at(-1), { method: "GET", template: "/v1/teams/{team}/status", client: CLIENT, command: "status", skill: "dalmatian-monitor" });
 });
 
-test("a malformed LOOKOUT_SKILL is left out, and the command still runs", async () => {
-  ctx.io.env.LOOKOUT_SKILL = "Lookout Monitor\r\nx-evil: 1";
-  assert.equal(await ctx.lookout("status", "--team", "acme"), 0, ctx.err());
+test("a malformed DALMATIAN_SKILL is left out, and the command still runs", async () => {
+  ctx.io.env.DALMATIAN_SKILL = "Dalmatian Monitor\r\nx-evil: 1";
+  assert.equal(await ctx.dalmatian("status", "--team", "acme"), 0, ctx.err());
   assert.equal(ctx.mock.usage.at(-1)?.skill, undefined);
   assert.equal(ctx.mock.usage.at(-1)?.command, "status");
 });
 
 test("no argument a person typed reaches the headers", async () => {
-  assert.equal(await ctx.lookout("feedback", "bug", "the plan output is confusing", "--team", "acme"), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("feedback", "bug", "the plan output is confusing", "--team", "acme"), 0, ctx.err());
   const seen = JSON.stringify(ctx.mock.usage.at(-1));
   assert.ok(!seen.includes("confusing") && !seen.includes("acme"), seen);
 });

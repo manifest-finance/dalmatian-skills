@@ -1,37 +1,37 @@
-import { EXIT, LookoutError, type ErrorCode } from "./errors.js";
+import { EXIT, DalmatianError, type ErrorCode } from "./errors.js";
 import { clearCredentials, readCredentials, readSignedOut, readSignup, signupExpired, signupPath, writeCredentials, writeSignedOut, type Signup } from "./config.js";
 import type { Io } from "./main.js";
 
 /**
- * The API used when LOOKOUT_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
+ * The API used when DALMATIAN_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
  * stable domain; there is no production API yet.
  */
 export const DEFAULT_API_URL = "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com";
 
 export const baseUrl = (io: Io): string => {
-  // LOOKOUT_API_URL overrides the default, for the local mock and development.
-  const u = io.env.LOOKOUT_API_URL || DEFAULT_API_URL;
+  // DALMATIAN_API_URL overrides the default, for the local mock and development.
+  const u = io.env.DALMATIAN_API_URL || DEFAULT_API_URL;
   // The bearer token and channel secrets go to this URL, so the identity-provider rule applies.
-  if (!endpointOk(u)) throw new LookoutError("usage", "LOOKOUT_API_URL must be https, or plain http only on a loopback address such as 127.0.0.1");
+  if (!endpointOk(u)) throw new DalmatianError("usage", "DALMATIAN_API_URL must be https, or plain http only on a loopback address such as 127.0.0.1");
   return u.replace(/\/+$/, "");
 };
 
 /**
- * The OAuth client id the device flow sends: LOOKOUT_CLIENT_ID when set, otherwise the client_id the API's discovery
+ * The OAuth client id the device flow sends: DALMATIAN_CLIENT_ID when set, otherwise the client_id the API's discovery
  * document names (lookout-api#110). A deployment from before that serves none, and the id must then be configured.
  * Refresh does not call this: it sends the id stored with the session at login.
  */
 export const clientId = (io: Io, discovered: string | undefined): string => {
-  const id = io.env.LOOKOUT_CLIENT_ID || discovered;
+  const id = io.env.DALMATIAN_CLIENT_ID || discovered;
   if (!id) {
-    throw new LookoutError("usage", `LOOKOUT_CLIENT_ID is not set and ${baseUrl(io)}/.well-known/oauth-authorization-server names no client_id; `
-      + "set LOOKOUT_CLIENT_ID to the client id of the identity provider it names (the local mock accepts lookout-cli)");
+    throw new DalmatianError("usage", `DALMATIAN_CLIENT_ID is not set and ${baseUrl(io)}/.well-known/oauth-authorization-server names no client_id; `
+      + "set DALMATIAN_CLIENT_ID to the client id of the identity provider it names (the local mock accepts dalmatian-cli)");
   }
   return id;
 };
 
-/** For people and for agents, whose shell cannot show the code while plain `lookout login` waits. */
-export const LOGIN_HINT = "run: lookout login (agents: lookout login --start, then lookout login --wait)";
+/** For people and for agents, whose shell cannot show the code while plain `dalmatian login` waits. */
+export const LOGIN_HINT = "run: dalmatian login (agents: dalmatian login --start, then dalmatian login --wait)";
 
 /** Was this stored URL recorded for the API the environment points at? Compares origins. */
 export const sameApi = (io: Io, stored: string): boolean => {
@@ -51,7 +51,7 @@ function budget(io: Io, deadline?: number): number {
   const cap = io.timeoutMs ?? 30000;
   if (deadline === undefined) return Math.max(1, Math.floor(cap));
   const left = Math.floor(Math.min(cap, deadline - (io.now ?? (() => performance.now()))()));
-  if (left <= 0) throw new LookoutError("unavailable", TIMED_OUT);
+  if (left <= 0) throw new DalmatianError("unavailable", TIMED_OUT);
   return left;
 }
 
@@ -62,7 +62,7 @@ async function send(io: Io, url: string, init: RequestInit, deadline?: number): 
     const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return { status: res.status, text: await res.text() };
   } catch (e) {
-    throw new LookoutError("unavailable", (e as Error).name === "TimeoutError" ? TIMED_OUT : "cannot reach the API: network error");
+    throw new DalmatianError("unavailable", (e as Error).name === "TimeoutError" ? TIMED_OUT : "cannot reach the API: network error");
   }
 }
 
@@ -90,9 +90,9 @@ export interface Endpoints { device_authorization_endpoint: string; token_endpoi
 export async function discover(io: Io): Promise<{ endpoints: Endpoints; client_id?: string }> {
   const r = await send(io, baseUrl(io) + "/.well-known/oauth-authorization-server", { method: "GET" });
   const d = parse(r.text) as (Partial<Endpoints> & { client_id?: unknown }) | undefined;
-  if (r.status !== 200 || !d || typeof d !== "object") throw new LookoutError("unavailable", `the API returned HTTP ${r.status} for its discovery document`);
+  if (r.status !== 200 || !d || typeof d !== "object") throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} for its discovery document`);
   if (!endpointOk(d.device_authorization_endpoint) || !endpointOk(d.token_endpoint)) {
-    throw new LookoutError("unavailable", "the discovery document has a missing or insecure endpoint");
+    throw new DalmatianError("unavailable", "the discovery document has a missing or insecure endpoint");
   }
   return {
     endpoints: { device_authorization_endpoint: d.device_authorization_endpoint, token_endpoint: d.token_endpoint },
@@ -100,16 +100,16 @@ export async function discover(io: Io): Promise<{ endpoints: Endpoints; client_i
   };
 }
 
-/** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Lookout envelope. */
+/** POST an OAuth form to an identity-provider endpoint. The body is RFC 8628 shaped, not the Dalmatian envelope. */
 export async function oauthPost(io: Io, endpoint: string, form: Record<string, string>, deadline?: number): Promise<{ status: number; body: any }> {
-  if (!endpointOk(endpoint)) throw new LookoutError("unavailable", "refusing an insecure or malformed identity-provider endpoint");
+  if (!endpointOk(endpoint)) throw new DalmatianError("unavailable", "refusing an insecure or malformed identity-provider endpoint");
   const r = await send(io, endpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),
   }, deadline);
   const body = parse(r.text);
-  if (body === null || typeof body !== "object") throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with an unreadable body`);
+  if (body === null || typeof body !== "object") throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} with an unreadable body`);
   return { status: r.status, body };
 }
 
@@ -133,30 +133,30 @@ async function request<T>(io: Io, method: string, path: string, token: string | 
   if (r.status >= 200 && r.status < 300) {
     if (r.status === 204 || r.text.trim() === "") return undefined as T;
     const ok = parse(r.text);
-    if (ok === undefined) throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+    if (ok === undefined) throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
     return ok as T;
   }
   const body = parse(r.text) as { error?: { code?: unknown; message?: unknown; details?: Record<string, unknown> } } | undefined;
-  if (body === undefined) throw new LookoutError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+  if (body === undefined) throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
   const e = body?.error;
   if (!e || typeof e.code !== "string" || !Object.hasOwn(EXIT, e.code)) {
-    throw new LookoutError("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
+    throw new DalmatianError("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
   }
   // A 503 is the API saying it cannot do this right now (for an upgrade, Stripe unreachable or billing not configured
   // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
   const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code as ErrorCode;
-  const err = new LookoutError(code, typeof e.message === "string" ? e.message : "", e.details);
+  const err = new DalmatianError(code, typeof e.message === "string" ? e.message : "", e.details);
   err.http = { status: r.status, code: e.code };
   throw err;
 }
 
-/** Credentials written before the client id was configurable were issued to this id. */
+/** Credentials written before the client id was configurable were issued to this id, which keeps the command's old name. */
 const LEGACY_CLIENT_ID = "lookout-cli";
 
-const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or lookout signup to start without an account`;
+const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or dalmatian signup to start without an account`;
 /**
  * A stored session that could not be refreshed: the person had an account, so this is not a reason to sign up. Said
- * again by every later command until a sign-in or a sign-up, as SIGNED_OUT is after `lookout logout` (config.ts SignedOut).
+ * again by every later command until a sign-in or a sign-up, as SIGNED_OUT is after `dalmatian logout` (config.ts SignedOut).
  */
 const SESSION_ENDED = `your session ended; ${LOGIN_HINT}`;
 const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
@@ -165,14 +165,14 @@ const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
  * The stored sign-up's account is gone. Not the login hint: signing in as a person does not revive it. signup replaces
  * a file whose delete_at has passed and refuses any other, so the message says which applies to this file.
  */
-export const signupGone = (io: Io, s: Signup): LookoutError => new LookoutError("unauthorized", signupExpired(s)
-  ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors; lookout signup opens a new account`
+export const signupGone = (io: Io, s: Signup): DalmatianError => new DalmatianError("unauthorized", signupExpired(s)
+  ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors; dalmatian signup opens a new account`
   : `the stored sign-up token no longer reaches an account; the unclaimed account ${s.team} has expired or was deleted, with its monitors. `
-    + `lookout signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
+    + `dalmatian signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
 
-/** The stored sign-up when api() sends its token: LOOKOUT_TOKEN is unset and no session is stored for this API. */
+/** The stored sign-up when api() sends its token: DALMATIAN_TOKEN is unset and no session is stored for this API. */
 export function signupInUse(io: Io): Signup | null {
-  if (io.env.LOOKOUT_TOKEN) return null;
+  if (io.env.DALMATIAN_TOKEN) return null;
   const c = readCredentials(io);
   if (c && sameApi(io, c.api_url)) return null;
   const s = readSignup(io);
@@ -184,18 +184,18 @@ export const apiPublic = <T>(io: Io, method: string, path: string, opts: Opts = 
   request<T>(io, method, path, null, opts);
 
 export async function api<T>(io: Io, method: string, path: string, opts: Opts = {}): Promise<T> {
-  baseUrl(io);   // fail early on an insecure LOOKOUT_API_URL
-  const envToken = io.env.LOOKOUT_TOKEN;
+  baseUrl(io);   // fail early on an insecure DALMATIAN_API_URL
+  const envToken = io.env.DALMATIAN_TOKEN;
   if (envToken) {
     // A token from the environment carries no record of the API that issued it, unlike a stored session, so it goes
     // only to an API named explicitly: never silently to the default.
-    if (!io.env.LOOKOUT_API_URL) {
-      throw new LookoutError("usage", "LOOKOUT_TOKEN is set but LOOKOUT_API_URL is not; set LOOKOUT_API_URL to the API that issued the token "
-        + `(staging: ${DEFAULT_API_URL}), or unset LOOKOUT_TOKEN to use lookout login`);
+    if (!io.env.DALMATIAN_API_URL) {
+      throw new DalmatianError("usage", "DALMATIAN_TOKEN is set but DALMATIAN_API_URL is not; set DALMATIAN_API_URL to the API that issued the token "
+        + `(staging: ${DEFAULT_API_URL}), or unset DALMATIAN_TOKEN to use dalmatian login`);
     }
     try { return await request<T>(io, method, path, envToken, opts); } catch (e) {
-      // The variable wins over stored credentials, so `lookout login` cannot repair this.
-      if (e instanceof LookoutError && e.code === "unauthorized") throw new LookoutError("unauthorized", "the API rejected LOOKOUT_TOKEN; replace it, or unset it to use lookout login");
+      // The variable wins over stored credentials, so `dalmatian login` cannot repair this.
+      if (e instanceof DalmatianError && e.code === "unauthorized") throw new DalmatianError("unauthorized", "the API rejected DALMATIAN_TOKEN; replace it, or unset it to use dalmatian login");
       throw e;
     }
   }
@@ -207,16 +207,16 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
     const s = readSignup(io);
     // The sign-up token goes only to the API that issued it.
     if (!s || !sameApi(io, s.api_url)) {
-      if (stored) throw new LookoutError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
-      if (s) throw new LookoutError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
+      if (stored) throw new DalmatianError("unauthorized", `signed in to a different API; ${LOGIN_HINT}`);
+      if (s) throw new DalmatianError("unauthorized", `signed up on a different API; ${LOGIN_HINT}`);
       const out = readSignedOut(io);
       const gone = out && sameApi(io, out.api_url) ? (out.reason === "ended" ? SESSION_ENDED : SIGNED_OUT) : null;
-      throw new LookoutError("unauthorized", gone ?? NOT_SIGNED_IN);
+      throw new DalmatianError("unauthorized", gone ?? NOT_SIGNED_IN);
     }
     // Past delete_at the API still answers /v1/me with no teams; the CLI says what happened instead.
     if (signupExpired(s)) throw signupGone(io, s);
     try { return await request<T>(io, method, path, s.token, opts); } catch (e) {
-      if (e instanceof LookoutError && e.code === "unauthorized") throw signupGone(io, s);
+      if (e instanceof DalmatianError && e.code === "unauthorized") throw signupGone(io, s);
       throw e;
     }
   }
@@ -224,26 +224,26 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
   try {
     return await request<T>(io, method, path, creds.access_token, opts);
   } catch (e) {
-    if (!(e instanceof LookoutError) || e.code !== "unauthorized") throw e;
+    if (!(e instanceof DalmatianError) || e.code !== "unauthorized") throw e;
   }
 
   const fail = () => {
     clearCredentials(io);
     writeSignedOut(io, { api_url: creds.api_url, reason: "ended" });
-    return new LookoutError("unauthorized", SESSION_ENDED);
+    return new DalmatianError("unauthorized", SESSION_ENDED);
   };
   if (!creds.refresh_token) throw fail();   // the provider issued none at login
   // The refresh token goes only to the endpoint recorded at login, never to a rediscovered one.
   const r = await oauthPost(io, creds.token_endpoint, { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id ?? LEGACY_CLIENT_ID }, opts.deadline);
   const t = r.body;
   if (r.status >= 400 && r.status < 500 && (t.error === "invalid_grant" || t.error === "invalid_client")) {
-    // Another lookout process may have spent this refresh token first; its session is used, not cleared.
+    // Another dalmatian process may have spent this refresh token first; its session is used, not cleared.
     const now = readCredentials(io);
     if (!now || now.refresh_token === creds.refresh_token || !sameApi(io, now.api_url)) throw fail();
     return request<T>(io, method, path, now.access_token, opts);
   }
   if (r.status !== 200 || typeof t.access_token !== "string") {
-    throw new LookoutError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
+    throw new DalmatianError("unavailable", `the identity provider returned HTTP ${r.status} for the refresh`);
   }
   // A provider that does not rotate refresh tokens sends no new one; the current one stays valid (RFC 6749, section 6).
   const fresh = { api_url: creds.api_url, token_endpoint: creds.token_endpoint, client_id: creds.client_id, access_token: t.access_token,
@@ -252,7 +252,7 @@ export async function api<T>(io: Io, method: string, path: string, opts: Opts = 
   try {
     return await request<T>(io, method, path, fresh.access_token, opts);
   } catch (e) {
-    if (e instanceof LookoutError && e.code === "unauthorized") throw fail();
+    if (e instanceof DalmatianError && e.code === "unauthorized") throw fail();
     throw e;
   }
 }

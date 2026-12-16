@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EXIT, LookoutError } from "../src/errors.js";
+import { EXIT, DalmatianError } from "../src/errors.js";
 
 test("every error code has a distinct exit status matching the table", () => {
   assert.deepEqual(EXIT, { internal: 1, usage: 2, unauthorized: 10, not_found: 11,
@@ -9,7 +9,7 @@ test("every error code has a distinct exit status matching the table", () => {
     already_subscribed: 20, upgrade_in_progress: 21, forbidden: 22, team_not_empty: 23, rate_limited: 24 });
   assert.equal(new Set(Object.values(EXIT)).size, Object.keys(EXIT).length);
 });
-test("LookoutError serialises to the wire shape", () => {
-  const e = new LookoutError("prune_required", "would delete 1 monitor", { names: ["A"] });
+test("DalmatianError serialises to the wire shape", () => {
+  const e = new DalmatianError("prune_required", "would delete 1 monitor", { names: ["A"] });
   assert.deepEqual(e.toJSON(), { error: { code: "prune_required", message: "would delete 1 monitor", details: { names: ["A"] } } });
 });

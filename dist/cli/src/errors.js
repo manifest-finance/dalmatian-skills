@@ -5,7 +5,7 @@ export const EXIT = {
     already_subscribed: 20, upgrade_in_progress: 21, forbidden: 22, team_not_empty: 23,
     rate_limited: 24,
 };
-export class LookoutError extends Error {
+export class DalmatianError extends Error {
     code;
     details;
     /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
@@ -14,7 +14,7 @@ export class LookoutError extends Error {
         super(message);
         this.code = code;
         this.details = details;
-        this.name = "LookoutError";
+        this.name = "DalmatianError";
     }
     toJSON() {
         return { error: { code: this.code, message: this.message, ...(this.details && { details: this.details }) } };
