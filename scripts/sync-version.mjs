@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stamps the package.json version into every place that must agree with it (dalmatian#31):
+// Stamps the package.json version into every place that must agree with it (dalmatian-skills#31):
 //  - the CLI version guard in each skills/*/SKILL.md, between the cli-version-guard markers, so each skill requires
 //    a CLI at least as new as the version it ships with;
 //  - the plugin version in .claude-plugin/plugin.json and .claude-plugin/marketplace.json.

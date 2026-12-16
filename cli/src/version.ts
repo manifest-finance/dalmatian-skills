@@ -35,7 +35,7 @@ export function atLeast(current: string, min: string): boolean {
 }
 
 /**
- * The skills and this CLI ship from one repository but install separately (dalmatian#31), so each skill runs
+ * The skills and this CLI ship from one repository but install separately (dalmatian-skills#31), so each skill runs
  * `dalmatian version --min <the version it was written for>` before driving the CLI. An older CLI fails here with the
  * reinstall command instead of failing later on a command or option it does not know.
  */

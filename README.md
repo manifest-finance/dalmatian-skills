@@ -85,7 +85,7 @@ You need Node 20 or later.
    An alert is one line per matching event, and the same alert is posted to the monitor's channels:
 
    ```text
-   2026-12-03T04:33:18.000Z  INFO  USDC transfer 10M  Transfer(address,address,uint256) on 0xa0b8...eb48  0x5ebf...6c0f
+   2026-12-03T04:33:18.000Z  INFO  USDC transfer >= 1B  Transfer(address,address,uint256) on 0xa0b8...eb48  0x5ebf...6c0f
    ```
 
 6. To remove a monitor, delete its entry from the file and apply with `--prune`. There is no remove command, and `--prune` deletes every monitor missing from the file, so pull first and check that the plan lists only the `- delete` you expect:
@@ -145,8 +145,6 @@ Install them in Claude Code:
 /plugin marketplace add manifest-finance/dalmatian-skills
 /plugin install dalmatian@manifest-dalmatian
 ```
-
-For Codex, opencode and other agents that read `.agents/skills/`, copy the six directories into the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path:
 
 Codex and opencode: copy the six directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
 

@@ -1,4 +1,4 @@
-// dalmatian#31: the skills and the CLI install separately, so each skill checks the CLI is at least the version
+// dalmatian-skills#31: the skills and the CLI install separately, so each skill checks the CLI is at least the version
 // it ships with before driving it. These cover both sides of that guard and that every skill pins the same minimum,
 // taken from package.json.
 import { test } from "node:test";

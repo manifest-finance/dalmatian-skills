@@ -148,8 +148,8 @@ async function request(io, method, path, token, opts) {
     err.http = { status: r.status, code: e.code };
     throw err;
 }
-/** Credentials written before the client id was configurable were issued to this id. */
-const LEGACY_CLIENT_ID = "dalmatian-cli";
+/** Credentials written before the client id was configurable were issued to this id, which keeps the command's old name. */
+const LEGACY_CLIENT_ID = "lookout-cli";
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or dalmatian signup to start without an account`;
 /**
  * A stored session that could not be refreshed: the person had an account, so this is not a reason to sign up. Said

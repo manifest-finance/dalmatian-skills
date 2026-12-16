@@ -150,8 +150,8 @@ async function request<T>(io: Io, method: string, path: string, token: string | 
   throw err;
 }
 
-/** Credentials written before the client id was configurable were issued to this id. */
-const LEGACY_CLIENT_ID = "dalmatian-cli";
+/** Credentials written before the client id was configurable were issued to this id, which keeps the command's old name. */
+const LEGACY_CLIENT_ID = "lookout-cli";
 
 const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or dalmatian signup to start without an account`;
 /**

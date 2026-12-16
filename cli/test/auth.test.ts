@@ -601,7 +601,7 @@ test("DALMATIAN_CLIENT_ID wins over the client id the discovery document names",
   } finally { await apiStub.close(); await idp.close(); }
 });
 
-test("credentials from before DALMATIAN_CLIENT_ID refresh with dalmatian-cli, even when it is unset", async () => {
+test("credentials from before DALMATIAN_CLIENT_ID refresh with lookout-cli, the id they were issued to, even when it is unset", async () => {
   const ids: string[] = [];
   const idp = await clientIdpStub(ids);
   try {
@@ -609,6 +609,6 @@ test("credentials from before DALMATIAN_CLIENT_ID refresh with dalmatian-cli, ev
     writeFileSync(credsPath(), JSON.stringify({ api_url: ctx.mock.url, token_endpoint: `${idp.url}/token`, access_token: "stale", refresh_token: "rt" }));
     delete ctx.io.env.DALMATIAN_CLIENT_ID;
     assert.equal(await ctx.dalmatian("whoami"), 0, ctx.err());
-    assert.deepEqual(ids, ["/token dalmatian-cli"]);
+    assert.deepEqual(ids, ["/token lookout-cli"]);
   } finally { await idp.close(); }
 });
