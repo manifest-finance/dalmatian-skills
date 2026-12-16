@@ -10,7 +10,7 @@ This is the entry point for a new user. It finds the first gate that is not pass
 **Usage attribution.** Put `DALMATIAN_SKILL=dalmatian-get-started` in front of every `dalmatian` command you run for this skill, for example `DALMATIAN_SKILL=dalmatian-get-started dalmatian whoami --json`. It tells the Dalmatian operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `dalmatian` 0.7.0 or later. Before any other `dalmatian` command, run `dalmatian version --min 0.7.0`. If it exits 0, go on. If `dalmatian` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `dalmatian` command and stop. Tell the user: "Your dalmatian CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/dalmatian` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `dalmatian` 0.7.0 or later. Before any other `dalmatian` command, run `dalmatian version --min 0.7.0`. If it exits 0, go on. If `dalmatian` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `dalmatian` command and stop. Tell the user: "Your dalmatian CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/dalmatian-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 The gates, in order:
@@ -31,7 +31,7 @@ Run the checks in order and stop at the first gate that fails. When the user has
 1. **Command and configuration.** Run the CLI version check above. If `dalmatian` is not found or is too old, give the user the install command and stop until they say it is installed:
 
    ```sh
-   npm install -g github:manifest-finance/dalmatian
+   npm install -g github:manifest-finance/dalmatian-skills
    ```
 
    It needs Node 20 or later and read access to the repository. Then go on to step 2, which also catches missing configuration.

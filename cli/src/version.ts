@@ -11,7 +11,7 @@ export const VERSION: string = (() => {
   } catch { return "0.0.0"; }
 })();
 
-export const INSTALL = "npm install -g github:manifest-finance/dalmatian";
+export const INSTALL = "npm install -g github:manifest-finance/dalmatian-skills";
 
 // A minimum is a release, MAJOR.MINOR.PATCH with no pre-release or build suffix: package.json, its only source, is
 // held to that by scripts/sync-version.mjs. Anything else is refused rather than guessed at.

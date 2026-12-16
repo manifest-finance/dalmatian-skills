@@ -33,7 +33,7 @@ You need Node 20 or later.
 1. Install the command and open an account:
 
    ```sh
-   npm install -g github:manifest-finance/dalmatian
+   npm install -g github:manifest-finance/dalmatian-skills
    dalmatian signup        # or: dalmatian login, if you already have an account
    dalmatian whoami
    ```
@@ -121,7 +121,7 @@ The agent skills open an account only when `dalmatian whoami` shows you are not 
 ## Install
 
 ```sh
-npm install -g github:manifest-finance/dalmatian
+npm install -g github:manifest-finance/dalmatian-skills
 ```
 
 Node 20 or later is required. The compiled command is committed under `dist/cli/src`, so the install runs no build step and needs no TypeScript toolchain.
@@ -142,7 +142,7 @@ Every change goes through `dalmatian plan`: the agent shows you the plan output 
 Install them in Claude Code:
 
 ```sh
-/plugin marketplace add manifest-finance/dalmatian
+/plugin marketplace add manifest-finance/dalmatian-skills
 /plugin install dalmatian@manifest-dalmatian
 ```
 
@@ -159,7 +159,7 @@ cp -R skills/dalmatian-get-started skills/dalmatian-setup skills/dalmatian-monit
 
 This touches only the six `dalmatian-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these six, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
 
-The skills and the command install separately, so one can be newer than the other. Each skill starts with `dalmatian version --min <version>`. When the command is missing or older, the skill tells you to run `npm install -g github:manifest-finance/dalmatian` and stops. Updating the skills therefore usually means reinstalling the command too.
+The skills and the command install separately, so one can be newer than the other. Each skill starts with `dalmatian version --min <version>`. When the command is missing or older, the skill tells you to run `npm install -g github:manifest-finance/dalmatian-skills` and stops. Updating the skills therefore usually means reinstalling the command too.
 
 The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
 

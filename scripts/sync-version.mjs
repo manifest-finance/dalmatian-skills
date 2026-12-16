@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`package.json version ${version} is not <major>.<minor>.<patch>`);
 
-const INSTALL = "npm install -g github:manifest-finance/dalmatian";
+const INSTALL = "npm install -g github:manifest-finance/dalmatian-skills";
 const BEGIN = "<!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->";
 const END = "<!-- /cli-version-guard -->";
 const block = `${BEGIN}
