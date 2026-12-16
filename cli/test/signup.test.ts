@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
 import { setup, signIn, startStub, write, M, type Ctx } from "./helpers.js";
@@ -475,7 +475,6 @@ test("a sign-up token that reaches no team says the account is gone in whoami, s
 test("an account stored by the lookout command is carried over, and a dalmatian directory is never overwritten", async () => {
   assert.equal(await run("signup"), 0);
   const team = stored().team;
-  const { renameSync } = await import("node:fs");
   renameSync(join(ctx.configHome, "dalmatian"), join(ctx.configHome, "lookout"));
   assert.equal(await run("whoami", "--json"), 0);
   assert.equal(stored().team, team);
