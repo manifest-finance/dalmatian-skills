@@ -123,7 +123,7 @@ test("the plugin manifests carry the package.json version", () => {
 test("sync-version --check reports a drifted guard and keeps the local edit", () => {
   const tmp = mkdtempSync(join(tmpdir(), "dalmatian-sync-"));
   try {
-    for (const dir of ["package.json", "skills", ".claude-plugin", "scripts"]) cpSync(join(root, dir), join(tmp, dir), { recursive: true });
+    for (const dir of ["package.json", "skills", ".claude-plugin", "gemini-extension.json", "scripts"]) cpSync(join(root, dir), join(tmp, dir), { recursive: true });
     const script = join(tmp, "scripts", "sync-version.mjs");
     const clean = spawnSync("node", [script, "--check"], { encoding: "utf8" });
     assert.equal(clean.status, 0, clean.stderr); assert.equal(clean.stdout + clean.stderr, "");
@@ -133,9 +133,11 @@ test("sync-version --check reports a drifted guard and keeps the local edit", ()
     writeFileSync(skillPath, drifted);
     const plugin = join(tmp, ".claude-plugin", "plugin.json");
     writeFileSync(plugin, readFileSync(plugin, "utf8").replace(`"version": "${pkg.version}"`, `"version": "0.0.9"`));
+    const extension = join(tmp, "gemini-extension.json");
+    writeFileSync(extension, readFileSync(extension, "utf8").replace(`"version": "${pkg.version}"`, `"version": "0.0.9"`));
     const r = spawnSync("node", [script, "--check"], { encoding: "utf8" });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /skills\/dalmatian-tune\/SKILL\.md/); assert.match(r.stderr, /\.claude-plugin\/plugin\.json/);
+    assert.match(r.stderr, /skills\/dalmatian-tune\/SKILL\.md/); assert.match(r.stderr, /\.claude-plugin\/plugin\.json/); assert.match(r.stderr, /gemini-extension\.json/);
     assert.doesNotMatch(r.stderr, /dalmatian-monitor/);
     assert.equal(readFileSync(skillPath, "utf8"), drifted, "--check must not rewrite the file");
 

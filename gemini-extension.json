@@ -1,5 +1,5 @@
 {
-  "name": "manifest-lookout",
-  "version": "0.1.0",
-  "description": "On-chain contract monitoring that your coding agent sets up and runs."
+  "name": "dalmatian",
+  "version": "0.7.0",
+  "description": "Smart contract monitoring your coding agent sets up, with alerts to Discord, Slack or a webhook."
 }
