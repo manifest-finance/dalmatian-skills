@@ -26,7 +26,7 @@ test("a member sends feedback with context; it is stored and acknowledged with a
   const r = await send({
     type: "bug",
     message: "apply printed 500 twice.\nTx 0x" + "ab".repeat(32) + " on 0x" + "cd".repeat(20),
-    context: { monitor: "Bridge paused", command: "lookout apply --team acme", client: "lookout-cli/0.1.0" },
+    context: { monitor: "Bridge paused", command: "dalmatian apply --team acme", client: "dalmatian-cli/0.1.0" },
   });
   assert.equal(r.status, 201);
   assert.match(r.body.id, /^[0-9a-f]{32}$/);
@@ -35,7 +35,7 @@ test("a member sends feedback with context; it is stored and acknowledged with a
   const [stored] = mock.state.teams.acme.feedback!;
   assert.equal(stored.id, r.body.id);
   assert.equal(stored.submitted_by, "user_1");
-  assert.deepEqual(stored.context, { monitor: "Bridge paused", command: "lookout apply --team acme", client: "lookout-cli/0.1.0" });
+  assert.deepEqual(stored.context, { monitor: "Bridge paused", command: "dalmatian apply --team acme", client: "dalmatian-cli/0.1.0" });
   for (const type of ["feedback", "feature"]) assert.equal((await send({ type, message: "x" })).status, 201, type);
 });
 
@@ -129,4 +129,27 @@ test("refuses a team the caller is not in, and a missing bearer", async () => {
   assert.equal((await send({ type: "bug", message: "x" }, { team: "globex" })).status, 404);
   const res = await fetch(mock.url + "/v1/teams/acme/feedback", { method: "POST", body: JSON.stringify({ type: "bug", message: "x" }) });
   assert.equal(res.status, 401);
+});
+
+test("a gap is never refused for volume and does not use the feedback quota", async () => {
+  await mock.close();
+  let now = Date.parse("2026-12-10T10:00:00Z");
+  mock = await startMock({ now: () => now });
+  for (let i = 0; i < 20; i++) assert.equal((await send({ type: "feedback", message: `n${i}` })).status, 201);
+  for (let i = 0; i < 30; i++) {
+    const r = await send({ type: "gap", message: `Wanted: absence alerts ${i}` });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.type, "gap");
+  }
+  assert.equal((await send({ type: "bug", message: "over" })).status, 403);
+  now = Date.parse("2026-12-11T00:00:00Z");
+  for (let i = 0; i < 30; i++) assert.equal((await send({ type: "gap", message: `g${i}` })).status, 201);
+  for (let i = 0; i < 20; i++) assert.equal((await send({ type: "feature", message: `f${i}` })).status, 201);
+});
+
+test("a gap that carries a credential is refused like any submission", async () => {
+  const r = await send({ type: "gap", message: "hook https://discord.com/api/webhooks/123456789/" + "a".repeat(60) });
+  assert.equal(r.status, 422);
+  assert.match(r.body.error.message, /Discord webhook/);
+  assert.equal(mock.state.teams.acme.feedback?.length ?? 0, 0);
 });

@@ -1,9 +1,11 @@
 // POST /v1/teams/{team}/feedback (lookout-api ADR-0014): body checks, the credential scan and the daily limit,
-// as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes).
+// as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes). A gap
+// (something a person asked for that Dalmatian cannot do, recorded by their agent) is never refused for volume and
+// does not count toward the daily limit, except an unclaimed team's (lookout-api ADR-0017).
 import { randomBytes } from "node:crypto";
 import { ApiError } from "./errors.js";
 
-export const FEEDBACK_TYPES = ["feedback", "bug", "feature"] as const;
+export const FEEDBACK_TYPES = ["feedback", "bug", "feature", "gap"] as const;
 export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
 export const MAX_FEEDBACK_PER_DAY = 20;
 export const MAX_MESSAGE_LENGTH = 4000;
@@ -20,7 +22,7 @@ export interface MockFeedback {
  * kind, never the value. Transaction hashes and addresses are not on the list: bug reports need them.
  */
 export const CREDENTIAL_SHAPES: { kind: string; re: RegExp }[] = [
-  { kind: "a Lookout team token", re: /lkt_[0-9a-f]{32}_[A-Za-z0-9_-]{20,}/ },
+  { kind: "a Dalmatian team token", re: /lkt_[0-9a-f]{32}_[A-Za-z0-9_-]{20,}/ },
   { kind: "a Discord webhook URL", re: /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/i },
   { kind: "a Slack webhook URL", re: /hooks\.slack\.com\/(?:services|workflows|triggers)\/[\w/-]{20,}/i },
   { kind: "a private key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
@@ -73,12 +75,16 @@ export function parseFeedback(body: unknown): Pick<MockFeedback, "type" | "messa
   return { type: type as FeedbackType, message, context: ctx };
 }
 
-/** Stores a submission on the team, refusing the one past the team's daily limit (UTC days). */
-export function submitFeedback(list: MockFeedback[], body: unknown, submittedBy: string, now: number) {
+/**
+ * Stores a submission on the team, refusing the one past the team's daily limit (UTC days); gaps have no limit, except
+ * on an unclaimed team, whose gaps count and are refused as its other submissions are.
+ */
+export function submitFeedback(list: MockFeedback[], body: unknown, submittedBy: string, now: number, unclaimed = false) {
   const f = parseFeedback(body);
   const day = new Date(now).toISOString().slice(0, 10);
-  if (list.filter((x) => x.created_at.startsWith(day)).length >= MAX_FEEDBACK_PER_DAY) {
-    throw new ApiError("quota_exceeded", `a team can send at most ${MAX_FEEDBACK_PER_DAY} submissions per UTC day; try again tomorrow`, { limit: MAX_FEEDBACK_PER_DAY });
+  const counted = (type: FeedbackType) => unclaimed || type !== "gap";
+  if (counted(f.type) && list.filter((x) => counted(x.type) && x.created_at.startsWith(day)).length >= MAX_FEEDBACK_PER_DAY) {
+    throw new ApiError("quota_exceeded", `a team can send at most ${MAX_FEEDBACK_PER_DAY} feedback, bug and feature submissions per UTC day; try again tomorrow`, { limit: MAX_FEEDBACK_PER_DAY });
   }
   const rec: MockFeedback = { id: randomBytes(16).toString("hex"), ...f, submitted_by: submittedBy, created_at: new Date(now).toISOString() };
   list.push(rec);

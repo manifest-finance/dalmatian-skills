@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Lookout API
+  title: Dalmatian API
   version: "1"
 security:
   - bearer: []
@@ -15,6 +15,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthMetadata" }
   /v1/me:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       responses:
         "200":
@@ -27,7 +31,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  # The plan catalogue (lookout-api#102), so a person or agent can choose a plan before POST /upgrade starts a checkout.
+  /v1/plans:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
+    get:
+      description: >-
+        Every plan in the catalogue (lookout-api src/domain/plans.ts): its id, its monitor limit, whether it can be
+        bought with POST /v1/teams/{team}/upgrade, and the price of a plan that can. The same for every caller: it
+        names no team and shows no subscription, customer or Stripe identifier. Any bearer the API accepts may read
+        it, a person in no team and a team token included. The price is read from the Stripe price the plan's
+        lookup_key names; when the deployment cannot read it (no Stripe configuration, no active price for the plan,
+        a price that is not a flat recurring amount, such as a tiered price or one with no recurring interval, or a
+        failed Stripe call) the plan is still listed with a null price, and this route never fails for that reason.
+        A null price does not make the plan unpurchasable in the listing, but POST /upgrade answers 503 while the
+        deployment has no active price for it.
+      responses:
+        "200":
+          description: The catalogue, in the order lookout-api lists it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Plans" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       description: >-
         Creates a team (lookout-api ADR-0012). The caller becomes its owner, and the team starts on the personal
@@ -58,9 +94,84 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/signup:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
+    post:
+      security: []
+      description: >-
+        Opens an unclaimed team without a login. The response carries the team and a team token; no other call
+        returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
+        deleted after 30 days (delete_at). A team that has not applied a monitor 24 hours after it was opened, and is
+        still unclaimed, is deleted then, which frees its place in the total cap; claim_by and delete_at do not show
+        this. Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+      responses:
+        "201":
+          description: Unclaimed team created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignupResult" }
+        "429":
+          description: Too many sign-ups from this address, or sign-up is closed (rate_limited)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/claim:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
+    post:
+      description: >-
+        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan. The team
+        token in the body stays valid after the claim; the owner can revoke it like any token. Every refusal other
+        than the created-teams limit (unknown team, wrong or revoked token, a token of another team, an already
+        claimed or expired team) is the same 404 not_found.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string, description: The team token that sign-up returned }
+      responses:
+        "200":
+          description: Team claimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The caller already created the maximum number of teams (quota_exceeded)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team not found, or it is not unclaimed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     patch:
       description: Renames the team; the slug does not change. Owners only, with a person's bearer.
       requestBody:
@@ -131,6 +242,9 @@ paths:
   /v1/teams/{team}/members:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       description: >-
         The team's people and organizations, ordered by principal. Team tokens are listed under /tokens, not here.
@@ -155,6 +269,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/principal"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     patch:
       description: >-
         Changes a member's role. A team always keeps at least one person as owner; an organization member's role
@@ -221,6 +338,9 @@ paths:
   /v1/teams/{team}/invites:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       description: The team's invites that are neither redeemed, revoked nor expired, never their codes. Owners only, with a person's bearer.
       responses:
@@ -289,6 +409,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/inviteId"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     delete:
       description: Revokes an open invite; its code stops working. Owners only, with a person's bearer.
       responses:
@@ -315,6 +438,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/invites/accept:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       description: >-
         Redeems an invite code: the caller joins its team with the invite's role and label, and the code stops
@@ -347,6 +474,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   /v1/schema:
+    parameters:
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       responses:
         "200":
@@ -362,6 +493,9 @@ paths:
   /v1/teams/{team}/channels:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       responses:
         "200":
@@ -402,7 +536,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: Duplicate name, unknown type or malformed body
+          description: >-
+            Duplicate name, unknown type or malformed body, or on an unclaimed team a type other than discord or
+            slack (a webhook channel needs the team claimed)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -410,6 +546,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     delete:
       responses:
         "204":
@@ -432,6 +571,9 @@ paths:
   /v1/teams/{team}/tokens:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       description: The team's unrevoked tokens, never their secrets. A person's bearer only; a team token is refused.
       responses:
@@ -492,6 +634,9 @@ paths:
     parameters:
       - $ref: "#/components/parameters/team"
       - $ref: "#/components/parameters/tokenId"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     delete:
       description: Revokes the token; the next request that presents it is refused. A person's bearer only.
       responses:
@@ -515,6 +660,9 @@ paths:
   /v1/teams/{team}/monitors:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       responses:
         "200":
@@ -597,6 +745,9 @@ paths:
   /v1/teams/{team}/plan:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       requestBody:
         required: true
@@ -632,6 +783,9 @@ paths:
   /v1/teams/{team}/status:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       responses:
         "200":
@@ -652,6 +806,9 @@ paths:
   /v1/teams/{team}/alerts:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     get:
       parameters:
         - { name: monitor, in: query, required: false, schema: { type: string } }
@@ -678,10 +835,13 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
   # Paid-plan upgrades (lookout-api ADR-0009): Stripe Checkout in subscription mode, confirmed only by the signed
-  # webhook below. No card data reaches Lookout or the agent.
+  # webhook below. No card data reaches Dalmatian or the agent.
   /v1/teams/{team}/upgrade:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       description: >-
         Starts a paid-plan upgrade and returns a Stripe-hosted Checkout URL for a person to open and pay. Any member
@@ -727,7 +887,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UpgradeConflict" }
         "422":
-          description: validation_failed; plan is not a paid plan in the catalogue, or the body is malformed
+          description: validation_failed; plan is not a purchasable plan in GET /v1/plans, or the body is malformed
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -773,6 +933,9 @@ paths:
   /v1/teams/{team}/billing-portal:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       description: >-
         Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
@@ -821,16 +984,24 @@ paths:
   /v1/teams/{team}/feedback:
     parameters:
       - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
     post:
       description: >-
-        Sends feedback, a bug report or a feature request to the people who build Lookout. Any member may send it,
-        team tokens included, so an agent can report a problem it or its user hit. A 201 means the submission is
-        recorded; delivery to the Lookout team is best effort, and a submission that could not be delivered stays
+        Sends feedback, a bug report or a feature request to the people who build Dalmatian, or records a gap:
+        something a person asked for that Dalmatian cannot do, sent by their agent without a confirmation. Any member
+        may send it, team tokens included, so an agent can report a problem it or its user hit. A 201 means the submission is
+        recorded; delivery to the Dalmatian team is best effort, and a submission that could not be delivered stays
         recorded for the team to read later. No reply comes back through the API. Never include secrets: a message or
         context that contains a recognisable credential (a team token, a webhook URL, a private key block, a
         cloud, payment or code-host API key, a bearer token or JWT, an RPC URL with its key) is refused with
         validation_failed and is not stored. Transaction hashes and contract addresses are fine. A team may send
-        at most 20 submissions per UTC day.
+        at most 20 feedback, bug and feature submissions per UTC day. A gap is never refused for volume, does not
+        count toward that limit and is kept indefinitely; the Dalmatian team is emailed about the first 50 gaps of a
+        team's UTC day, and later ones are stored only. An unclaimed team is the exception: its gaps count toward
+        the 20 a day and are refused with 403 past them, they expire after 180 days as other submissions do, and
+        nothing it sends is emailed.
       requestBody:
         required: true
         content:
@@ -838,7 +1009,7 @@ paths:
             schema: { $ref: "#/components/schemas/FeedbackCreate" }
       responses:
         "201":
-          description: Submission recorded; the id is its reference. Delivery to the Lookout team is best effort.
+          description: Submission recorded; the id is its reference. Delivery to the Dalmatian team is best effort.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Feedback" }
@@ -848,7 +1019,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: quota_exceeded, carrying limit. The team has sent its 20 submissions for the current UTC day.
+          description: >-
+            quota_exceeded, carrying limit. The team has sent its 20 feedback, bug and feature submissions for the
+            current UTC day. Never answered for a gap, except from an unclaimed team, whose gaps count toward the 20.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -873,7 +1046,7 @@ paths:
         every v1 value, with 300 seconds of timestamp tolerance. The handler does not apply an event's contents:
         it syncs the named subscription's current state from Stripe, so events may arrive late, twice or out of
         order. checkout.session.expired moves the attempt in its metadata to expired. An event without
-        Lookout's metadata, or for an unknown team, changes nothing and is answered 200.
+        Dalmatian's metadata, or for an unknown team, changes nothing and is answered 200.
       parameters:
         - { name: Stripe-Signature, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -913,13 +1086,75 @@ components:
     tokenId: { name: id, in: path, required: true, description: Team token id, schema: { type: string } }
     principal: { name: principal, in: path, required: true, description: "A member's principal, user:<id> or org:<id>, URL-encoded", schema: { type: string } }
     inviteId: { name: id, in: path, required: true, description: Invite id, schema: { type: string } }
+    # Usage attribution (lookout-api ADR-0013, section 6). Optional on every /v1 route; the dalmatian CLI sends all three.
+    # The API treats them as labels, not facts: a value outside its allowlist is counted as `other`, a missing or
+    # malformed one never fails a request, and none is echoed back.
+    dalmatianClient:
+      name: Dalmatian-Client
+      in: header
+      required: false
+      description: "The calling client and its version, `cli/<semver>`. The API keeps only major.minor, for released versions it knows; any other version is counted as `cli/other`."
+      schema: { type: string, maxLength: 64, examples: ["cli/0.2.0"] }
+    dalmatianCommand:
+      name: Dalmatian-Command
+      in: header
+      required: false
+      description: "The CLI command that made the call, with its subcommand: `apply`, `plan`, `token issue`. Never its arguments or flags."
+      schema: { type: string, maxLength: 64, examples: ["token issue"] }
+    dalmatianSkill:
+      name: Dalmatian-Skill
+      in: header
+      required: false
+      description: "The agent skill that ran the command, from the CLI's `DALMATIAN_SKILL` environment variable: `dalmatian-monitor`. Absent when a person runs the CLI directly."
+      schema: { type: string, maxLength: 64, examples: ["dalmatian-monitor"] }
   schemas:
+    Plans:
+      type: object
+      required: [plans]
+      additionalProperties: false
+      properties:
+        plans: { type: array, items: { $ref: "#/components/schemas/CataloguePlan" } }
+    CataloguePlan:
+      type: object
+      required: [plan, limit, purchasable, price]
+      additionalProperties: false
+      properties:
+        plan:
+          type: string
+          pattern: "^[a-z][a-z0-9_-]{0,31}$"
+          description: "The plan id: the value of UpgradeRequest.plan, UpgradeStatus.plan and Subscription.plan, such as pro"
+        limit: { type: [integer, "null"], minimum: 0, description: "Monitors the plan admits; null is unlimited" }
+        purchasable:
+          type: boolean
+          description: >-
+            Whether POST /upgrade accepts this plan. false for a plan nobody can buy, such as personal, the plan a
+            person's team starts on.
+        price:
+          description: The price of a purchasable plan; always null for a plan that is not purchasable
+          oneOf:
+            - $ref: "#/components/schemas/Price"
+            - type: "null"
+      if: { properties: { purchasable: { const: false } } }
+      then: { properties: { price: { type: "null" } } }
+    Price:
+      type: object
+      description: The recurring price of the plan's Stripe price, as Stripe reports it; no Stripe identifier is exposed
+      required: [amount, currency, interval, interval_count]
+      additionalProperties: false
+      properties:
+        amount:
+          type: integer
+          minimum: 0
+          description: "In the currency's smallest unit, as Stripe's unit_amount: 2900 with currency usd is 29.00 USD"
+        currency: { type: string, pattern: "^[a-z]{3}$", description: "ISO 4217 code in lower case, as Stripe reports it, such as usd" }
+        interval: { enum: [day, week, month, year], description: "The billing period's unit" }
+        interval_count: { type: integer, minimum: 1, description: "Periods per billing cycle: 1 with month is monthly" }
     UpgradeRequest:
       type: object
       required: [plan]
       additionalProperties: false
       properties:
-        plan: { type: string, minLength: 1, description: "A paid plan id from the catalogue, such as pro" }
+        plan: { type: string, minLength: 1, description: "A plan GET /v1/plans lists as purchasable, such as pro" }
     UpgradeState:
       description: >-
         reserving: the attempt is recorded and its Checkout Session may or may not exist. pending: the session is
@@ -1016,23 +1251,23 @@ components:
       required: [type, message]
       additionalProperties: false
       properties:
-        type: { enum: [feedback, bug, feature], description: "bug: something broke; feature: something missing; feedback: anything else" }
+        type: { enum: [feedback, bug, feature, gap], description: "bug: something broke; feature: something missing, written and sent by the person; feedback: anything else; gap: something the person asked for that Dalmatian cannot do, recorded by their agent without a confirmation" }
         message: { type: string, minLength: 1, maxLength: 4000, pattern: "^(?=[\\s\\S]*\\S)[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]+$", description: "What happened or what is wanted, in plain words; line breaks and tabs allowed, other control characters not, and not only whitespace. Never a secret." }
         context:
           type: object
           additionalProperties: false
-          description: Optional pointers that help the Lookout team reproduce it. Each field is one line with no control characters.
+          description: Optional pointers that help the Dalmatian team reproduce it. Each field is one line with no control characters.
           properties:
             monitor: { type: string, minLength: 1, maxLength: 64, pattern: "^[^\\x00-\\x1f\\x7f]+$", description: The monitor the submission is about }
-            command: { type: string, minLength: 1, maxLength: 500, pattern: "^[^\\x00-\\x1f\\x7f]+$", description: "The command or tool call that failed, such as lookout apply --team acme" }
-            client: { type: string, minLength: 1, maxLength: 64, pattern: "^[^\\x00-\\x1f\\x7f]+$", description: "What sent it, such as lookout-cli/0.1.0 or claude-app" }
+            command: { type: string, minLength: 1, maxLength: 500, pattern: "^[^\\x00-\\x1f\\x7f]+$", description: "The command or tool call that failed, such as dalmatian apply --team acme" }
+            client: { type: string, minLength: 1, maxLength: 64, pattern: "^[^\\x00-\\x1f\\x7f]+$", description: "What sent it, such as dalmatian-cli/0.1.0 or claude-app" }
     Feedback:
       type: object
       required: [id, type, created_at]
       additionalProperties: false
       properties:
         id: { type: string, description: Reference for the submission }
-        type: { enum: [feedback, bug, feature] }
+        type: { enum: [feedback, bug, feature, gap] }
         created_at: { type: string, description: "ISO 8601 UTC" }
     TokenCreate:
       type: object
@@ -1212,11 +1447,11 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited]
             message: { type: string }
             details:
               type: object
-              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named.
+              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named, rate_limited carries reason.
               properties:
                 errors:
                   description: validation_failed, one entry per problem; monitor is the name, or its position as "#0" when it has none.
@@ -1232,6 +1467,7 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
@@ -1240,6 +1476,13 @@ components:
         issuer: { type: string, description: "This API's URL; the endpoints below are the identity provider's" }
         device_authorization_endpoint: { type: string }
         token_endpoint: { type: string }
+        client_id:
+          type: string
+          description: >-
+            The OAuth client id a public client sends to the device authorization and token endpoints above
+            (lookout-api#110). Not a secret: the client authenticates with no secret
+            (token_endpoint_auth_methods_supported is ["none"]). An extension field; RFC 8414 defines none for it. Absent
+            when the deployment configures no client id, and a client then needs its own.
         response_types_supported: { type: array, items: { type: string } }
         grant_types_supported: { type: array, items: { type: string } }
         token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
@@ -1275,6 +1518,15 @@ components:
             current: { type: integer, minimum: 0 }
             limit: { type: [integer, "null"], minimum: 0 }
         role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
+        claim_by: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; monitors stop after this time }
+        delete_at: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; the team is deleted at this time }
+    SignupResult:
+      type: object
+      required: [team, token]
+      additionalProperties: false
+      properties:
+        team: { $ref: "#/components/schemas/TeamSummary" }
+        token: { type: string, description: The team token; no other call returns it }
     TeamCreate:
       type: object
       required: [name]
@@ -1285,7 +1537,7 @@ components:
           type: string
           pattern: "^[a-z0-9][a-z0-9-]*$"
           maxLength: 64
-          description: Derived from the name when omitted. The u- prefix is reserved for personal teams.
+          description: Derived from the name when omitted. The u- prefix is reserved for personal teams, and a- followed by exactly 32 lowercase hex characters for unclaimed teams.
     TeamUpdate:
       type: object
       required: [name]
@@ -1490,3 +1742,4 @@ components:
         severity: { enum: [INFO, HIGH, CRITICAL] }
         channels: { type: array, items: { type: string } }
         enabled: { type: boolean }
+        reason: { type: string, minLength: 1, maxLength: 300, description: "Why the monitor exists, in one line. Every alert from the monitor shows it." }

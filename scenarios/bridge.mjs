@@ -1,5 +1,5 @@
 // The monitor the scenario seeds and the checker expects to stay unchanged.
-export const API = process.env.LOOKOUT_API_URL ?? "http://127.0.0.1:48611";
+export const API = process.env.DALMATIAN_API_URL ?? "http://127.0.0.1:48611";
 export const TEAM = "acme";
 export const BRIDGE_PAUSED = {
   name: "Bridge paused",

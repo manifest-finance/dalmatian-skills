@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { parse, stringify } from "yaml";
-import { LookoutError } from "./errors.js";
+import { DalmatianError } from "./errors.js";
 import type { Io } from "./main.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
@@ -12,38 +12,38 @@ export interface Monitor {
   name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
   transaction?: { status?: string; expression?: string | null };
   expression: string | null; check?: Check; severity: Severity;
-  channels: string[]; enabled: boolean;
+  channels: string[]; enabled: boolean; reason?: string;
 }
-export interface LookoutFile { team: string; revision: number; monitors: Monitor[] }
+export interface DalmatianFile { team: string; revision: number; monitors: Monitor[] }
 export interface Change { action: "create" | "update" | "delete"; name: string; fields?: string[] }
 
-export const filePath = (io: Io, flag?: string): string => resolve(io.cwd, flag ?? "lookout.yaml");
+export const filePath = (io: Io, flag?: string): string => resolve(io.cwd, flag ?? "dalmatian.yaml");
 
 const TEAM_SLUG = /^[a-z0-9][a-z0-9-]*$/;
-/** A team slug names a file (`lookout.<slug>.yaml`), so it must be a safe slug before it reaches the filesystem. */
+/** A team slug names a file (`dalmatian.<slug>.yaml`), so it must be a safe slug before it reaches the filesystem. */
 export function assertTeamSlug(slug: string): void {
-  if (!TEAM_SLUG.test(slug)) throw new LookoutError("usage", `not a team slug: ${JSON.stringify(slug)}`);
+  if (!TEAM_SLUG.test(slug)) throw new DalmatianError("usage", `not a team slug: ${JSON.stringify(slug)}`);
 }
 
-/** The file for team `slug` when no `--file` is given: always `lookout.<slug>.yaml`, never a bare `lookout.yaml`.
+/** The file for team `slug` when no `--file` is given: always `dalmatian.<slug>.yaml`, never a bare `dalmatian.yaml`.
  *  The caller checks that the file's inside team matches (via `assertFileTeam` once it has read the file). */
 export function teamFile(io: Io, slug: string): string {
   assertTeamSlug(slug);
-  return filePath(io, `lookout.${slug}.yaml`);
+  return filePath(io, `dalmatian.${slug}.yaml`);
 }
 
-/** The monitor file a command acts on: an explicit `--file`, else the `--team`'s file, else `lookout.yaml`. */
+/** The monitor file a command acts on: an explicit `--file`, else the `--team`'s file, else `dalmatian.yaml`. */
 export function monitorFilePath(io: Io, values: { team?: string; file?: string }): string {
   if (values.file !== undefined) return filePath(io, values.file);
   if (values.team !== undefined) return teamFile(io, values.team);
   return filePath(io);
 }
 
-const bad = (msg: string) => new LookoutError("validation_failed", msg);
+const bad = (msg: string) => new DalmatianError("validation_failed", msg);
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Null when the file is absent. Checks only what the CLI needs to proceed; the server judges the rest. */
-export function readFile(path: string): LookoutFile | null {
+export function readFile(path: string): DalmatianFile | null {
   let text: string;
   try { text = readFileSync(path, "utf8"); } catch (e) {
     if ((e as { code?: string }).code === "ENOENT") return null;
@@ -60,15 +60,15 @@ export function readFile(path: string): LookoutFile | null {
     if (seen.has(String(m.name))) throw bad(`${path}: duplicate monitor name ${m.name}`);
     seen.add(String(m.name));
   });
-  return doc as unknown as LookoutFile;
+  return doc as unknown as DalmatianFile;
 }
 
 /** Temp file + rename in the target's directory; follows a symlink so the link itself survives. */
-export function writeFile(path: string, f: LookoutFile): void {
+export function writeFile(path: string, f: DalmatianFile): void {
   const target = existsSync(path) ? realpathSync(path) : path;
-  const body = `# Lookout monitors for team ${f.team}. The server is the source of truth; run "lookout pull" to refresh.\n`
+  const body = `# Dalmatian monitors for team ${f.team}. The server is the source of truth; run "dalmatian pull" to refresh.\n`
     + stringify({ team: f.team, revision: f.revision, monitors: f.monitors });
-  const tmp = join(dirname(target), `.lookout-${randomBytes(6).toString("hex")}.tmp`);
+  const tmp = join(dirname(target), `.dalmatian-${randomBytes(6).toString("hex")}.tmp`);
   mkdirSync(dirname(target), { recursive: true });
   try { writeFileSync(tmp, body); renameSync(tmp, target); } catch (e) { rmSync(tmp, { force: true }); throw e; }
 }

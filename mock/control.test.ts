@@ -16,8 +16,8 @@ const form = async (path: string, data: Record<string, string>) => {
 const api = async (path: string) => (await fetch(mock.url + path, { headers: { authorization: "Bearer test-token" } })).json() as Promise<any>;
 
 test("approving through the endpoint lets a pending device code exchange", async () => {
-  const d = await form("/oauth/device", { client_id: "lookout-cli" });
-  const grant = { grant_type: GRANT, device_code: d.body.device_code, client_id: "lookout-cli" };
+  const d = await form("/oauth/device", { client_id: "dalmatian-cli" });
+  const grant = { grant_type: GRANT, device_code: d.body.device_code, client_id: "dalmatian-cli" };
   assert.equal((await form("/oauth/token", grant)).body.error, "authorization_pending");
   assert.equal((await json("/__mock/approve", { user_code: d.body.user_code })).status, 200);
   assert.ok((await form("/oauth/token", grant)).body.access_token);

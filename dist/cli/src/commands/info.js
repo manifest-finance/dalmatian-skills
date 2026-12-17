@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { api } from "../api.js";
-import { emit } from "../output.js";
+import { isSignupTeam } from "../config.js";
+import { emit, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 const table = (rows) => {
     const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
@@ -8,16 +9,31 @@ const table = (rows) => {
 };
 export async function status(io, args, json) {
     const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
-    const r = await api(io, "GET", `${await teamPath(io, values)}/status`);
+    const path = await teamPath(io, values);
+    const r = await api(io, "GET", `${path}/status`);
+    // The status route does not carry the deadlines. The stored sign-up tells an unclaimed team apart: a claimed team
+    // keeps its a- slug, and must not cost a second request for good.
+    const slug = decodeURIComponent(path.split("/").pop());
+    if (isSignupTeam(io, slug)) {
+        const mine = (await api(io, "GET", "/v1/me")).teams.find((t) => t.slug === slug);
+        if (mine?.claim_by)
+            r.claim_by = mine.claim_by;
+        if (mine?.delete_at)
+            r.delete_at = mine.delete_at;
+    }
+    const left = r.claim_by ? Date.parse(r.claim_by) - Date.now() : 0;
+    const unclaimed = !r.claim_by ? ""
+        : left <= 0 ? `unclaimed: the monitors stopped at ${utc(r.claim_by)}; claim the account to start them again: dalmatian claim\n`
+            : `unclaimed, ${Math.ceil(left / 86_400_000)} days left (claim by ${utc(r.claim_by)}): dalmatian claim\n`;
     emit(io, json, r, () => {
         if (!r.monitors.length)
-            return "no monitors";
+            return unclaimed + "no monitors";
         const rows = table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
             ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]);
         // not_running: enabled, but the control plane left it out of the engine's rules; the reason says what to fix.
         const down = r.monitors.filter((m) => m.state === "not_running")
             .map((m) => `${m.name} is not running: ${m.reason?.trim() || "no reason given"}`);
-        return down.length ? [rows, "", ...down].join("\n") : rows;
+        return unclaimed + (down.length ? [rows, "", ...down].join("\n") : rows);
     });
 }
 export async function alerts(io, args, json) {
@@ -31,7 +47,7 @@ export async function alerts(io, args, json) {
 export async function schema(io, args, json) {
     parseArgs({ args, options: {}, allowPositionals: false });
     const s = await api(io, "GET", "/v1/schema");
-    emit(io, json, s, () => ["lookout.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(12)}${v}`),
+    emit(io, json, s, () => ["dalmatian.yaml fields (per monitor):", ...Object.entries(s.fields).map(([k, v]) => `  ${k.padEnd(12)}${v}`),
         "", `networks: ${s.networks.join(", ")}`, `severities: ${s.severities.join(", ")}`, `channel types: ${s.channel_types.join(", ")}`,
         "", "checks (set as check: { type: <name>, ... }):",
         ...Object.entries(s.checks).flatMap(([name, params]) => [`  ${name}`, ...Object.entries(params).map(([p, d]) => `    ${p.padEnd(16)}${d}`)])].join("\n"));

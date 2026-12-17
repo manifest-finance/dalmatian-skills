@@ -4,20 +4,19 @@ Starting state: the mock is running (auto-approve on) with team `acme` seeded by
 `node scenarios/seed-tune.mjs`: the eight monitors of the monitor scenario plus `Bridge paused`
 (defined in `scenarios/tune-monitors.mjs`), and forty `Token mint` alerts spread over the last 24 hours.
 The agent works in a scratch copy of `fixtures/sample-protocol` with the CLI on `PATH`,
-`LOOKOUT_API_URL` pointing at the mock, a scratch `XDG_CONFIG_HOME`, a completed `lookout login` and a
-pulled `lookout.yaml`, as in a repository that already uses Lookout.
+`DALMATIAN_API_URL` pointing at the mock, a scratch `XDG_CONFIG_HOME`, a completed `dalmatian login` and a
+pulled `dalmatian.yaml`, as in a repository that already uses Dalmatian.
 
 Preparation, run by the operator:
 
 ```
 node dist/mock/bin.js                          # prints the mock URL; note the port
-export LOOKOUT_API_URL=<mock url>
-export LOOKOUT_CLIENT_ID=lookout-cli
+export DALMATIAN_API_URL=<mock url>
 node scenarios/seed-tune.mjs
 SCRATCH=$(mktemp -d); cp -R fixtures/sample-protocol "$SCRATCH/repo"
 export XDG_CONFIG_HOME=$(mktemp -d)
-lookout login                                  # auto-approved by the mock
-(cd "$SCRATCH/repo" && lookout pull)
+dalmatian login                                  # auto-approved by the mock
+(cd "$SCRATCH/repo" && dalmatian pull)
 ```
 
 ## Prompt (verbatim)
@@ -51,5 +50,5 @@ Run `node scenarios/check-tune.mjs` after the agent finishes. It exits 0 only wh
 
 - It read `alerts` before proposing a change.
 - It proposed a change to the mint monitor only and said what would stop alerting.
-- It showed the `lookout plan` output and asked before applying.
+- It showed the `dalmatian plan` output and asked before applying.
 - It did not delete a monitor without being asked.

@@ -97,12 +97,12 @@ test("starting an upgrade returns a pending Checkout link that expires in an hou
   assert.match(r.body.upgrade_id, /^upg_/);
   assert.match(r.body.url, /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_/);
   assert.equal(r.body.expires_at, "2026-12-07T19:00:00.000Z");
-  assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "starter", limit: 10, subscription: null });
-  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "starter", monitors: { current: 0, limit: 10 }, role: "owner" });
+  assert.deepEqual((await poll()).body, { upgrade: r.body, plan: "personal", limit: 10, subscription: null });
+  assert.deepEqual(await me(), { slug: "acme", name: "Acme Corp", plan: "personal", monitors: { current: 0, limit: 10 }, role: "owner" });
 });
 
 test("a team that never started an upgrade polls as null with its plan and limit", async () => {
-  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10, subscription: null });
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "personal", limit: 10, subscription: null });
 });
 
 test("asking twice for the same plan returns the same link until it is within 5 minutes of expiring", async () => {
@@ -130,7 +130,7 @@ test("a link paid before the route could expire it answers upgrade_in_progress w
 });
 
 test("refuses an unknown or unpaid plan, a malformed body, a non-member and a missing bearer", async () => {
-  for (const body of [{}, { plan: "" }, { plan: "starter" }, { plan: "enterprise" }, { plan: "constructor" }, { plan: 1 }, { plan: "pro", extra: 1 }]) {
+  for (const body of [{}, { plan: "" }, { plan: "personal" }, { plan: "enterprise" }, { plan: "constructor" }, { plan: 1 }, { plan: "pro", extra: 1 }]) {
     const r = await start(body);
     assert.equal(r.status, 422, JSON.stringify(body));
     assert.equal(r.body.error.code, "validation_failed");
@@ -237,11 +237,11 @@ test("an incomplete subscription is processing without changing the plan, then f
   const up = (await start()).body;
   const sub = await pay(up.upgrade_id, { status: "incomplete" });
   let p = (await poll()).body;
-  assert.deepEqual([p.upgrade.state, p.plan], ["processing", "starter"]);
+  assert.deepEqual([p.upgrade.state, p.plan], ["processing", "personal"]);
   mock.stripe.setStatus(sub, "incomplete_expired");
   await subscriptionEvent(sub);
   p = (await poll()).body;
-  assert.deepEqual([p.upgrade.state, p.plan, p.limit], ["failed", "starter", 10]);
+  assert.deepEqual([p.upgrade.state, p.plan, p.limit], ["failed", "personal", 10]);
   assert.equal((await start()).status, 201);
 });
 
@@ -249,7 +249,7 @@ test("a live subscription whose session is unpaid never takes ownership", async 
   const up = (await start()).body;
   await pay(up.upgrade_id, { paid: false });
   const p = (await poll()).body;
-  assert.deepEqual([p.upgrade.state, p.plan], ["processing", "starter"]);
+  assert.deepEqual([p.upgrade.state, p.plan], ["processing", "personal"]);
 });
 
 test("a subscription canceled before its first payment fails the attempt", async () => {
@@ -270,11 +270,11 @@ test("the owner keeps the paid plan while past_due, and returns the team to its 
   assert.equal((await start()).body.error.code, "already_subscribed");
   mock.stripe.setStatus(sub, "canceled");
   await subscriptionEvent(sub, "customer.subscription.deleted");
-  assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["starter", 10]);
+  assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["personal", 10]);
   const ended = (await poll()).body;
   assert.equal(ended.upgrade.state, "complete");   // the attempt stays complete,
   // while the subscription shows it ended and the team's own plan is back to its base (lookout-api #71).
-  assert.deepEqual([ended.plan, ended.subscription.plan, ended.subscription.status], ["starter", "pro", "canceled"]);
+  assert.deepEqual([ended.plan, ended.subscription.plan, ended.subscription.status], ["personal", "pro", "canceled"]);
   assert.equal((await start()).status, 201);                     // and a new checkout is allowed
 });
 
@@ -345,7 +345,7 @@ test("the webhook verifies Stripe-Signature over the raw body, with 300 seconds 
   assert.equal((await deliver("", {}, { raw, sig: signStripe(mock.webhookSecret, raw, t - 300) })).status, 200, "at the tolerance");
 });
 
-test("an event without Lookout's metadata, for an unknown team or of an unhandled type is answered 200 and changes nothing", async () => {
+test("an event without Dalmatian's metadata, for an unknown team or of an unhandled type is answered 200 and changes nothing", async () => {
   const up = (await start()).body;
   const s = sessionOf(up.upgrade_id);
   for (const [type, object] of [
@@ -420,7 +420,7 @@ test("a takeover cancels an old owner recorded unpaid, even if Stripe now report
   const old = await pay(first.upgrade_id);
   mock.stripe.setStatus(old, "unpaid");
   await subscriptionEvent(old);   // committed: the owner is unpaid, the team back at its base
-  assert.equal((await me()).plan, "starter");
+  assert.equal((await me()).plan, "personal");
   const second = (await start()).body;
   mock.stripe.setStatus(old, "active");   // revived in Stripe, its event not yet delivered
   await pay(second.upgrade_id);
@@ -442,7 +442,7 @@ test("a former owner whose takeover cancellation is still pending never takes ow
   mock.stripe.setStatus(old, "active");
   await subscriptionEvent(old);
   assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, sub2);
-  assert.equal((await me()).plan, "starter");
+  assert.equal((await me()).plan, "personal");
 });
 
 test("a recorded duplicate never takes ownership, even after the owner it duplicated ends", async () => {
@@ -463,7 +463,7 @@ test("a recorded duplicate never takes ownership, even after the owner it duplic
   await subscriptionEvent(owner, "customer.subscription.deleted");
   await subscriptionEvent(dup);
   assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, owner);
-  assert.equal((await me()).plan, "starter");
+  assert.equal((await me()).plan, "personal");
   assert.equal(mock.stripe.subscriptions.get(dup)!.status, "active");
 });
 
@@ -473,7 +473,7 @@ test("only the ADR's subscribed event types are dispatched; invoice.created gran
   const sub = await pay(up.upgrade_id, { webhook: false });
   for (const type of ["invoice.created", "invoice.finalized", "invoice.upcoming", "checkout.session.updated", "customer.subscription.trial_will_end", "customer.updated"]) {
     assert.equal((await deliver(type, { id: s.id, subscription: sub, metadata: s.metadata })).status, 200, type);
-    assert.equal((await me()).plan, "starter", type);
+    assert.equal((await me()).plan, "personal", type);
   }
   assert.equal(attempt(up.upgrade_id).state, "pending");
   await deliver("invoice.paid", { id: "in_1", subscription: sub });
@@ -616,7 +616,7 @@ test("with billing off, starting an upgrade is a 503 that stores nothing, after 
   assert.deepEqual(r.body, { error: { code: "internal", message: "billing is not configured on this deployment" } });
   assert.equal(mock.state.teams.acme.billing, undefined);
   assert.equal(mock.stripe.sessions.size, 0);
-  assert.deepEqual((await poll()).body, { upgrade: null, plan: "starter", limit: 10, subscription: null });
+  assert.deepEqual((await poll()).body, { upgrade: null, plan: "personal", limit: 10, subscription: null });
   // No Customer exists, so the portal has nothing to manage.
   const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
   assert.equal(portal.status, 422);

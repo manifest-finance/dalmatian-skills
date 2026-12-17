@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { LookoutError } from "../errors.js";
+import { DalmatianError } from "../errors.js";
 import { api, baseUrl, sameApi } from "../api.js";
-import { readPrivate, removePrivate, writePrivate } from "../config.js";
+import { isSignupTeam, readPrivate, removePrivate, writePrivate } from "../config.js";
 import { diff, digest, monitorFilePath, readFile, writeFile } from "../file.js";
 import { emit } from "../output.js";
 import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
@@ -27,12 +27,12 @@ function unconfirmedHint(details, target) {
     return [
         state,
         "\nrecover:",
-        `\n  1. run: lookout pull${target}`,
+        `\n  1. run: dalmatian pull${target}`,
         "\n     If it exits 15 (local changes), the server's monitors differ from the file: another change landed, or yours was not stored.",
-        ` Copy the file, run lookout pull --force${target} to get the current monitors and revision, then redo your edits from the copy.`,
-        `\n  2. run: lookout plan${target}`,
+        ` Copy the file, run dalmatian pull --force${target} to get the current monitors and revision, then redo your edits from the copy.`,
+        `\n  2. run: dalmatian plan${target}`,
         "\n     If it lists changes, check them and run the command on its last line (it adds --prune when the plan deletes).",
-        ` If it says nothing to apply, run lookout apply${target} anyway: an apply that changes nothing re-queues the compile.`,
+        ` If it says nothing to apply, run dalmatian apply${target} anyway: an apply that changes nothing re-queues the compile.`,
         "\nRunning the failed apply again on its own is not a reliable recovery.",
     ].join("");
 }
@@ -42,15 +42,15 @@ async function guarded(json, fn, target = "", unconfirmed = false) {
         return await fn();
     }
     catch (e) {
-        if (json || !(e instanceof LookoutError))
+        if (json || !(e instanceof DalmatianError))
             throw e;
         if (e.code === "stale_revision")
-            throw new LookoutError(e.code, `${e.message}; run: lookout pull${target}`, e.details);
+            throw new DalmatianError(e.code, `${e.message}; run: dalmatian pull${target}`, e.details);
         if (e.code === "internal" && unconfirmed)
-            throw new LookoutError(e.code, `${e.message}${unconfirmedHint(e.details, target)}`, e.details);
+            throw new DalmatianError(e.code, `${e.message}${unconfirmedHint(e.details, target)}`, e.details);
         const errs = e.details?.errors;
         if (e.code === "validation_failed" && Array.isArray(errs) && errs.length) {
-            throw new LookoutError(e.code, errs.map((x) => [x.monitor, x.field, x.message].filter((s) => s).join(": ")).join("\n"), e.details);
+            throw new DalmatianError(e.code, errs.map((x) => [x.monitor, x.field, x.message].filter((s) => s).join(": ")).join("\n"), e.details);
         }
         throw e;
     }
@@ -65,16 +65,16 @@ const unedited = (io, path, f) => readPrivate(io, stateName("synced", path))?.mo
 function needFile(path, target) {
     const f = readFile(path);
     if (!f)
-        throw new LookoutError("usage", `${path} does not exist; run: lookout pull${target}`);
+        throw new DalmatianError("usage", `${path} does not exist; run: dalmatian pull${target}`);
     // plan and apply send the revision as the base of the change; pull does not need it and rewrites it.
     if (!Number.isInteger(f.revision) || f.revision < 0)
-        throw new LookoutError("validation_failed", `${path}: revision must be the integer written by lookout pull`);
+        throw new DalmatianError("validation_failed", `${path}: revision must be the integer written by dalmatian pull`);
     return f;
 }
 /** The file at a `--team`'s path must hold that team; the file name is a selector, its `team` is the truth. */
 function assertFileTeam(path, file, team) {
     if (team && file && file.team !== team)
-        throw new LookoutError("usage", `${path} is team ${file.team}, not ${team}`);
+        throw new DalmatianError("usage", `${path} is team ${file.team}, not ${team}`);
 }
 export async function pull(io, args, json) {
     const { values } = parseArgs({ args, options: { ...TEAM_OPTS, force: { type: "boolean" } }, allowPositionals: false });
@@ -86,7 +86,7 @@ export async function pull(io, args, json) {
     const changes = local ? diff(local.monitors, remote.monitors) : [];
     // A file unchanged since the last pull or apply is only stale: refresh it. Without a record, assume local edits.
     if (changes.length && !values.force && !unedited(io, path, local)) {
-        throw new LookoutError("local_changes", `${path} differs from the server; use --force to overwrite it:\n${changes.map(line).join("\n")}`, { changes });
+        throw new DalmatianError("local_changes", `${path} differs from the server; use --force to overwrite it:\n${changes.map(line).join("\n")}`, { changes });
     }
     writeFile(path, { team: remote.team, revision: remote.revision, monitors: remote.monitors });
     recordSynced(io, path, remote.monitors);
@@ -113,10 +113,13 @@ export async function plan(io, args, json) {
     const next = () => {
         if (!r.changes.length)
             return "nothing to apply";
+        // An unclaimed team cannot upgrade. Its stored sign-up tells it apart: a claimed team keeps its a- slug.
+        if (!r.fits && isSignupTeam(io, f.team))
+            return "does not fit the team's monitor limit; to raise the limit, claim the account: dalmatian claim";
         if (!r.fits)
-            return `does not fit the team's monitor limit; to raise the limit, run: lookout upgrade${target}`;
+            return `does not fit the team's monitor limit; to raise the limit, see the plans with dalmatian plans, then run: dalmatian upgrade --plan <plan>${target}`;
         const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
-        return `ready; run: lookout apply${target}${prune}`;
+        return `ready; run: dalmatian apply${target}${prune}`;
     };
     emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
         ...r.backtest.map((b) => b.supported && b.matches !== null ? `${b.name}: would have fired ${b.matches} times in ${lookback}` : `${b.name}: backtest not available`),
@@ -131,7 +134,7 @@ export async function apply(io, args, json) {
     assertFileTeam(path, f, values.team);
     const saved = readPrivate(io, stateName("plans", path));
     if (!saved || typeof saved.plan_id !== "string" || typeof saved.api_url !== "string" || !sameApi(io, saved.api_url)) {
-        throw new LookoutError("plan_required", `no plan for this file against this API; run: lookout plan${target}`);
+        throw new DalmatianError("plan_required", `no plan for this file against this API; run: dalmatian plan${target}`);
     }
     const r = await guarded(json, () => api(io, "PUT", `${teamBase(f.team)}/monitors`, { headers: { "if-match": `"${f.revision}"` }, body: { plan_id: saved.plan_id, monitors: f.monitors, prune: values.prune === true } }), target, true);
     writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
