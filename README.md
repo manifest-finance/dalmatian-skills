@@ -251,4 +251,4 @@ The mock keeps its data in memory, so it starts empty each time. `npm run mock -
 
 [PolyForm Shield 1.0.0](LICENSE). You may use, change and share this software for any purpose except providing a product that competes with Dalmatian or with another product Manifest provides using it.
 
-Required Notice: Copyright Manifest (https://usedalmatian.com)
+Required Notice: Copyright Villcaso Corporation (https://usedalmatian.com)
