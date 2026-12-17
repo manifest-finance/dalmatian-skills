@@ -350,7 +350,7 @@ test("a plan that does not fit an unclaimed team's limit points at dalmatian cla
   await run("signup");
   const team = stored().team;
   write(ctx, stringify({ team, revision: 0, monitors: ["a", "b", "c", "d"].map((n) => M(n, { channels: [] })) }));
-  assert.equal(await run("plan"), 0, ctx.err());
+  assert.equal(await run("plan"), EXIT.quota_exceeded, ctx.err());
   assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, claim the account: dalmatian claim\n$/);
   assert.doesNotMatch(ctx.out(), /dalmatian upgrade/);
 });

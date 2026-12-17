@@ -39,11 +39,15 @@ export function priceText(price: Price | null, purchasable: boolean): string {
   return `${amount} ${currency} ${every}`;
 }
 
+/** The free plans by id. The site calls `personal` Free, so the table says both; the id is what --json and whoami print. */
+const FREE: Record<string, string> = { unclaimed: "unclaimed", personal: "free (personal)" };
+
 /** The catalogue as a table, with the command that buys a plan. */
 export function plansTable(plans: CataloguePlan[], t = ""): string {
   if (!plans.length) return "no plans";
   const rows = [["PLAN", "MONITORS", "PRICE"], ...plans.map((x) => [
-    p(x.plan), x.limit === null ? "unlimited" : String(x.limit), priceText(x.price, x.purchasable),
+    Object.hasOwn(FREE, x.plan) ? FREE[x.plan] : p(x.plan), x.limit === null ? "unlimited" : String(x.limit),
+    !x.purchasable && Object.hasOwn(FREE, x.plan) ? "free" : priceText(x.price, x.purchasable),
   ])];
   const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
   const table = rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");

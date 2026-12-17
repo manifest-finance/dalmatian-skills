@@ -179,7 +179,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt; prefer that, because shell history and command logs keep arguments. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
 | `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. Pass it to that person privately. A team holds at most 50 open invites (exit 18); the CLI cannot list or revoke them yet. A member who is not an owner gets exit 22. |
 | `pull` | Write the server's monitors to a file (`--team`, `--force`, `--file`). |
-| `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). |
+| `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). Each new or changed monitor shows its severity, contracts and alert channels, or `NO CHANNEL`. Exits 18 after printing the plan when the changes do not fit the monitor limit. |
 | `apply` | Apply the planned changes (`--team`, `--prune` allows deletions, `--file`). |
 | `status` | Show each monitor's state (`active`, `paused` or `not_running`), alerts in the last 24 hours and last alert. A `not_running` monitor is enabled but the control plane rejected it or could not compile it; status prints `<name> is not running: <reason>` under the table. Fix what the reason names; applying the same definition again does not help. The compile runs after `apply` returns, so `active` right after an apply means the server accepted the change, not that the engine runs it. |
 | `alerts` | List alerts, newest first (`--monitor <name>`, `--since <duration>`, default `24h`; durations look like `12h` or `7d`). |
@@ -216,7 +216,7 @@ A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that fil
 | 15 | `local_changes` | `pull` would overwrite local edits; use `--force` |
 | 16 | `validation_failed` | The server rejected the input |
 | 17 | `unsupported_network` | The network is not supported |
-| 18 | `quota_exceeded` | The team's monitor limit is reached, or `feedback`: the team sent its 20 bug reports, feature requests and feedback for the UTC day (never for `gap`) |
+| 18 | `quota_exceeded` | The team's monitor limit is reached (`plan` prints the plan first), or `feedback`: the team sent its 20 bug reports, feature requests and feedback for the UTC day (never for `gap`) |
 | 19 | `unavailable` | The API or identity provider could not be reached, or the API answered 503. For `upgrade`, `error.details.reason` says which: `billing_disabled` (billing is not configured on the deployment; nothing was started) or `outcome_unknown` (no clear answer; check `upgrade status`) |
 | 20 | `already_subscribed` | `upgrade`: the team already has a paid subscription; manage it with `dalmatian billing` |
 | 21 | `upgrade_in_progress` | `upgrade`: an upgrade for the team is already under way; follow it with `dalmatian upgrade status --wait` |
