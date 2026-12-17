@@ -34,7 +34,7 @@ Run the checks in order and stop at the first gate that fails. When the user has
    npm install -g github:manifest-finance/dalmatian-skills
    ```
 
-   It needs Node 20 or later and read access to the repository. Then go on to step 2, which also catches missing configuration.
+   It needs Node 20 or later. The repository is public, so no GitHub account is needed. Then go on to step 2, which also catches missing configuration.
 
 2. **Signed in, or an account without a sign-in.** Run `dalmatian whoami --json`.
    - Exit 0: go to step 3 with its result. A team whose `plan` is `unclaimed` belongs to an account opened without a sign-in; sign-in is only for claiming it, so do not sign the user in first. If the result has `unclaimed_team`, the user is signed in and an account opened without a sign-in is also waiting: say so once and offer the claim ("Claim the account", below).
