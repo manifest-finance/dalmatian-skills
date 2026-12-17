@@ -2,7 +2,8 @@
 // Stamps the package.json version into every place that must agree with it (dalmatian-skills#31):
 //  - the CLI version guard in each skills/*/SKILL.md, between the cli-version-guard markers, so each skill requires
 //    a CLI at least as new as the version it ships with;
-//  - the plugin version in .claude-plugin/plugin.json and .claude-plugin/marketplace.json.
+//  - the plugin version in .claude-plugin/plugin.json and .claude-plugin/marketplace.json, and the extension version in
+//    gemini-extension.json.
 // package.json is the only place to change the version. `npm run compile` runs this script to write the files.
 // With --check it writes nothing: it lists every file that differs from what it would write and exits 1, so
 // `npm run check:dist` reports drift, committed or only in the working tree, without discarding local edits.
@@ -43,9 +44,9 @@ for (const name of readdirSync(skillsDir)) {
   write(path, text.slice(0, start) + block + text.slice(end + END.length));
 }
 
-// A textual replacement keeps each file's own layout; there is exactly one version field per plugin entry.
-for (const file of ["plugin.json", "marketplace.json"]) {
-  const path = join(root, ".claude-plugin", file);
+// A textual replacement keeps each file's own layout; there is exactly one version field per entry.
+for (const file of [".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "gemini-extension.json"]) {
+  const path = join(root, file);
   const text = readFileSync(path, "utf8");
   if (!/"version": "[^"]*"/.test(text)) throw new Error(`${path} has no "version" field`);
   write(path, text.replace(/"version": "[^"]*"/g, `"version": "${version}"`));

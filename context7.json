@@ -1,0 +1,6 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Dalmatian",
+  "description": "Dalmatian watches smart contracts on Ethereum mainnet and posts to Discord, Slack or a webhook when something changes. A coding agent such as Claude Code or Codex reads your contracts, proposes monitors with a severity of INFO, HIGH or CRITICAL, and applies them only after you approve the plan.",
+  "excludeFolders": ["node_modules", "dist", "mock", "fixtures", "scenarios"]
+}
