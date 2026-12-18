@@ -106,7 +106,7 @@ paths:
         returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
         deleted after 30 days (delete_at). A team that has not applied a monitor 24 hours after it was opened, and is
         still unclaimed, is deleted then, which frees its place in the total cap; claim_by and delete_at do not show
-        this. Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+        this. Limited per IP address per fixed window (3 sign-ups per UTC day unless configured) and to a total cap.
       responses:
         "201":
           description: Unclaimed team created
@@ -524,7 +524,7 @@ paths:
           description: Channel created
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Channel" }
+              schema: { $ref: "#/components/schemas/ChannelCreated" }
         "401":
           description: Unauthorized
           content:
@@ -1467,7 +1467,7 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
-                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (the address's sign-ups for this window, 3 per UTC day unless configured, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
@@ -1634,6 +1634,20 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         type: { enum: [discord, slack, webhook] }
+    ChannelCreated:
+      type: object
+      required: [name, type]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1 }
+        type: { enum: [discord, slack, webhook] }
+        signing_key:
+          type: string
+          pattern: "^dwk_[A-Za-z0-9_-]{43}$"
+          description: >-
+            Only for a webhook channel, and only in this response. Every delivery carries x-dalmatian-timestamp (Unix
+            seconds) and x-dalmatian-signature, "v1=" and the hex HMAC-SHA256, keyed with this whole string, of the
+            timestamp, a full stop and the raw request body.
     ChannelCreate:
       type: object
       required: [name, type, secret]
@@ -1707,6 +1721,25 @@ components:
               prefixItems: [{ type: string }, { type: string }]
               minItems: 2
               maxItems: 2
+        - type: object
+          required: [type, holder, decimals, min]
+          additionalProperties: false
+          properties:
+            type: { const: balance_below }
+            holder: { type: string }
+            decimals: { type: integer, minimum: 0 }
+            min: { type: string, pattern: "^[0-9]+(\\.[0-9]+)?$" }
+        - type: object
+          required: [type, holder, decimals, reserve, reserve_function, reserve_decimals, ratio]
+          additionalProperties: false
+          properties:
+            type: { const: reserve_below }
+            holder: { type: string }
+            decimals: { type: integer, minimum: 0 }
+            reserve: { type: string }
+            reserve_function: { type: string, pattern: "^[A-Za-z_$][A-Za-z0-9_$]*\\(\\)$" }
+            reserve_decimals: { type: integer, minimum: 0 }
+            ratio: { type: number, exclusiveMinimum: 0 }
         - type: object
           required: [type]
           additionalProperties: false
