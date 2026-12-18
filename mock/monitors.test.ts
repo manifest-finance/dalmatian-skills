@@ -400,3 +400,21 @@ test("eoa_approval needs the Approval event alone", async () => {
   assert.deepEqual(await errs({ ...M("Approvals", { events: [APPROVAL], functions: [FN] }), check }), ["check"]);
   assert.deepEqual(await errs({ ...M("Approvals", { events: [APPROVAL] }), check: { ...check, threshold: 1 } }), ["check"]);
 });
+
+test("checks that read one event need it alone, and a window is at most 7 days", async () => {
+  const transfer = "event Transfer(address indexed from, address indexed to, uint256 value)";
+  const answer = "event AnswerUpdated(int256 indexed current, uint256 indexed roundId, uint256 updatedAt)";
+  const holder = `0x${"1".repeat(40)}`;
+  const checks: [Record<string, unknown>, string, string][] = [
+    [{ type: "rate_limit", direction: "mint", limit: "1", decimals: 6, window_seconds: 604800 }, transfer, APPROVAL],
+    [{ type: "supply_change", percent: 0.05, decimals: 6, window_seconds: 60 }, transfer, APPROVAL],
+    [{ type: "oracle_change", percent: 0.05, decimals: 8, window_seconds: 60 }, answer, transfer],
+    [{ type: "balance_below", holder, decimals: 6, min: "1.5" }, transfer, APPROVAL],
+    [{ type: "reserve_below", holder, decimals: 6, reserve: holder, reserve_function: "reserve()", reserve_decimals: 6, ratio: 0.2 }, transfer, APPROVAL],
+  ];
+  for (const [check, right, wrong] of checks) {
+    assert.deepEqual(await errs({ ...M("Checked", { events: [right] }), check }), [], String(check.type));
+    assert.deepEqual(await errs({ ...M("Checked", { events: [wrong] }), check }), ["check"], String(check.type));
+  }
+  assert.deepEqual(await errs({ ...M("Checked"), check: { type: "frequency", window_seconds: 604801, threshold: 2 } }), ["check"]);
+});
