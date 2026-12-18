@@ -4,7 +4,7 @@ import { api } from "../api.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS } from "../team.js";
 /**
- * The catalogue, or null when the API has no GET /v1/plans yet (an API that predates lookout-api#102 answers 404).
+ * The catalogue, or null when the API has no GET /v1/plans yet (an API from before that route answers 404).
  * Every other failure is thrown: the caller has not started anything yet, so it is safe to stop and report it.
  */
 export async function readPlans(io) {

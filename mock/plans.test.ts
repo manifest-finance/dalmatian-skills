@@ -1,4 +1,4 @@
-// The plan catalogue (lookout-api#102). Every response is checked against api/openapi.yaml, so these tests are the
+// The plan catalogue. Every response is checked against api/openapi.yaml, so these tests are the
 // acceptance suite the real API's GET /v1/plans must also pass.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";

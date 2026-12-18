@@ -1,6 +1,7 @@
 ---
 name: dalmatian-upgrade
 description: 'Use when a Dalmatian team is at its monitor limit and the user agrees to upgrade, when the user asks to upgrade or buy a paid Dalmatian plan or asks which plans there are and what they cost, or when they ask about or want to manage billing: cancel the subscription, change the card, see invoices or receipts, a failed payment, or which plan the team is on and when its period ends.'
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Dalmatian upgrade

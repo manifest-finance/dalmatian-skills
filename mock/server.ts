@@ -32,16 +32,16 @@ export interface MockTeam {
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
   /** Compile errors by monitor name at the current revision, as the compiler Lambda records them; an apply that changes the set clears them. */
   notRunning: Record<string, string>;
-  /** The team's billing item and upgrade attempts (lookout-api ADR-0009), created by its first upgrade or portal request. */
+  /** The team's billing item and upgrade attempts, created by its first upgrade or portal request. */
   billing?: MockBilling;
   /**
-   * Roles by member (lookout-api ADR-0012). A person with no entry is an owner, as members added before team
+   * Roles by member. A person with no entry is an owner, as members added before team
    * management are read in the API; a team token is always a member.
    */
   roles?: Record<string, { role: Role; label: string | null; added_at: string }>;
   /** The person who created the team through POST /v1/teams; counts toward their cap. */
   createdBy?: string;
-  /** Submissions from POST /feedback (lookout-api ADR-0014), oldest first; created by the first one. */
+  /** Submissions from POST /feedback, oldest first; created by the first one. */
   feedback?: MockFeedback[];
   /** Set on an unclaimed team (epoch ms): claimBy is the deadline the API reports (the mock does not stop monitors at it), the team is gone at deleteAt. */
   claimBy?: number;
@@ -54,7 +54,7 @@ export interface MockState { users: Record<string, { id: string; email: string }
 
 /** `now` is the clock team-token expiry is read from (default Date.now), so tests can move it. */
 /** `maxUnclaimed` is the cap on unclaimed teams that POST /v1/signup honours (default 100; 0 closes sign-up). */
-/** `billing` false starts the mock as lookout-api runs with no Stripe configuration (staging until lookout-api #64). */
+/** `billing` false starts the mock as the API runs with no Stripe configuration. */
 export interface MockOptions { port?: number; autoApprove?: boolean; now?: () => number; billing?: boolean; maxUnclaimed?: number }
 export interface UsageSeen { method: string; template: string; client?: string; command?: string; skill?: string }
 
@@ -66,7 +66,7 @@ export interface MockHandle {
   expireDevice(userCode: string): void;
   slowDownNext(): void;
   seen: Set<string>;
-  /** The usage-attribution headers (lookout-api ADR-0013) of each API route call, in order; absent headers are omitted. */
+  /** The usage-attribution headers of each API route call, in order; absent headers are omitted. */
   usage: UsageSeen[];
   /** The in-memory Stripe the upgrade routes use; tests pay or expire its Checkout Sessions. */
   stripe: FakeStripe;
@@ -79,9 +79,9 @@ export interface MockHandle {
 }
 
 const CHANNEL_TYPES = ["discord", "slack", "webhook"];
-/** lookout-api src/domain/unclaimed.ts UNCLAIMED_NO_FUNCTIONS, word for word. */
+/** The API's message, word for word. */
 const UNCLAIMED_NO_FUNCTIONS = "an unclaimed account cannot watch function calls; claim the account first: dalmatian claim";
-/** lookout-api src/domain/unclaimed.ts UNCLAIMED_CHANNEL_TYPES, word for word. */
+/** The API's message, word for word. */
 const UNCLAIMED_CHANNEL_TYPES = "an unclaimed account can add only Discord and Slack channels; claim the account first: dalmatian claim";
 /** The OAuth client id the mock's device and token endpoints accept, and its discovery document names. */
 export const CLIENT_ID = "dalmatian-cli";
@@ -164,7 +164,7 @@ function seedState(): MockState {
   };
 }
 
-/** The API's raw request-body limit: 1 MiB (lookout-api src/app.ts MAX_BODY_BYTES). */
+/** The API's raw request-body limit: 1 MiB. */
 export const MAX_BODY_BYTES = 1024 * 1024;
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
@@ -187,7 +187,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   const refreshTokens = new Map<string, string>();
   const teamTokens = new Map<string, MockToken>();
   const invites = new Map<string, MockInvite>();
-  /** Deleted teams' slugs, which are never reused (lookout-api keeps a tombstone). */
+  /** Deleted teams' slugs, which are never reused (the API keeps a tombstone). */
   const deletedSlugs = new Set<string>();
   type Device = { userCode: string; status: "pending" | "approved" | "denied" | "expired" | "used" };
   const devices = new Map<string, Device>();
@@ -280,7 +280,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 204 };
   });
 
-  // Team management (lookout-api ADR-0012): owners and members, one-time invite codes, delete only when empty.
+  // Team management: owners and members, one-time invite codes, delete only when empty.
   const roleOf = (t: MockTeam, who: string): Role => who.startsWith("token:") ? "member" : t.roles?.[who]?.role ?? "owner";
   const summary = (t: MockTeam, who: string) => ({
     slug: t.slug, name: t.name, plan: t.plan, monitors: { current: t.monitors.length, limit: t.limit }, role: roleOf(t, who),
@@ -628,13 +628,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 200, body: { alerts } };
   });
 
-  // Feedback, bug reports and feature requests (lookout-api ADR-0014). Any member, team tokens included.
+  // Feedback, bug reports and feature requests. Any member, team tokens included.
   route("POST", "/v1/teams/{team}/feedback", true, (c) => {
     const t = teamParam(c);
     return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now(), t.plan === "unclaimed");
   });
 
-  // Paid-plan upgrades (lookout-api ADR-0009).
+  // Paid-plan upgrades.
   const stripe = new FakeStripe();
   const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
   let billingOn = opts.billing ?? true;
@@ -742,7 +742,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           }
           let body: any;
           if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT" || r.method === "PATCH")) {
-            // lookout-api createApp refuses an oversized body before parsing it (MAX_BODY_BYTES there).
+            // The API refuses an oversized body before parsing it.
             if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }

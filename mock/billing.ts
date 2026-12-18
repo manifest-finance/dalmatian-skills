@@ -1,8 +1,8 @@
-// Paid-plan upgrades as lookout-api ADR-0009 specifies them, against an in-memory stand-in for Stripe. The rules
-// mirror lookout-api's merged billing store (src/domain/billing.ts decideSync, src/store reserve and pending
-// actions), so the contract tests here are the acceptance suite for the real API. Left out, because only real
-// Stripe and DynamoDB need them: idempotency-key pruning, conditional-write retries and fences, and the refund half
-// of a duplicate's cleanup (the mock records the duplicate and cancels it; it does not refund).
+// Paid-plan upgrades as the API implements them, against an in-memory stand-in for Stripe. The rules
+// mirror the API's billing store (the sync decision, reserve and pending actions), so the contract tests here are the
+// acceptance suite for the real API. Left out, because only real Stripe and DynamoDB need them: idempotency-key
+// pruning, conditional-write retries and fences, and the refund half of a duplicate's cleanup (the mock records
+// the duplicate and cancels it; it does not refund).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ApiError } from "./errors.js";
 
@@ -10,11 +10,11 @@ export type UpgradeState = "reserving" | "pending" | "processing" | "complete" |
 const NON_TERMINAL: UpgradeState[] = ["reserving", "pending", "processing"];
 const isTerminal = (s: UpgradeState) => !NON_TERMINAL.includes(s);
 
-/** The paid plans, as in lookout-api's src/domain/plans.ts. The limits are placeholders until pricing is decided. */
+/** The paid plans, as in the API. The limits are placeholders until pricing is decided. */
 export const CATALOGUE: Record<string, { limit: number | null; lookup_key: string }> = {
   pro: { limit: 100, lookup_key: "lookout_pro_monthly" },
 };
-/** Every plan GET /v1/plans lists, in lookout-api's PLANS order: `personal` (nobody buys it) and then the paid plans. */
+/** Every plan GET /v1/plans lists, in the API's order: `personal` (nobody buys it) and then the paid plans. */
 export const PLAN_ORDER = ["personal", ...Object.keys(CATALOGUE)];
 export const PERSONAL_LIMIT = 10;
 
@@ -41,13 +41,13 @@ export interface MockAttempt {
   id: string; state: UpgradeState; plan: string; session_id: string | null; url: string | null;
   expires_at: string | null; subscription_id: string | null; reserved_at: number; created_by: string;
 }
-/** A takeover's follow-up, kept until it is carried out (lookout-api PendingAction). */
+/** A takeover's follow-up, kept until it is carried out. */
 export type PendingAction =
   | { kind: "expire_session"; attempt_id: string; session_id: string | null }
   | { kind: "cancel_subscription"; subscription_id: string };
 export interface MockBilling {
   customer_id: string; owner_subscription_id: string | null; owner_status: string | null;
-  /** The owner's catalogue plan and the end of its paid period (epoch ms), as of the last sync (lookout-api #71). */
+  /** The owner's catalogue plan and the end of its paid period (epoch ms), as of the last sync. */
   owner_plan: string | null; current_period_end: number | null;
   /** The team's plan and limit before the owner took over, recorded at takeover; null until then. */
   base_plan: string | null; base_limit: number | null; current_attempt_id: string | null;
@@ -79,13 +79,13 @@ export class FakeStripe {
   /** Subscriptions whose cancellation Stripe refuses, so a cleanup or takeover cancellation stays unfinished. */
   refuseCancel = new Set<string>();
   /**
-   * Billing Portal configurations marked lookout_portal=api (lookout-api #65). The route opens a portal only when
+   * Billing Portal configurations marked lookout_portal=api. The route opens a portal only when
    * exactly one exists; with none or several it answers 500 and never falls back to the account's default.
    */
   portalConfigurations = 1;
   /**
    * Active prices by lookup_key. The amounts are sandbox placeholders, as on staging: pricing is a production-only
-   * decision (lookout-api ADR-0009). Delete one to model a plan with no active price.
+   * decision. Delete one to model a plan with no active price.
    */
   prices = new Map<string, FakePrice>([["lookout_pro_monthly", { unit_amount: 2900, currency: "usd", recurring: { interval: "month", interval_count: 1 } }]]);
   /** True makes every price lookup fail, as a Stripe outage would. */
@@ -102,7 +102,7 @@ export class FakeStripe {
   createSession(key: string, params: Omit<FakeSession, "id" | "status" | "payment_status" | "subscription">): FakeSession {
     const failure = this.createFailures.shift();
     if (failure === "fail") throw new Error("stripe: create failed");
-    // lookout-api creates the session in mode=subscription with the plan's price as the only line item, and Stripe
+    // The API creates the session in mode=subscription with the plan's price as the only line item, and Stripe
     // refuses that mode without a recurring price (an invalid_request_error, which is not retried). No session exists.
     const price = Object.hasOwn(CATALOGUE, params.plan) ? this.prices.get(CATALOGUE[params.plan].lookup_key) : undefined;
     if (price && !price.recurring) throw new Error("stripe: mode subscription needs at least one recurring price");
@@ -176,7 +176,7 @@ function verifySignature(secret: string, header: string | undefined, payload: Bu
 }
 
 const live = (status: string | null | undefined) => status === "active" || status === "trialing" || status === "past_due";
-/** The owner subscription's billing state, or null when no subscription ever owned the team (lookout-api #71). */
+/** The owner subscription's billing state, or null when no subscription ever owned the team. */
 const subscriptionView = (b: MockBilling | undefined) => b?.owner_subscription_id && b.owner_status ? {
   plan: b.owner_plan, status: b.owner_status,
   current_period_end: b.current_period_end === null ? null : new Date(b.current_period_end).toISOString(),
@@ -192,12 +192,11 @@ const sameAction = (a: PendingAction, b: PendingAction) => a.kind === b.kind && 
   : a.attempt_id === (b as typeof a).attempt_id && a.session_id === (b as typeof a).session_id);
 
 /**
- * The message lookout-api answers POST /upgrade with, as a 503 internal, on a deployment with no Stripe configuration.
- * Billing stays off in every environment until the duplicate-cleanup sweeper (lookout-api #64) is deployed.
+ * The message the API answers POST /upgrade with, as a 503 internal, on a deployment with no Stripe configuration.
  */
 export const BILLING_OFF_MESSAGE = "billing is not configured on this deployment";
 
-/** `enabled` false is lookout-api with no Stripe configuration: no route reaches Stripe. */
+/** `enabled` false is the API with no Stripe configuration: no route reaches Stripe. */
 export function createBilling(o: {
   stripe: FakeStripe; secret: string; now: () => number; findTeam: (slug: string) => BillingTeam | undefined; enabled?: () => boolean;
 }) {
@@ -211,7 +210,7 @@ export function createBilling(o: {
     ? stripe.sessions.get(a.session_id)
     : stripe.listSessions(b.customer_id, a.reserved_at - 60_000).find((s) => s.metadata.attempt_id === a.id);
 
-  /** The team's billing item and its Customer, created by the first upgrade (ADR-0009, "Customer"). */
+  /** The team's billing item and its Customer, created by the first upgrade. */
   function ensureBilling(t: BillingTeam): MockBilling {
     t.billing ??= {
       customer_id: "cus_" + randomBytes(8).toString("hex"), owner_subscription_id: null, owner_status: null,
@@ -221,7 +220,7 @@ export function createBilling(o: {
     return t.billing;
   }
 
-  /** The ownership rule, as decideSync in lookout-api: one sync of S, deciding from S's current state in Stripe. */
+  /** The ownership rule, as in the API: one sync of S, deciding from S's current state in Stripe. */
   function sync(subscriptionId: string): void {
     const s = stripe.subscriptions.get(subscriptionId);
     const t = s ? o.findTeam(s.metadata.team) : undefined;
@@ -355,7 +354,7 @@ export function createBilling(o: {
     // Steps 2 to 6; a reservation that fails goes back to step 2 once, then answers upgrade_in_progress.
     for (let round = 0; round < 2 && !reserved; round++) {
       if (b.owner_subscription_id !== null && live(b.owner_status)) {
-        // lookout-api's wording (src/billing/upgrade.ts alreadySubscribed); the CLI prints its own.
+        // The API's wording; the CLI prints its own.
         throw new ApiError("already_subscribed", "the team already has a live subscription; change or cancel it through POST /billing-portal");
       }
       for (let pass = 0; pass < 2; pass++) {
@@ -373,7 +372,7 @@ export function createBilling(o: {
         if (!stale(c)) throw inProgress(c, 2);
         recover(b, c);   // then decide again from its new state, once only
       }
-      // lookout-api looks the price up by lookup_key just before reserving; without an active price the plan cannot
+      // The API looks the price up by lookup_key just before reserving; without an active price the plan cannot
       // be bought yet, and nothing is reserved (src/billing/upgrade.ts). GET /v1/plans shows that plan's price as null.
       let price: FakePrice | null;
       try { price = stripe.priceFor(CATALOGUE[plan].lookup_key); } catch {
@@ -417,9 +416,9 @@ export function createBilling(o: {
   }
 
   function portal(t: BillingTeam): { status: number; body: unknown } {
-    // The Customer is created by the first upgrade (ADR-0009, "Customer"); before that there is nothing to manage.
+    // The Customer is created by the first upgrade; before that there is nothing to manage.
     if (!t.billing) throw new ApiError("validation_failed", "the team has no billing account yet; start an upgrade first");
-    // An unconfigured deployment, or anything but exactly one marked portal configuration, is lookout-api's
+    // An unconfigured deployment, or anything but exactly one marked portal configuration, is the API's
     // unhandled-error answer: 500 internal "internal error". No portal session is created.
     if (!enabled() || stripe.portalConfigurations !== 1) throw new ApiError("internal", "internal error");
     return { status: 200, body: { url: `https://billing.stripe.com/p/session/test_${randomBytes(12).toString("hex")}` } };

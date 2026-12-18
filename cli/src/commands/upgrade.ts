@@ -8,7 +8,7 @@ import { TEAM_OPTS, teamPath } from "../team.js";
 import { teamTarget } from "./sync.js";
 import { plansTable, readPlans } from "./plans.js";
 
-// Paid-plan upgrades (lookout-api ADR-0009, "Skill flow"). The person pays on a Stripe-hosted page; the CLI only
+// Paid-plan upgrades. The person pays on a Stripe-hosted page; the CLI only
 // prints the link and follows the attempt, so no card data reaches Dalmatian, the CLI or an agent.
 //
 // Exit status: `upgrade status` (with or without --wait) exits 0 whenever it read the attempt, whatever its state,
@@ -18,13 +18,13 @@ import { plansTable, readPlans } from "./plans.js";
 
 type State = "reserving" | "pending" | "processing" | "complete" | "failed" | "expired" | "abandoned" | "duplicate";
 interface Upgrade { upgrade_id: string; plan: string; url: string | null; expires_at: string | null; state: State }
-/** The subscription that owns, or last owned, the team's paid plan (lookout-api #71). */
+/** The subscription that owns, or last owned, the team's paid plan. */
 interface Subscription { plan: string | null; status: string; current_period_end: string | null }
-/** `subscription` is absent from an API that predates lookout-api #71; the CLI then says nothing about it. */
+/** `subscription` is absent from an older API; the CLI then says nothing about it. */
 interface UpgradeStatus { upgrade: Upgrade | null; plan: string; limit: number | null; subscription?: Subscription | null }
 
 const TERMINAL: State[] = ["complete", "failed", "expired", "abandoned", "duplicate"];
-/** Follow the attempt every 5 seconds for at most 15 minutes of wall-clock time, as ADR-0009 specifies. */
+/** Follow the attempt every 5 seconds for at most 15 minutes of wall-clock time. */
 export const POLL_MS = 5000;
 export const WAIT_MS = 15 * 60_000;
 /** Status reads that fail this way are tried again on the polling cadence until the deadline. */
@@ -32,17 +32,17 @@ const TRANSIENT = ["unavailable", "internal"];
 /** upgrade_in_progress for a reservation still being made answers Retry-After: 2; ask again this many times. */
 const RESERVING_RETRIES = 3;
 const RESERVING_WAIT_MS = 2000;
-/** lookout-api's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
+/** The API's message when the deployment has no Stripe configuration: an explicit refusal that stores nothing. */
 export const BILLING_OFF = "billing is not configured on this deployment";
 
 const USAGE = "usage: dalmatian upgrade --plan <plan> [--start] | upgrade status [--wait]";
 const BILLING_USAGE = "usage: dalmatian billing | billing status";
-/** Statuses under which a subscription holds the paid plan, as lookout-api's LIVE_STATUSES. */
+/** Statuses under which a subscription holds the paid plan, as the API counts them. */
 const LIVE = ["active", "trialing", "past_due"];
 const ended = (sub: Subscription | null | undefined) => !!sub && !LIVE.includes(sub.status);
 
 const at = (iso: string | null) => iso === null ? "an unknown time" : utc(iso);
-/** lookout-api refuses any upgrade of an unclaimed team, so no plan is worth naming to it. */
+/** The API refuses any upgrade of an unclaimed team, so no plan is worth naming to it. */
 const CLAIM_FIRST = "an unclaimed account cannot upgrade; claim it first with: dalmatian claim";
 const limitText = (limit: number | null) => limit === null ? "unlimited monitors" : `${p(String(limit))} monitors`;
 /**
@@ -58,7 +58,7 @@ interface Followed { s: UpgradeStatus; timedOut: boolean; readError?: string }
 const followedJson = (team: string, f: Followed) => ({ ...statusJson(team, f.s), timed_out: f.timedOut,
   ...(f.readError !== undefined && { read_error: f.readError }) });
 
-/** The link, in the words ADR-0009 gives for it, naming the team so a person can check it is the right one. */
+/** The link, naming the team so a person can check it is the right one. */
 const linkText = (team: string, u: Upgrade) => [
   `Open this link on any device to approve the upgrade of team ${p(team)} to ${p(u.plan)}:`,
   `  ${p(u.url ?? "")}`,
@@ -96,7 +96,7 @@ function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">)
 }
 
 /**
- * The subscription's billing state and where to manage it (lookout-api #71), or null when no subscription ever owned
+ * The subscription's billing state and where to manage it, or null when no subscription ever owned
  * the team. The portal is named here so that an agent reading the status finds cancel, card and invoices.
  */
 function subscriptionText(sub: Subscription | null | undefined, t: string): string | null {
@@ -203,7 +203,7 @@ async function target(io: Io, values: { team?: string; file?: string }): Promise
 
 /**
  * `dalmatian upgrade` with no --plan: print the plans and exit 2 (usage) without starting anything, so a checkout is
- * always an explicit choice (lookout-api#102). With --json the plans are in error.details.plans.
+ * always an explicit choice. With --json the plans are in error.details.plans.
  */
 async function choose(io: Io, values: { team?: string; file?: string }, json: boolean): Promise<never> {
   // The stored sign-up's token reaches its unclaimed team only, which no plan can be bought for.

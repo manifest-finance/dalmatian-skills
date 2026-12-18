@@ -1,6 +1,7 @@
 ---
 name: dalmatian-get-started
 description: 'Use when someone is new to Dalmatian or asks to get started: "set up Dalmatian for me", "get me started with Dalmatian", "how do I start monitoring", when a dalmatian command says "you are in no team yet", or when someone asks to claim or keep an account opened without a sign-in ("claim my Dalmatian account"). Walks sign-in (or an account opened without one), team, alert channel, first monitor and first alert, one gate at a time, and claims the account on request.'
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Get started with Dalmatian

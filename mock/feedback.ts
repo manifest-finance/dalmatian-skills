@@ -1,7 +1,7 @@
-// POST /v1/teams/{team}/feedback (lookout-api ADR-0014): body checks, the credential scan and the daily limit,
-// as lookout-api applies them (src/domain/feedback.ts there holds the same list of credential shapes). A gap
+// POST /v1/teams/{team}/feedback: body checks, the credential scan and the daily limit,
+// as the API applies them (it holds the same list of credential shapes). A gap
 // (something a person asked for that Dalmatian cannot do, recorded by their agent) is never refused for volume and
-// does not count toward the daily limit, except an unclaimed team's (lookout-api ADR-0017).
+// does not count toward the daily limit, except an unclaimed team's.
 import { randomBytes } from "node:crypto";
 import { ApiError } from "./errors.js";
 

@@ -1,4 +1,4 @@
-// Paid-plan upgrades (lookout-api ADR-0009). Every response is checked against api/openapi.yaml, so these tests are
+// Paid-plan upgrades. Every response is checked against api/openapi.yaml, so these tests are
 // the acceptance suite the real API's upgrade, billing-portal and webhook routes must also pass.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -67,7 +67,7 @@ test("the contract describes the upgrade attempt, its states and both new error 
   assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10, subscription: null });
   assertMatchesContract("GET", UPGRADE, 200, { upgrade: null, plan: "enterprise", limit: null, subscription: null });
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { plan: "personal", limit: 10, subscription: null }));
-  // lookout-api #71: the owner subscription's billing state, required, null when none ever owned the team.
+  // The owner subscription's billing state, required, null when none ever owned the team.
   const subscription = { plan: "pro", status: "active", current_period_end: "2027-01-07T18:00:00Z" };
   for (const status of ["incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused"]) {
     assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, status } });
@@ -266,14 +266,14 @@ test("the owner keeps the paid plan while past_due, and returns the team to its 
   mock.stripe.setStatus(sub, "past_due");
   await deliver("invoice.payment_failed", { id: "in_1", subscription: sub });
   assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["pro", 100]);
-  assert.equal((await poll()).body.subscription.status, "past_due");   // lookout-api #71: the failed renewal shows
+  assert.equal((await poll()).body.subscription.status, "past_due");   // the failed renewal shows
   assert.equal((await start()).body.error.code, "already_subscribed");
   mock.stripe.setStatus(sub, "canceled");
   await subscriptionEvent(sub, "customer.subscription.deleted");
   assert.deepEqual([(await me()).plan, (await me()).monitors.limit], ["personal", 10]);
   const ended = (await poll()).body;
   assert.equal(ended.upgrade.state, "complete");   // the attempt stays complete,
-  // while the subscription shows it ended and the team's own plan is back to its base (lookout-api #71).
+  // while the subscription shows it ended and the team's own plan is back to its base.
   assert.deepEqual([ended.plan, ended.subscription.plan, ended.subscription.status], ["personal", "pro", "canceled"]);
   assert.equal((await start()).status, 201);                     // and a new checkout is allowed
 });
@@ -304,7 +304,7 @@ test("a second paid link while the team is subscribed is a duplicate: canceled, 
   assert.equal(mock.stripe.subscriptions.get(dup)!.status, "canceled");
   assert.deepEqual(mock.state.teams.acme.billing!.duplicates, [dup]);
   assert.equal((await me()).plan, "pro");
-  // The subscription shown is the owner, never the duplicate (lookout-api #71).
+  // The subscription shown is the owner, never the duplicate.
   assert.equal(mock.state.teams.acme.billing!.owner_subscription_id, attempt(second.upgrade_id).subscription_id);
   assert.deepEqual((await poll()).body.subscription.status, "active");
 });
@@ -373,7 +373,7 @@ test("the billing portal gives an owner a portal URL, and refuses a member, a te
   assert.equal(refused.body.error.code, "validation_failed");
   assert.equal((await call("POST", "/v1/teams/globex/billing-portal", PORTAL)).status, 404);
   assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL, { token: null })).status, 401);
-  // A member who is not an owner may start an upgrade (ADR-0009) but not open the portal (ADR-0012).
+  // A member who is not an owner may start an upgrade but not open the portal.
   const inv = (await call("POST", "/v1/teams/acme/invites", "/v1/teams/{team}/invites", { body: {} })).body;
   await call("POST", "/v1/invites/accept", "/v1/invites/accept", { body: { code: inv.code }, token: "new-token" });
   const member = await call("POST", "/v1/teams/acme/billing-portal", PORTAL, { token: "new-token" });
@@ -606,7 +606,7 @@ test("the contract rejects a malformed checkout URL or an impossible expiry, and
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade: { ...upgrade, state: "complete", url: "x" }, plan: "pro", limit: 100, subscription: null }));
 });
 
-// --- Billing off: lookout-api with no Stripe configuration (staging until lookout-api #64 deploys) -----------------
+// --- Billing off: the API with no Stripe configuration -----------------
 
 test("with billing off, starting an upgrade is a 503 that stores nothing, after the body is validated", async () => {
   mock.setBilling(false);
@@ -628,7 +628,7 @@ test("with billing turned off after an upgrade began, a link past its expiry is 
   mock.setBilling(false);
   now += 61 * 60_000;
   assert.equal((await poll()).body.upgrade.state, "pending");
-  // Through the contract helper: the 500 is documented, and its whole body is lookout-api's unhandled-error answer.
+  // Through the contract helper: the 500 is documented, and its whole body is the API's unhandled-error answer.
   const portal = await call("POST", "/v1/teams/acme/billing-portal", PORTAL);
   assert.deepEqual({ status: portal.status, body: portal.body }, { status: 500, body: { error: { code: "internal", message: "internal error" } } });
   mock.setBilling(true);
@@ -642,7 +642,7 @@ test("the contract documents the billing-off 503 and the portal's 500 with their
   assert.throws(() => assertMatchesContract("POST", PORTAL, 500, { url: "https://billing.stripe.com/p/session/x" }));
 });
 
-test("the portal opens only under exactly one marked configuration (lookout-api #65); otherwise 500 and no session", async () => {
+test("the portal opens only under exactly one marked configuration; otherwise 500 and no session", async () => {
   await start();
   for (const n of [0, 2]) {
     mock.stripe.portalConfigurations = n;
@@ -653,7 +653,7 @@ test("the portal opens only under exactly one marked configuration (lookout-api 
   assert.equal((await call("POST", "/v1/teams/acme/billing-portal", PORTAL)).status, 200);
 });
 
-test("already_subscribed carries lookout-api's message", async () => {
+test("already_subscribed carries the API's message", async () => {
   const first = (await start()).body;
   await pay(first.upgrade_id);
   const r = await start();

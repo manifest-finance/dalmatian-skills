@@ -24,7 +24,7 @@ test("dalmatian-upgrade separates billing being off from an unknown outcome, and
   assert.match(s, /`processing` means Stripe has not yet confirmed the upgrade, not that it was paid/);
 });
 
-test("dalmatian-upgrade presents the plans and gets a yes to one before any checkout (lookout-api#102)", () => {
+test("dalmatian-upgrade presents the plans and gets a yes to one before any checkout", () => {
   const s = skill("dalmatian-upgrade");
   assert.match(s, /Run `dalmatian plans --json`\. Show the user every plan whose `purchasable` is `true`/);
   assert.match(s, /a `null` price means this deployment cannot price the plan yet: say "price not available", never guess one/);
@@ -39,7 +39,7 @@ test("dalmatian-upgrade never shows a pending link past its deadline", () => {
   assert.match(skill("dalmatian-upgrade"), /If `link_expired` is `true`[^\n]*never show that link/);
 });
 
-test("dalmatian-upgrade answers billing questions without starting an upgrade, and never promises renewal (lookout-api #71)", () => {
+test("dalmatian-upgrade answers billing questions without starting an upgrade, and never promises renewal", () => {
   const s = skill("dalmatian-upgrade");
   assert.match(s, /^description: '[^\n]*manage billing: cancel the subscription, change the card, see invoices or receipts, a failed payment/m);
   assert.match(s, /\*\*Billing questions, not an upgrade\.\*\*[^\n]*do not start an upgrade[^\n]*`dalmatian billing status --json`/);
@@ -101,7 +101,7 @@ test("dalmatian-feedback records a feature gap without asking, once, and tells t
 
 test("dalmatian-get-started routes every gate to a next step and never acts unasked", () => {
   const s = skill("dalmatian-get-started");
-  // Val's onboarding: signed in, then `teams: []` with no guidance.
+  // A new user's onboarding: signed in, then `teams: []` with no guidance.
   assert.match(s, /\*\*No team\*\* \(`teams` is `\[\]`\)/);
   assert.match(s, /```sh\n {7}dalmatian team join\n {7}```/);
   assert.match(s, /do not run `dalmatian team join` yourself with the code as an argument/);
@@ -131,7 +131,7 @@ test("the other skills hand a person in no team to dalmatian-get-started", () =>
   assert.match(skill("dalmatian-upgrade"), /with none, hand over to the `dalmatian-get-started` skill/);
 });
 
-test("every skill attributes its commands with DALMATIAN_SKILL set to its own name (lookout-api ADR-0013)", () => {
+test("every skill attributes its commands with DALMATIAN_SKILL set to its own name", () => {
   for (const name of ["dalmatian-feedback", "dalmatian-get-started", "dalmatian-setup", "dalmatian-monitor", "dalmatian-tune", "dalmatian-upgrade"]) {
     assert.match(skill(name), new RegExp(`Put \`DALMATIAN_SKILL=${name}\` in front of every \`dalmatian\` command`), name);
   }

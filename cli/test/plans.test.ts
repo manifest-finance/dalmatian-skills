@@ -1,4 +1,4 @@
-// Plan discovery and an explicit choice before checkout (lookout-api#102).
+// Plan discovery and an explicit choice before checkout.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EXIT } from "../src/errors.js";
