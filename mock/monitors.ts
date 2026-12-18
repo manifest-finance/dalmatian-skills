@@ -44,10 +44,14 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const FRAGMENT = { events: /^event \w+\(.*\)$/, functions: /^function \w+\(.*\)$/ };
 // The filter script reads `spender` and the amount from this one event.
 const APPROVAL = /^event Approval\(.*\bspender, uint256 (value|amount)\)$/;
+// balance_below and reserve_below read this one event by position.
+const TRANSFER = /^event Transfer\(address indexed \w+, address indexed \w+, uint256 \w+\)$/;
 const SEVERITIES = ["INFO", "HIGH", "CRITICAL"];
 const int = (min: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= min;
 const num = (v: unknown) => typeof v === "number" && v > 0;
 const pair = (t: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.length === 2 && v.every(t);
+const address = (v: unknown) => typeof v === "string" && ADDRESS.test(v);
+const amount = (v: unknown) => typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v);
 const CHECKS: Record<string, Record<string, (v: unknown) => boolean>> = {
   frequency: { window_seconds: int(1), threshold: int(1) },
   rate_limit: {
@@ -60,6 +64,12 @@ const CHECKS: Record<string, Record<string, (v: unknown) => boolean>> = {
     pool: (v) => typeof v === "string", token0_decimals: int(0), token1_decimals: int(0),
     warn_band: pair((x) => typeof x === "number"), critical_band: pair((x) => typeof x === "number"),
     feeds: pair((x) => typeof x === "string"),
+  },
+  balance_below: { holder: address, decimals: int(0), min: amount },
+  reserve_below: {
+    holder: address, decimals: int(0), reserve: address,
+    reserve_function: (v) => typeof v === "string" && /^[A-Za-z_$][A-Za-z0-9_$]*\(\)$/.test(v),
+    reserve_decimals: int(0), ratio: num,
   },
   eoa_approval: {},
 };
@@ -143,7 +153,11 @@ export function validate(list: any[], channels: string[], networks: string[]): {
     }
     if (m.check !== undefined) {
       const e = checkError(m.check); if (e) err("check", e);
-      else if (m.check.type === "eoa_approval" && !(Array.isArray(m.events) && m.events.length === 1 && APPROVAL.test(m.events[0]) && m.functions === undefined)) {
+      else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && !(Array.isArray(m.events) && m.events.length === 1 && TRANSFER.test(m.events[0]) && m.functions === undefined)) {
+        err("check", `${m.check.type} needs exactly the event "event Transfer(address indexed from, address indexed to, uint256 value)" and no functions`);
+      } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && m.addresses !== undefined) {
+        err("check", `${m.check.type} watches one token: set address, not addresses`);
+      } else if (m.check.type === "eoa_approval" && !(Array.isArray(m.events) && m.events.length === 1 && APPROVAL.test(m.events[0]) && m.functions === undefined)) {
         err("check", 'eoa_approval needs exactly the event "event Approval(address indexed owner, address indexed spender, uint256 value)" and no functions');
       }
     }

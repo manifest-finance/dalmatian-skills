@@ -15,6 +15,9 @@ export type Check =
   | { type: "oracle_change"; percent: number; window_seconds: number; decimals: number }
   | { type: "depeg"; pool: string; token0_decimals: number; token1_decimals: number;
       warn_band: [number, number]; critical_band: [number, number]; feeds: [string, string] }
+  | { type: "balance_below"; holder: string; decimals: number; min: string }
+  | { type: "reserve_below"; holder: string; decimals: number; reserve: string; reserve_function: string;
+      reserve_decimals: number; ratio: number }
   | { type: "eoa_approval" };
 export interface Monitor {
   name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
@@ -133,6 +136,19 @@ const SCHEMA = {
       warn_band: "[low, high], price of token0 in token1",
       critical_band: "[low, high], price of token0 in token1",
       feeds: "[feed0, feed1], oracle feed addresses",
+    },
+    balance_below: {
+      holder: "address whose balance of the watched token is read, such as a treasury or vault",
+      decimals: "integer, token decimals",
+      min: "decimal string, whole token units; alerts when the balance falls below it",
+    },
+    reserve_below: {
+      holder: "address whose balance of the watched token is read, such as a vault",
+      decimals: "integer, token decimals",
+      reserve: "address of the contract that states what the holder must cover",
+      reserve_function: 'view function on it with no arguments that returns one uint256, such as "redemptionReserve()"',
+      reserve_decimals: "integer, decimals of the number it returns",
+      ratio: "fraction of that number the balance must cover; 1 is all of it, 0.2 is 20 percent",
     },
     eoa_approval: {},
   },
@@ -520,7 +536,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     if (typeof secret !== "string" || !secret) throw new ApiError("validation_failed", "secret is required");
     if (t.channels.some((ch) => ch.name === name)) throw new ApiError("validation_failed", `channel ${name} already exists`);
     t.channels.push({ name, type, secret });
-    return { status: 201, body: { name, type } };
+    return { status: 201, body: { name, type, ...(type === "webhook" ? { signing_key: `dwk_${randomBytes(32).toString("base64url")}` } : {}) } };
   });
   route("DELETE", "/v1/teams/{team}/channels/{name}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));

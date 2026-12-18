@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { DalmatianError } from "../errors.js";
 import { api } from "../api.js";
-import { emit } from "../output.js";
+import { emit, printable } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 export async function channel(io, args, json) {
     const [sub, ...rest] = args;
@@ -21,7 +21,8 @@ export async function channel(io, args, json) {
         if (!secret)
             throw new DalmatianError("usage", "the secret is empty");
         const r = await api(io, "POST", `${base}/channels`, { body: { name, type: values.type, secret } });
-        emit(io, json, r, `added channel ${r.name} (${r.type})`);
+        emit(io, json, r, `added channel ${r.name} (${r.type})${r.signing_key
+            ? `\nsigning key, shown only once: ${printable(r.signing_key)}\nKeep it with your receiver to check that a request came from Dalmatian. Do not paste it in a chat.` : ""}`);
     }
     else if (sub === "remove") {
         const { values, positionals } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: true });
