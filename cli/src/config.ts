@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { sameService } from "./hosted.js";
 import type { Io } from "./main.js";
 
 export interface Credentials {
@@ -68,9 +69,13 @@ export function readSignedOut(io: Io): SignedOut | null {
   return m as SignedOut;
 }
 export const writeSignedOut = (io: Io, m: SignedOut): void => writePrivate(io, "signed-out.json", JSON.stringify(m));
-/** Removes the marker for this API only: signing in elsewhere says nothing about the account here. */
+/**
+ * Removes the marker for this API only: signing in elsewhere says nothing about the account here. The hosted API's two
+ * addresses are one API, so a marker left under either is removed by a sign-in at the other.
+ */
 export const clearSignedOut = (io: Io, apiUrl: string): void => {
-  if (readSignedOut(io)?.api_url === apiUrl) removePrivate(io, "signed-out.json");
+  const m = readSignedOut(io);
+  if (m && sameService(m.api_url, apiUrl)) removePrivate(io, "signed-out.json");
 };
 
 /** An unclaimed account opened by `dalmatian signup`; the token is the only way to claim it, so it never leaves this file. */

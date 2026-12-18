@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { sameService } from "./hosted.js";
 export function configDir(io) {
     const xdg = io.env.XDG_CONFIG_HOME;
     const base = xdg ? xdg : join(io.env.HOME || homedir(), ".config"), dir = join(base, "dalmatian"), old = join(base, "lookout");
@@ -60,9 +61,13 @@ export function readSignedOut(io) {
     return m;
 }
 export const writeSignedOut = (io, m) => writePrivate(io, "signed-out.json", JSON.stringify(m));
-/** Removes the marker for this API only: signing in elsewhere says nothing about the account here. */
+/**
+ * Removes the marker for this API only: signing in elsewhere says nothing about the account here. The hosted API's two
+ * addresses are one API, so a marker left under either is removed by a sign-in at the other.
+ */
 export const clearSignedOut = (io, apiUrl) => {
-    if (readSignedOut(io)?.api_url === apiUrl)
+    const m = readSignedOut(io);
+    if (m && sameService(m.api_url, apiUrl))
         removePrivate(io, "signed-out.json");
 };
 /** Whether the team is the stored sign-up's. This, not the a- slug, tells an unclaimed team apart: a claimed team keeps its slug. */

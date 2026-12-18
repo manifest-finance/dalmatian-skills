@@ -279,7 +279,7 @@ test("a non-JSON response is unavailable", async () => {
   } finally { await s.close(); }
 });
 
-test("with neither DALMATIAN_API_URL nor DALMATIAN_CLIENT_ID set, whoami is signed out and login goes to the staging API", async () => {
+test("with neither DALMATIAN_API_URL nor DALMATIAN_CLIENT_ID set, whoami is signed out and login goes to the default API", async () => {
   const sent: string[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: string | URL) => { sent.push(String(u)); return new Response("{}", { status: 503 }); }) as typeof fetch;
@@ -310,7 +310,7 @@ test("DALMATIAN_TOKEN without DALMATIAN_API_URL is a usage error and is sent now
       assert.equal(await ctx.dalmatian("whoami"), EXIT.usage); assert.match(ctx.err(), /DALMATIAN_TOKEN is set but DALMATIAN_API_URL is not/);
     }
     assert.deepEqual(sent, []);
-    ctx.io.env.DALMATIAN_API_URL = DEFAULT_API_URL;    // named explicitly, the staging URL is fine
+    ctx.io.env.DALMATIAN_API_URL = DEFAULT_API_URL;    // named explicitly, the default URL is fine
     assert.equal(await ctx.dalmatian("whoami"), 0, ctx.err());
     assert.deepEqual(sent, [`${DEFAULT_API_URL}/v1/me`]);
   } finally { globalThis.fetch = realFetch; }

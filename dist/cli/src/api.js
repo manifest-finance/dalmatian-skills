@@ -1,10 +1,7 @@
 import { EXIT, DalmatianError } from "./errors.js";
 import { clearCredentials, readCredentials, readSignedOut, readSignup, signupExpired, signupPath, writeCredentials, writeSignedOut } from "./config.js";
-/**
- * The API used when DALMATIAN_API_URL is unset: the staging deployment. Temporary, until the API has a
- * stable domain; there is no production API yet.
- */
-export const DEFAULT_API_URL = "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com";
+import { DEFAULT_API_URL, sameService } from "./hosted.js";
+export { DEFAULT_API_URL, LEGACY_API_URL } from "./hosted.js";
 export const baseUrl = (io) => {
     // DALMATIAN_API_URL overrides the default, for the local mock and development.
     const u = io.env.DALMATIAN_API_URL || DEFAULT_API_URL;
@@ -28,16 +25,11 @@ export const clientId = (io, discovered) => {
 };
 /** For people and for agents, whose shell cannot show the code while plain `dalmatian login` waits. */
 export const LOGIN_HINT = "run: dalmatian login (agents: dalmatian login --start, then dalmatian login --wait)";
-/** Was this stored URL recorded for the API the environment points at? Compares origins. */
-export const sameApi = (io, stored) => {
-    const base = baseUrl(io);
-    try {
-        return new URL(stored).origin === new URL(base).origin;
-    }
-    catch {
-        return false;
-    }
-};
+/**
+ * Was this stored URL recorded for the API the environment points at? Compares origins, and counts the hosted API's
+ * official and AWS addresses as one, so what an older CLI stored under the AWS address is still used (hosted.ts).
+ */
+export const sameApi = (io, stored) => sameService(stored, baseUrl(io));
 const TIMED_OUT = "cannot reach the API: request timed out";
 /**
  * The timeout for one request, in whole milliseconds (AbortSignal.timeout refuses a fraction): the usual per-request
@@ -185,7 +177,7 @@ export async function api(io, method, path, opts = {}) {
         // only to an API named explicitly: never silently to the default.
         if (!io.env.DALMATIAN_API_URL) {
             throw new DalmatianError("usage", "DALMATIAN_TOKEN is set but DALMATIAN_API_URL is not; set DALMATIAN_API_URL to the API that issued the token "
-                + `(staging: ${DEFAULT_API_URL}), or unset DALMATIAN_TOKEN to use dalmatian login`);
+                + `(the hosted API: ${DEFAULT_API_URL}), or unset DALMATIAN_TOKEN to use dalmatian login`);
         }
         try {
             return await request(io, method, path, envToken, opts);
