@@ -421,5 +421,7 @@ test("checks that read one event need it alone, and a window is at most 7 days",
   for (const [expression, want] of [[`from == ${holder} OR to == ${holder}`, []], [`from == ${holder}`, ["check"]]] as const) {
     assert.deepEqual(await errs({ ...M("Checked", { events: [transfer], expression }), check: below }), want);
   }
+  const transaction = { status: "any", expression: "value > 5" };
+  assert.deepEqual(await errs({ ...M("Checked", { events: [transfer], expression: null }), transaction, check: below }), ["check"]);
   assert.deepEqual(await errs({ ...M("Checked"), check: { type: "frequency", window_seconds: 604801, threshold: 2 } }), ["check"]);
 });

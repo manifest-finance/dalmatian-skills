@@ -182,6 +182,8 @@ export function validate(list: any[], channels: string[], networks: string[]): {
           err("check", `${m.check.type} watches one token: set address, not addresses`);
         } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && !matchesEveryMove(m.events[0], m.expression, m.check.holder)) {
           err("check", `${m.check.type} must see every transfer that moves the balance: set expression to null or to "from == <holder> OR to == <holder>", with the event's own parameter names`);
+        } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && typeof m.transaction?.expression === "string") {
+          err("check", `${m.check.type} must see every transfer that moves the balance: set transaction.expression to null`);
         }
       }
     }
