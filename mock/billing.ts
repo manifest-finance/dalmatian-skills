@@ -1,7 +1,8 @@
 // Paid-plan upgrades as the API implements them, against an in-memory stand-in for Stripe. The rules
 // mirror the API's billing store (the sync decision, reserve and pending actions), so the contract tests here are the
 // acceptance suite for the real API. Left out, because only real Stripe and DynamoDB need them: idempotency-key
-// pruning, conditional-write retries and fences, and the refund half of a duplicate's cleanup (the mock records the duplicate and cancels it; it does not refund).
+// pruning, conditional-write retries and fences, and the refund half of a duplicate's cleanup (the mock records
+// the duplicate and cancels it; it does not refund).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ApiError } from "./errors.js";
 
