@@ -87,6 +87,14 @@ const CHECKS: Record<string, Record<string, (v: unknown) => boolean>> = {
   eoa_approval: {},
 };
 
+/** Whether a balance check's expression lets through every transfer in or out of the holder, as the real API requires. */
+function matchesEveryMove(event: string, expression: unknown, holder: string): boolean {
+  if (expression === null || expression === undefined) return true;
+  const [from, to] = [...event.matchAll(/address indexed (\w+)/g)].map((p) => `${p[1]} == ${holder}`.toLowerCase());
+  const sides = String(expression).split(/\s+OR\s+/).map((side) => side.replace(/[()]/g, "").replace(/\s*==\s*/, " == ").trim().toLowerCase());
+  return sides.length === 2 && sides.includes(from) && sides.includes(to);
+}
+
 function checkError(c: unknown): string | null {
   if (!isObj(c)) return "check must be an object";
   const spec = typeof c.type === "string" && Object.hasOwn(CHECKS, c.type) ? CHECKS[c.type] : null;
@@ -172,6 +180,8 @@ export function validate(list: any[], channels: string[], networks: string[]): {
           err("check", `${m.check.type} needs exactly the event "${need.example}" and no functions`);
         } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && m.addresses !== undefined) {
           err("check", `${m.check.type} watches one token: set address, not addresses`);
+        } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && !matchesEveryMove(m.events[0], m.expression, m.check.holder)) {
+          err("check", `${m.check.type} must see every transfer that moves the balance: set expression to null or to "from == <holder> OR to == <holder>", with the event's own parameter names`);
         }
       }
     }

@@ -413,8 +413,13 @@ test("checks that read one event need it alone, and a window is at most 7 days",
     [{ type: "reserve_below", holder, decimals: 6, reserve: holder, reserve_function: "reserve()", reserve_decimals: 6, ratio: 0.2 }, transfer, APPROVAL],
   ];
   for (const [check, right, wrong] of checks) {
-    assert.deepEqual(await errs({ ...M("Checked", { events: [right] }), check }), [], String(check.type));
+    const expression = null;
+    assert.deepEqual(await errs({ ...M("Checked", { events: [right], expression }), check }), [], String(check.type));
     assert.deepEqual(await errs({ ...M("Checked", { events: [wrong] }), check }), ["check"], String(check.type));
+  }
+  const below = { type: "balance_below", holder, decimals: 6, min: "1" };
+  for (const [expression, want] of [[`from == ${holder} OR to == ${holder}`, []], [`from == ${holder}`, ["check"]]] as const) {
+    assert.deepEqual(await errs({ ...M("Checked", { events: [transfer], expression }), check: below }), want);
   }
   assert.deepEqual(await errs({ ...M("Checked"), check: { type: "frequency", window_seconds: 604801, threshold: 2 } }), ["check"]);
 });
