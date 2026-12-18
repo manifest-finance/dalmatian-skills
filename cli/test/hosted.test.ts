@@ -2,12 +2,12 @@
 // (LEGACY_API_URL). What those CLIs stored under the AWS address must keep working once the default changes.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT } from "../src/errors.js";
 import { DEFAULT_API_URL, LEGACY_API_URL } from "../src/api.js";
 import { sameService } from "../src/hosted.js";
-import { setup, type Ctx } from "./helpers.js";
+import { setup, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
 let sent: string[];
@@ -47,8 +47,18 @@ test("the two hosted addresses are one service; any other origin is not", () => 
   assert.ok(sameService(DEFAULT_API_URL, LEGACY_API_URL));
   assert.ok(sameService(`${LEGACY_API_URL}/`, DEFAULT_API_URL));
   assert.ok(sameService(LEGACY_API_URL, LEGACY_API_URL));
+  // The same origin written differently: case, the default port, userinfo with no other change.
+  for (const same of ["HTTPS://API.USEDALMATIAN.COM", "https://api.usedalmatian.com:443", "https://user:pass@api.usedalmatian.com",
+    "HTTPS://AZWQGJRQH4.EXECUTE-API.US-EAST-2.AMAZONAWS.COM:443"]) {
+    assert.ok(sameService(same, DEFAULT_API_URL), same);
+    assert.ok(sameService(same, LEGACY_API_URL), same);
+  }
+  // The path is not part of the service: the AWS API has one stage, $default, so every path reaches the one deployment.
+  assert.ok(sameService(`${LEGACY_API_URL}/staging`, DEFAULT_API_URL));
   for (const other of ["https://api.usedalmatian.com:8443", "http://api.usedalmatian.com", "https://usedalmatian.com",
-    "https://api.usedalmatian.com.example.com", "https://abcdefghij.execute-api.us-east-2.amazonaws.com",
+    "https://api.usedalmatian.com.example.com",
+    "https://api.usedalmatian.com.", "https://api.usedalmatian.com@evil.com", "https://evil.com#@api.usedalmatian.com",
+    "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com@evil.com", "https://abcdefghij.execute-api.us-east-2.amazonaws.com",
     "https://azwqgjrqh4.execute-api.us-west-2.amazonaws.com", "http://127.0.0.1:9", "not a url"]) {
     assert.equal(sameService(other, DEFAULT_API_URL), false, other);
     assert.equal(sameService(other, LEGACY_API_URL), false, other);
@@ -168,4 +178,34 @@ test("a signed-out marker for another origin is neither read nor removed at the 
   ctx.mock.approve(JSON.parse(ctx.out()).user_code);
   assert.equal(await ctx.dalmatian("login", "--wait"), 0, ctx.err());
   assert.deepEqual(readJson(markerPath()), other);
+});
+
+test("a plan made at the AWS address is applied at the official address", async () => {
+  ctx.io.env.DALMATIAN_API_URL = LEGACY_API_URL;
+  await ctx.dalmatian("login", "--start", "--json");
+  ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait"), 0, ctx.err());
+  write(ctx, FILE(0, M("A")));
+  assert.equal(await ctx.dalmatian("plan"), 0, ctx.err());
+
+  useDefault(); sent = [];
+  assert.equal(await ctx.dalmatian("apply"), 0, ctx.err());
+  assert.deepEqual(ctx.mock.state.teams.acme.monitors.map((m) => m.name), ["A"]);
+  assert.ok(sent.every((u) => u.startsWith(DEFAULT_API_URL)), sent.join(" "));
+});
+
+test("a plan made for another origin is not applied at the official address", async () => {
+  ctx.io.env.DALMATIAN_API_URL = LEGACY_API_URL;
+  await ctx.dalmatian("login", "--start", "--json");
+  ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait"), 0, ctx.err());
+  write(ctx, FILE(0, M("A")));
+  assert.equal(await ctx.dalmatian("plan"), 0, ctx.err());
+  const plans = join(dir(), "plans");
+  const p = join(plans, readdirSync(plans)[0]);
+  storedAt(p, "https://abcdefghij.execute-api.us-east-2.amazonaws.com");
+
+  useDefault();
+  assert.equal(await ctx.dalmatian("apply"), EXIT.plan_required);
+  assert.equal(ctx.mock.state.teams.acme.monitors.length, 0);
 });

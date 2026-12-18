@@ -10,7 +10,12 @@ export const DEFAULT_API_URL = "https://api.usedalmatian.com";
  */
 export const LEGACY_API_URL = "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com";
 const HOSTED = new Set([new URL(DEFAULT_API_URL).origin, new URL(LEGACY_API_URL).origin]);
-/** The service a URL names: its origin, with every hosted address counted as one. Null when the URL does not parse. */
+/**
+ * The service a URL names: its origin, with every hosted address counted as one. Null when the URL does not parse.
+ * The path is ignored, as sameApi always did: the AWS API has a single stage, $default (dalmatian-api
+ * infra/api_gateway.tf), so every path on it reaches the one deployment. If it ever gains a stage path that is a
+ * separate deployment, that path must stop matching here.
+ */
 function service(url) {
     let origin;
     try {
