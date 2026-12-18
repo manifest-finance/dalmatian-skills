@@ -106,7 +106,7 @@ paths:
         returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
         deleted after 30 days (delete_at). A team that has not applied a monitor 24 hours after it was opened, and is
         still unclaimed, is deleted then, which frees its place in the total cap; claim_by and delete_at do not show
-        this. Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+        this. Limited per IP address per fixed window (3 sign-ups per UTC day unless configured) and to a total cap.
       responses:
         "201":
           description: Unclaimed team created
@@ -1467,7 +1467,7 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
-                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (the address's sign-ups for this window, 3 per UTC day unless configured, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
