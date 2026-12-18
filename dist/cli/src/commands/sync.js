@@ -1,11 +1,11 @@
 import { parseArgs } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { DalmatianError } from "../errors.js";
+import { DalmatianError, EXIT } from "../errors.js";
 import { api, baseUrl, sameApi } from "../api.js";
 import { isSignupTeam, readPrivate, removePrivate, writePrivate } from "../config.js";
 import { diff, digest, monitorFilePath, readFile, writeFile } from "../file.js";
-import { emit } from "../output.js";
+import { emit, printable } from "../output.js";
 import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
 /** Quote `s` for a POSIX shell when it holds anything beyond safe characters, so a printed command runs as shown. */
 export const shellArg = (s) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
@@ -13,6 +13,16 @@ export const shellArg = (s) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.re
 export const teamTarget = (values) => values.file ? ` --file ${shellArg(values.file)}` : values.team ? ` --team ${values.team}` : "";
 const line = (c) => c.action === "create" ? `+ create ${c.name}` : c.action === "delete" ? `- delete ${c.name}`
     : `~ update ${c.name} (${(c.fields ?? []).join(", ")})`;
+/** What a created or updated monitor does, under its plan line: the plan is what the user approves, so it says who is told. */
+function detail(m) {
+    if (!m)
+        return [];
+    const n = m.addresses?.length ?? 1;
+    const where = `${n === 1 ? `contract ${m.addresses?.[0] ?? m.address}` : `${n} contracts`} on ${m.network}`;
+    const channels = Array.isArray(m.channels) ? m.channels : [];
+    const to = m.enabled === false ? "paused, no alerts" : channels.length ? `alerts to ${channels.join(", ")}` : "NO CHANNEL: nobody is notified";
+    return [`    ${printable(`${m.severity}, ${where}, ${to}`)}`];
+}
 /**
  * An internal error from apply leaves the change unconfirmed (the contract's monitor-apply 500): the server may have
  * stored it without queueing the compile, or stored nothing. The contract's recovery is to read the current set and
@@ -101,6 +111,7 @@ export async function pull(io, args, json) {
     };
     emit(io, json, summary, message);
 }
+/** Exits 18 (quota_exceeded), after printing the plan, when the changes do not fit the monitor limit: apply would be refused. */
 export async function plan(io, args, json) {
     const { values } = parseArgs({ args, options: { lookback: { type: "string" }, ...TEAM_OPTS }, allowPositionals: false });
     const target = teamTarget(values);
@@ -121,10 +132,12 @@ export async function plan(io, args, json) {
         const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
         return `ready; run: dalmatian apply${target}${prune}`;
     };
-    emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
+    const byName = new Map(f.monitors.map((m) => [String(m.name), m]));
+    emit(io, json, r, () => [...r.changes.flatMap((c) => [line(c), ...(c.action === "delete" ? [] : detail(byName.get(c.name)))]), `= ${r.unchanged} unchanged`,
         ...r.backtest.map((b) => b.supported && b.matches !== null ? `${b.name}: would have fired ${b.matches} times in ${lookback}` : `${b.name}: backtest not available`),
         `monitors: ${r.usage.monitors.current} -> ${r.usage.monitors.after} of ${r.usage.monitors.limit ?? "unlimited"}`,
         next()].join("\n"));
+    return r.changes.length && !r.fits ? EXIT.quota_exceeded : 0;
 }
 export async function apply(io, args, json) {
     const { values } = parseArgs({ args, options: { prune: { type: "boolean" }, ...TEAM_OPTS }, allowPositionals: false });

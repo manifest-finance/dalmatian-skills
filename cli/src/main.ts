@@ -25,8 +25,11 @@ export interface Io {
   usage?: Record<string, string>;
 }
 
-/** A command receives its own arguments (without the command name and `--json`) and whether to print JSON. */
-export type Command = (io: Io, args: string[], json: boolean) => Promise<void>;
+/**
+ * A command receives its own arguments (without the command name and `--json`) and whether to print JSON. It may return
+ * an exit status for a result it has already printed; otherwise it exits 0.
+ */
+export type Command = (io: Io, args: string[], json: boolean) => Promise<number | void>;
 
 // Register new commands here.
 const COMMANDS: Record<string, { summary: string; run: Command }> = {
@@ -67,8 +70,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const end = rest.indexOf("--");
     const options = end === -1 ? rest : rest.slice(0, end);
     if (options.includes("--help") || options.includes("-h")) { io.stdout(`usage: dalmatian ${name} [--json]\n  ${COMMANDS[name].summary}\n`); return 0; }
-    await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json);
-    return 0;
+    return await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json) ?? 0;
   } catch (e) {
     let err: DalmatianError;
     if (e instanceof DalmatianError) err = e;
