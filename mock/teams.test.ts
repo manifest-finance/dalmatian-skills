@@ -1,4 +1,4 @@
-// Team management (lookout-api ADR-0012): create, rename and delete teams; owner and member roles; one-time invite codes.
+// Team management: create, rename and delete teams; owner and member roles; one-time invite codes.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";

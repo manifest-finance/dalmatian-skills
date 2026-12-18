@@ -10,7 +10,7 @@ This repository holds:
 - six agent skills that drive it (`skills/`);
 - the API contract (`api/openapi.yaml`) and a mock API server for local development (`mock/`).
 
-**Status: preview.** The hosted API is a staging deployment, and the command uses it by default. There is no production API yet, and the package is not on npm.
+**Status: preview.** The hosted API is a staging deployment, and the command uses it by default. There is no production API yet, and the package is not on npm. The npm package named `dalmatian` is an unrelated project: install with the command below, not `npm install -g dalmatian`.
 
 ## Quick start with an agent
 
@@ -249,6 +249,6 @@ The mock keeps its data in memory, so it starts empty each time. `npm run mock -
 
 ## Licence
 
-[PolyForm Shield 1.0.0](LICENSE). You may use, change and share this software for any purpose except providing a product that competes with Dalmatian or with another product Manifest provides using it.
+This software is source available under [PolyForm Shield 1.0.0](LICENSE). You may use, change and share this software for any purpose except providing a product that competes with Dalmatian or with another product Manifest provides using it.
 
 Required Notice: Copyright Villcaso Corporation (https://usedalmatian.com)

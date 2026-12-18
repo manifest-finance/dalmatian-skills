@@ -1,4 +1,4 @@
-// The usage-attribution headers (lookout-api ADR-0013, section 6) are optional on every /v1 route, and the mock, like
+// The usage-attribution headers are optional on every /v1 route, and the mock, like
 // the API, accepts any value without failing the request.
 import { test } from "node:test";
 import assert from "node:assert/strict";

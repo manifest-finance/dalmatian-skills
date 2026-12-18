@@ -70,7 +70,7 @@ test("well-known metadata points at the device and token endpoints and names the
   assert.equal((await form("/oauth/device", { client_id: "someone-else" })).body.error, "invalid_client");
 });
 
-test("the contract allows a discovery document without client_id, from a deployment before lookout-api#110", () => {
+test("the contract allows a discovery document without client_id, from an older deployment", () => {
   const doc = { issuer: mock.url, device_authorization_endpoint: `${mock.url}/oauth/device`, token_endpoint: `${mock.url}/oauth/token` };
   assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, doc);
   assert.throws(() => assertMatchesContract("GET", "/.well-known/oauth-authorization-server", 200, { ...doc, client_id: 7 }), /mismatch/);
@@ -209,7 +209,7 @@ test("the contract rejects undocumented shapes, statuses and routes", () => {
   assert.ok(documentedOperations().some((o) => o.method === "DELETE" && o.statuses.includes(204)));
 });
 
-// lookout-api sends status with an engine object (its ADR-0008); the mock sends none. Both must conform.
+// The API sends status with an engine object; the mock sends none. Both must conform.
 test("the contract accepts status with or without engine health, and rejects a malformed engine", () => {
   const S = "/v1/teams/{team}/status";
   const monitors = [{ name: "A", enabled: true, state: "not_running", reason: "network ethereum_mainnet is not running", last_alert_at: null, alerts_24h: 0 }];

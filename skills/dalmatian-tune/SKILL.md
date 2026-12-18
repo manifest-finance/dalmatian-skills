@@ -1,6 +1,7 @@
 ---
 name: dalmatian-tune
 description: 'Use when existing Dalmatian monitors need changing: too many or too few alerts, silencing or pausing a monitor, changing a threshold, severity or channel, or removing monitors.'
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Dalmatian tuning

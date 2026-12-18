@@ -1,6 +1,7 @@
 ---
 name: dalmatian-setup
 description: Use on first use of Dalmatian in a repository, when the dalmatian command is missing, or when any dalmatian command fails with "unauthorized" (exit status 10) or with a message naming DALMATIAN_API_URL (exit status 2). For a new user's guided walkthrough to a first monitor, use dalmatian-get-started.
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Dalmatian setup

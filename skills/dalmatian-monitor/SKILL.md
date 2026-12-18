@@ -1,6 +1,7 @@
 ---
 name: dalmatian-monitor
 description: 'Use when the user wants on-chain monitoring or alerts for a smart contract with Dalmatian: "monitor this contract", "alert me on upgrades or role changes", or after adding or changing a contract that is already monitored.'
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Dalmatian monitors

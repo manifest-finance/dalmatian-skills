@@ -325,7 +325,7 @@ test("the next command names the team when --team chose it", async () => {
   assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, active; the current period ends at .+ UTC; to cancel, update the card or see invoices, a team owner runs: dalmatian billing --team acme\nupgraded: the team is on plan pro with 100 monitors\n$/);
 });
 
-// --- lookout-api #71: the subscription's billing state, and the portal named where an agent reads the status -------
+// --- The subscription's billing state, and the portal named where an agent reads the status -------
 
 /** The team's subscription in Stripe changes, and Stripe tells the webhook. */
 function subscriptionBecomes(status: string, team = "acme"): void {
@@ -386,7 +386,7 @@ test("billing status reads the plan and subscription, for a member or a team tok
   assert.equal(ctx.err(), "error[usage]: usage: dalmatian billing | billing status\n");
 });
 
-test("an API without the subscription field (before lookout-api #71) prints the status as before", async () => {
+test("an API without the subscription field prints the status as before", async () => {
   intercept((method) => method === "GET"
     ? json(200, { upgrade: null, plan: "personal", limit: 10 }) : undefined);
   assert.equal(await ctx.dalmatian("upgrade", "status"), 0, ctx.err());

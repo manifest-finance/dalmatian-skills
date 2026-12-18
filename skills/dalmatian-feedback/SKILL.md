@@ -1,6 +1,7 @@
 ---
 name: dalmatian-feedback
 description: 'Use when the user wants to report a bug in Dalmatian, ask for a feature, or tell the Dalmatian team something; also when another Dalmatian skill hits an error it cannot work around and the user agrees to report it; also, without asking, when the user asked for something Dalmatian cannot do (a feature gap).'
+license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
 # Dalmatian feedback

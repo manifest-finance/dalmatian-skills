@@ -1,4 +1,4 @@
-// Sign-up without a login and claim (lookout-api agent-signup): the mock mirrors the two routes and their rules.
+// Sign-up without a login and claim: the mock mirrors the two routes and their rules.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";

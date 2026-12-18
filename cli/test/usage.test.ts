@@ -1,4 +1,4 @@
-// Usage attribution (lookout-api ADR-0013, section 6): every API call names the client, the command and the skill.
+// Usage attribution: every API call names the client, the command and the skill.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

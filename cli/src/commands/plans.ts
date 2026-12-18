@@ -5,14 +5,14 @@ import type { Io } from "../main.js";
 import { emit, printable as p } from "../output.js";
 import { TEAM_OPTS } from "../team.js";
 
-// The plan catalogue (lookout-api#102): GET /v1/plans, the same for every caller. `dalmatian plans` prints it, and
+// The plan catalogue: GET /v1/plans, the same for every caller. `dalmatian plans` prints it, and
 // `dalmatian upgrade` shows it when no --plan is given and checks a --plan value against it before starting a checkout.
 
 export interface Price { amount: number; currency: string; interval: string; interval_count: number }
 export interface CataloguePlan { plan: string; limit: number | null; purchasable: boolean; price: Price | null }
 
 /**
- * The catalogue, or null when the API has no GET /v1/plans yet (an API that predates lookout-api#102 answers 404).
+ * The catalogue, or null when the API has no GET /v1/plans yet (an API from before that route answers 404).
  * Every other failure is thrown: the caller has not started anything yet, so it is safe to stop and report it.
  */
 export async function readPlans(io: Io): Promise<CataloguePlan[] | null> {

@@ -1,7 +1,7 @@
 import { VERSION } from "./version.js";
 
 /**
- * Usage attribution (lookout-api ADR-0013, section 6): three optional headers on every API call, so the API can count
+ * Usage attribution: three optional headers on every API call, so the API can count
  * which commands and skills are used. They carry the command's name only, never its arguments, flags or results; the
  * API keeps a value only when it is in its own allowlist.
  */

@@ -3,7 +3,7 @@ import { clearCredentials, readCredentials, readSignedOut, readSignup, signupExp
 import type { Io } from "./main.js";
 
 /**
- * The API used when DALMATIAN_API_URL is unset: the staging deployment (lookout-api#110). Temporary, until the API has a
+ * The API used when DALMATIAN_API_URL is unset: the staging deployment. Temporary, until the API has a
  * stable domain; there is no production API yet.
  */
 export const DEFAULT_API_URL = "https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com";
@@ -18,7 +18,7 @@ export const baseUrl = (io: Io): string => {
 
 /**
  * The OAuth client id the device flow sends: DALMATIAN_CLIENT_ID when set, otherwise the client_id the API's discovery
- * document names (lookout-api#110). A deployment from before that serves none, and the id must then be configured.
+ * document names. An older deployment serves none, and the id must then be configured.
  * Refresh does not call this: it sends the id stored with the session at login.
  */
 export const clientId = (io: Io, discovered: string | undefined): string => {
