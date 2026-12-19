@@ -29,11 +29,16 @@ test("login --start in text mode prints the code and URL", async () => {
 });
 
 // dalmatian-skills#50: the device page reuses the browser's sign-in, so login must say how to use another account.
-test("login --start offers a link that signs the browser out, so another account can be chosen", async () => {
+const hint = (host: string) => `If the browser signs you in as the wrong account, open the device link in a private window, or sign out of ${host} in that browser first`;
+const host = () => new URL(ctx.mock.url).host;
+
+test("login --start with no session says how to choose another account, and prints no bare sign-out link", async () => {
   assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
-  assert.equal(JSON.parse(ctx.out()).switch_account_uri, `${ctx.mock.url}/api/logout`);
+  const o = JSON.parse(ctx.out());
+  assert.equal(o.switch_account_uri, undefined); assert.equal(o.switch_account_hint, hint(host()));
   assert.equal(await ctx.dalmatian("login", "--start"), 0);
-  assert.match(ctx.out(), new RegExp(`To sign in as a different account than this browser uses, first open ${ctx.mock.url}/api/logout\n`));
+  assert.ok(ctx.out().endsWith(`\n${hint(host())}\n`), ctx.out());
+  assert.equal(ctx.out().includes("/api/logout"), false);
 });
 
 test("login says which account signed in and how to change it", async () => {
@@ -49,7 +54,7 @@ const sidOf = (token: string): string => JSON.parse(Buffer.from(token.split(".")
 const endSession = (sid: string) => `${ctx.mock.url}/user_management/sessions/logout?session_id=${sid}`;
 
 // The provider's documented logout URL ends the stored session and lands on the configured sign-out URI; a bare
-// /api/logout has no session and lands on the app homepage instead (#50).
+// /api/logout has no session and lands on an error page instead, so the CLI never prints it (#50).
 test("logout prints the provider's logout URL for the stored session, never the token", async () => {
   await loginViaDeviceFlow(ctx);
   const { access_token } = JSON.parse(readFileSync(credsPath(), "utf8")); const sid = sidOf(access_token);
@@ -70,16 +75,18 @@ test("login --start while signed in offers the provider's logout URL for the sto
   assert.equal(JSON.parse(ctx.out()).switch_account_uri, endSession(sid));
 });
 
-test("a stored token with no session id falls back to the bare sign-out link", async () => {
+test("a stored token with no session id gets the hint, not a link", async () => {
   await loginViaDeviceFlow(ctx);
   const c = JSON.parse(readFileSync(credsPath(), "utf8"));
   for (const access_token of ["opaque", "a.!!!.b", `x.${Buffer.from(JSON.stringify({ sid: "a b" })).toString("base64url")}.y`]) {
     writeFileSync(credsPath(), JSON.stringify({ ...c, access_token }));
     assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
-    assert.equal(JSON.parse(ctx.out()).switch_account_uri, `${ctx.mock.url}/api/logout`, access_token);
+    const o = JSON.parse(ctx.out());
+    assert.equal(o.switch_account_uri, undefined, access_token); assert.equal(o.switch_account_hint, hint(host()), access_token);
   }
-  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
-  assert.deepEqual(JSON.parse(ctx.out()), { signed_out: true, switch_account_uri: `${ctx.mock.url}/api/logout` });
+  assert.equal(await ctx.dalmatian("logout"), 0);
+  assert.equal(ctx.out(), `signed out\n${hint(host())}\n`);
+  assert.equal(ctx.out().includes("/api/logout"), false);
 });
 
 test("a provider that names no user still signs in, and a session from an older CLI still logs out", async () => {
@@ -98,7 +105,7 @@ test("a provider that names no user still signs in, and a session from an older 
     assert.match(ctx.out(), /\nsigned in\n$/);
     writeFileSync(credsPath(), JSON.stringify({ api_url: stub.url, token_endpoint: `${stub.url}/t`, access_token: "a", refresh_token: "r" }));
     assert.equal(await ctx.dalmatian("logout"), 0);
-    assert.equal(ctx.out(), "signed out\n");
+    assert.equal(ctx.out(), `signed out\n${hint("the Dalmatian sign-in page")}\n`, "a session stored before the sign-in host was kept");
   } finally { await stub.close(); }
 });
 
