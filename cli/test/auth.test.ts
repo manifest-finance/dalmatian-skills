@@ -28,6 +28,52 @@ test("login --start in text mode prints the code and URL", async () => {
   assert.match(ctx.out(), /[0-9A-F]{4}-[0-9A-F]{4}/); assert.match(ctx.out(), /http:\/\/127\.0\.0\.1:\d+\/device\?user_code=/);
 });
 
+// dalmatian-skills#50: the device page reuses the browser's sign-in, so login must say how to use another account.
+test("login --start offers a link that signs the browser out, so another account can be chosen", async () => {
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).switch_account_uri, `${ctx.mock.url}/api/logout`);
+  assert.equal(await ctx.dalmatian("login", "--start"), 0);
+  assert.match(ctx.out(), new RegExp(`To sign in as a different account than this browser uses, first open ${ctx.mock.url}/api/logout\n`));
+});
+
+test("login says which account signed in and how to change it", async () => {
+  await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait"), 0);
+  assert.equal(ctx.out(), "signed in as dev@example.com\nnot you? run: dalmatian logout, then open the link it prints before dalmatian login\n");
+  await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()), { signed_in: true, email: "dev@example.com" });
+});
+
+test("logout prints the link that signs the browser out too", async () => {
+  await loginViaDeviceFlow(ctx);
+  assert.equal(await ctx.dalmatian("logout"), 0);
+  assert.equal(ctx.out(), `signed out\nyour browser may still be signed in; to sign in as another account, open ${ctx.mock.url}/api/logout before dalmatian login\n`);
+  await loginViaDeviceFlow(ctx);
+  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()), { signed_out: true, switch_account_uri: `${ctx.mock.url}/api/logout` });
+});
+
+test("a provider that names no user still signs in, and a session from an older CLI still logs out", async () => {
+  const stub = await startStub((q, r) => {
+    let raw = ""; q.on("data", (b) => { raw += b; }); q.on("end", () => {
+      const send = (b: unknown) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(b)); };
+      if (q.url === "/.well-known/oauth-authorization-server") {
+        send({ issuer: stub.url, device_authorization_endpoint: `${stub.url}/d`, token_endpoint: `${stub.url}/t`, client_id: "c" });
+      } else if (q.url === "/d") send({ device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${stub.url}/device`, interval: 1, expires_in: 5 });
+      else send({ access_token: "a", refresh_token: "r" });
+    });
+  });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url;
+    assert.equal(await ctx.dalmatian("login"), 0, ctx.err());
+    assert.match(ctx.out(), /\nsigned in\n$/);
+    writeFileSync(credsPath(), JSON.stringify({ api_url: stub.url, token_endpoint: `${stub.url}/t`, access_token: "a", refresh_token: "r" }));
+    assert.equal(await ctx.dalmatian("logout"), 0);
+    assert.equal(ctx.out(), "signed out\n");
+  } finally { await stub.close(); }
+});
+
 test("login --wait completes after approval and whoami works", async () => {
   await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
   assert.equal(await ctx.dalmatian("login", "--wait"), 0);

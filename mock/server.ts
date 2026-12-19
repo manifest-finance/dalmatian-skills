@@ -679,7 +679,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         if (d.status === "denied") return oauthErr("access_denied");
         if (d.status === "expired") return oauthErr("expired_token");
         d.status = "used";
-        return oauth(200, issue("dev@example.com"));
+        // WorkOS returns the user alongside the tokens of a device grant.
+        return oauth(200, { ...issue("dev@example.com"), user: state.users["dev@example.com"] });
       }
       if (grant === "refresh_token") {
         const rt = form.get("refresh_token") ?? "";

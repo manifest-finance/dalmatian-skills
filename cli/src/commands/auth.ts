@@ -10,7 +10,22 @@ const PENDING = "pending-login.json";
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN_STEP_MS = 5000;
 
-interface Pending { api_url: string; client_id: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number }
+interface Pending {
+  api_url: string; client_id: string; device_authorization_endpoint: string; token_endpoint: string; device_code: string; interval: number; expires_in: number;
+  switch_account_uri?: string;
+}
+
+/**
+ * A link that signs the browser out of the identity provider, so its next sign-in can choose an account (dalmatian-skills#50).
+ * The device page signs in as whoever the browser is already signed in as, and shows no way to change it. Dalmatian's
+ * provider, WorkOS AuthKit, serves that page from its AuthKit domain and signs the browser out at /api/logout there: the
+ * documented logout URL (GET /user_management/sessions/logout) ends at the same address. It takes no session id, so it
+ * works before any session exists here. Absent when verification_uri is not a usable URL.
+ */
+export function switchAccountUri(verificationUri: unknown): string | undefined {
+  if (typeof verificationUri !== "string" || !endpointOk(verificationUri)) return undefined;
+  return new URL("/api/logout", verificationUri).href;
+}
 
 export async function loginStart(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
@@ -25,14 +40,18 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
     || (!complete && typeof d.verification_uri !== "string")) {
     throw new DalmatianError("unavailable", "the API did not issue a device code");
   }
+  const sw = switchAccountUri(complete ? d.verification_uri_complete : d.verification_uri);
   const pending: Pending = {
     api_url: base, client_id, ...ep, device_code: d.device_code,
     interval: Number(d.interval) > 0 ? Number(d.interval) : 5,
     expires_in: Number(d.expires_in) > 0 ? Number(d.expires_in) : 600,
+    ...(sw && { switch_account_uri: sw }),
   };
   writePrivate(io, PENDING, JSON.stringify(pending));
-  emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in },
-    complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`);
+  const open = complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`;
+  emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in,
+    ...(sw && { switch_account_uri: sw }) },
+    sw ? `${open}\nTo sign in as a different account than this browser uses, first open ${sw}\nthen the link above` : open);
 }
 
 /** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
@@ -56,11 +75,15 @@ export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = 
     const t = r.body;
     if (r.status === 200 && typeof t.access_token === "string") {
       // A provider may issue no refresh token (RFC 6749, section 5.1); the session then ends when the access token does.
+      const sw = switchAccountUri(p.switch_account_uri);
       writeCredentials(io, { api_url: p.api_url, token_endpoint: p.token_endpoint, client_id: p.client_id, access_token: t.access_token,
-        refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "" });
+        refresh_token: typeof t.refresh_token === "string" ? t.refresh_token : "", ...(sw && { switch_account_uri: sw }) });
       removePrivate(io, PENDING);
       clearSignedOut(io, baseUrl(io));
-      emit(io, json, { signed_in: true }, "signed in");
+      // WorkOS returns the user with the tokens; naming them is how a person sees the browser chose the wrong account.
+      const email = typeof t.user?.email === "string" && t.user.email !== "" ? t.user.email as string : undefined;
+      emit(io, json, { signed_in: true, ...(email && { email }) },
+        email ? `signed in as ${email}\nnot you? run: dalmatian logout, then open the link it prints before dalmatian login` : "signed in");
       return;
     }
     // A server fault says nothing about the device code, so the login stays pending.
@@ -94,8 +117,11 @@ export async function logout(io: Io, args: string[], json: boolean): Promise<voi
   // The sign-up is kept: deleting it would lose the account. One past delete_at has nothing left to claim, as in whoami.
   const s = readSignup(io);
   const kept = s && !signupExpired(s) ? s : null;
-  emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }) },
-    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: dalmatian claim` : ""}`);
+  // The browser stays signed in to the identity provider, so a later login would sign straight back in as this person.
+  const sw = switchAccountUri(creds?.switch_account_uri);
+  emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }), ...(sw && { switch_account_uri: sw }) },
+    `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: dalmatian claim` : ""}`
+    + (sw ? `\nyour browser may still be signed in; to sign in as another account, open ${sw} before dalmatian login` : ""));
 }
 
 interface Me { user: { id: string; email: string }; teams: { slug: string; name: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string }[] }
