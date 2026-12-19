@@ -8,6 +8,8 @@ export interface Credentials {
   api_url: string; token_endpoint: string; access_token: string; refresh_token: string;
   /** The client id the session was issued to; refresh sends the same one. Absent in credentials from older versions. */
   client_id?: string;
+  /** The host of the provider's sign-in page, named when saying how to sign in as another account (#50). */
+  sign_in_host?: string;
 }
 
 export function configDir(io: Io): string {

@@ -28,6 +28,98 @@ test("login --start in text mode prints the code and URL", async () => {
   assert.match(ctx.out(), /[0-9A-F]{4}-[0-9A-F]{4}/); assert.match(ctx.out(), /http:\/\/127\.0\.0\.1:\d+\/device\?user_code=/);
 });
 
+// dalmatian-skills#50: the device page reuses the browser's sign-in, so login must say how to use another account.
+const hint = (host: string) => `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host} first`;
+const host = () => new URL(ctx.mock.url).host;
+
+test("login --start with no session says how to choose another account, and prints no bare sign-out link", async () => {
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  const o = JSON.parse(ctx.out());
+  assert.equal(o.switch_account_uri, undefined); assert.equal(o.switch_account_hint, hint(host()));
+  assert.equal(await ctx.dalmatian("login", "--start"), 0);
+  assert.ok(ctx.out().endsWith(`\n${hint(host())}\n`), ctx.out());
+  assert.equal(ctx.out().includes("/api/logout"), false);
+});
+
+test("login says which account signed in and how to change it", async () => {
+  await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait"), 0);
+  assert.equal(ctx.out(), "signed in as dev@example.com\nnot you? run: dalmatian logout, then open the link it prints before dalmatian login\n");
+  await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()), { signed_in: true, email: "dev@example.com" });
+});
+
+const sidOf = (token: string): string => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sid;
+const endSession = (sid: string) => `${ctx.mock.url}/user_management/sessions/logout?session_id=${sid}`;
+
+// The provider's documented logout URL ends the stored session and lands on the configured sign-out URI; a bare
+// /api/logout has no session and lands on an error page instead, so the CLI never prints it (#50).
+test("logout prints the provider's logout URL for the stored session, never the token", async () => {
+  await loginViaDeviceFlow(ctx);
+  const { access_token } = JSON.parse(readFileSync(credsPath(), "utf8")); const sid = sidOf(access_token);
+  assert.match(sid, /^session_/);
+  assert.equal(await ctx.dalmatian("logout"), 0);
+  assert.equal(ctx.out(), `signed out\nyour browser may still be signed in; to sign in as another account, open ${endSession(sid)} before dalmatian login\n`);
+  assert.equal(ctx.out().includes(access_token), false);
+  await loginViaDeviceFlow(ctx);
+  const again = sidOf(JSON.parse(readFileSync(credsPath(), "utf8")).access_token);
+  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()), { signed_out: true, switch_account_uri: endSession(again) });
+});
+
+test("login --start while signed in offers the provider's logout URL for the stored session", async () => {
+  await loginViaDeviceFlow(ctx);
+  const sid = sidOf(JSON.parse(readFileSync(credsPath(), "utf8")).access_token);
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).switch_account_uri, endSession(sid));
+});
+
+test("the session logout URL is built only for a WorkOS token endpoint", async () => {
+  await loginViaDeviceFlow(ctx);
+  const c = JSON.parse(readFileSync(credsPath(), "utf8")); const sid = sidOf(c.access_token);
+  writeFileSync(credsPath(), JSON.stringify({ ...c, token_endpoint: "https://idp.example.com/oauth/token" }));
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  assert.deepEqual([JSON.parse(ctx.out()).switch_account_uri, JSON.parse(ctx.out()).switch_account_hint], [undefined, hint(host())]);
+  writeFileSync(credsPath(), JSON.stringify({ ...c, token_endpoint: "https://api.workos.com/user_management/authenticate" }));
+  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).switch_account_uri, `https://api.workos.com/user_management/sessions/logout?session_id=${sid}`);
+});
+
+test("a stored token with no session id gets the hint, not a link", async () => {
+  await loginViaDeviceFlow(ctx);
+  const c = JSON.parse(readFileSync(credsPath(), "utf8"));
+  for (const access_token of ["opaque", "a.!!!.b", `x.${Buffer.from(JSON.stringify({ sid: "a b" })).toString("base64url")}.y`]) {
+    writeFileSync(credsPath(), JSON.stringify({ ...c, access_token }));
+    assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+    const o = JSON.parse(ctx.out());
+    assert.equal(o.switch_account_uri, undefined, access_token); assert.equal(o.switch_account_hint, hint(host()), access_token);
+  }
+  assert.equal(await ctx.dalmatian("logout"), 0);
+  assert.equal(ctx.out(), `signed out\n${hint(host())}\n`);
+  assert.equal(ctx.out().includes("/api/logout"), false);
+});
+
+test("a provider that names no user still signs in, and a session from an older CLI still logs out", async () => {
+  const stub = await startStub((q, r) => {
+    let raw = ""; q.on("data", (b) => { raw += b; }); q.on("end", () => {
+      const send = (b: unknown) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(b)); };
+      if (q.url === "/.well-known/oauth-authorization-server") {
+        send({ issuer: stub.url, device_authorization_endpoint: `${stub.url}/d`, token_endpoint: `${stub.url}/t`, client_id: "c" });
+      } else if (q.url === "/d") send({ device_code: "dc", user_code: "AAAA-BBBB", verification_uri: `${stub.url}/device`, interval: 1, expires_in: 5 });
+      else send({ access_token: "a", refresh_token: "r" });
+    });
+  });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url;
+    assert.equal(await ctx.dalmatian("login"), 0, ctx.err());
+    assert.match(ctx.out(), /\nsigned in\n$/);
+    writeFileSync(credsPath(), JSON.stringify({ api_url: stub.url, token_endpoint: `${stub.url}/t`, access_token: "a", refresh_token: "r" }));
+    assert.equal(await ctx.dalmatian("logout"), 0);
+    assert.equal(ctx.out(), `signed out\n${hint("the Dalmatian sign-in site")}\n`, "a session stored before the sign-in host was kept");
+  } finally { await stub.close(); }
+});
+
 test("login --wait completes after approval and whoami works", async () => {
   await ctx.dalmatian("login", "--start", "--json"); ctx.mock.approve(JSON.parse(ctx.out()).user_code);
   assert.equal(await ctx.dalmatian("login", "--wait"), 0);

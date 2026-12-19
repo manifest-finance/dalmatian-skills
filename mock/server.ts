@@ -203,7 +203,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return t;
   };
   const issue = (email: string) => {
-    const access_token = randomBytes(16).toString("hex");
+    // Shaped like a WorkOS access token, a JWT whose sid claim names the session; the signature is not checked.
+    const claims = Buffer.from(JSON.stringify({ sid: `session_${randomBytes(8).toString("hex").toUpperCase()}` })).toString("base64url");
+    const access_token = `eyJhbGciOiJub25lIn0.${claims}.${randomBytes(16).toString("hex")}`;
     const refresh_token = randomBytes(16).toString("hex");
     accessTokens.set(access_token, { email, expired: false });
     refreshTokens.set(refresh_token, email);
@@ -679,7 +681,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         if (d.status === "denied") return oauthErr("access_denied");
         if (d.status === "expired") return oauthErr("expired_token");
         d.status = "used";
-        return oauth(200, issue("dev@example.com"));
+        // WorkOS returns the user alongside the tokens of a device grant.
+        return oauth(200, { ...issue("dev@example.com"), user: state.users["dev@example.com"] });
       }
       if (grant === "refresh_token") {
         const rt = form.get("refresh_token") ?? "";
