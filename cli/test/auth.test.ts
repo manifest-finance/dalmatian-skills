@@ -29,7 +29,7 @@ test("login --start in text mode prints the code and URL", async () => {
 });
 
 // dalmatian-skills#50: the device page reuses the browser's sign-in, so login must say how to use another account.
-const hint = (host: string) => `If the browser signs you in as the wrong account, open the device link in a private window, or sign out of ${host} in that browser first`;
+const hint = (host: string) => `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host} first`;
 const host = () => new URL(ctx.mock.url).host;
 
 test("login --start with no session says how to choose another account, and prints no bare sign-out link", async () => {
@@ -75,6 +75,17 @@ test("login --start while signed in offers the provider's logout URL for the sto
   assert.equal(JSON.parse(ctx.out()).switch_account_uri, endSession(sid));
 });
 
+test("the session logout URL is built only for a WorkOS token endpoint", async () => {
+  await loginViaDeviceFlow(ctx);
+  const c = JSON.parse(readFileSync(credsPath(), "utf8")); const sid = sidOf(c.access_token);
+  writeFileSync(credsPath(), JSON.stringify({ ...c, token_endpoint: "https://idp.example.com/oauth/token" }));
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  assert.deepEqual([JSON.parse(ctx.out()).switch_account_uri, JSON.parse(ctx.out()).switch_account_hint], [undefined, hint(host())]);
+  writeFileSync(credsPath(), JSON.stringify({ ...c, token_endpoint: "https://api.workos.com/user_management/authenticate" }));
+  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).switch_account_uri, `https://api.workos.com/user_management/sessions/logout?session_id=${sid}`);
+});
+
 test("a stored token with no session id gets the hint, not a link", async () => {
   await loginViaDeviceFlow(ctx);
   const c = JSON.parse(readFileSync(credsPath(), "utf8"));
@@ -105,7 +116,7 @@ test("a provider that names no user still signs in, and a session from an older 
     assert.match(ctx.out(), /\nsigned in\n$/);
     writeFileSync(credsPath(), JSON.stringify({ api_url: stub.url, token_endpoint: `${stub.url}/t`, access_token: "a", refresh_token: "r" }));
     assert.equal(await ctx.dalmatian("logout"), 0);
-    assert.equal(ctx.out(), `signed out\n${hint("the Dalmatian sign-in page")}\n`, "a session stored before the sign-in host was kept");
+    assert.equal(ctx.out(), `signed out\n${hint("the Dalmatian sign-in site")}\n`, "a session stored before the sign-in host was kept");
   } finally { await stub.close(); }
 });
 

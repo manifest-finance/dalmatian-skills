@@ -11,16 +11,20 @@ const SLOW_DOWN_STEP_MS = 5000;
  * The device page signs in as whoever the browser is already signed in as and offers no way to change it (#50). With no
  * stored session there is no logout URL to give (a bare AuthKit /api/logout lands on an error page), so this says how.
  */
-export const switchAccountHint = (host) => `If the browser signs you in as the wrong account, open the device link in a private window, or sign out of ${host ?? "the Dalmatian sign-in page"} in that browser first`;
+export const switchAccountHint = (host) => `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host ?? "the Dalmatian sign-in site"} first`;
 const hostOf = (u) => typeof u === "string" && endpointOk(u) ? new URL(u).host : undefined;
 /**
  * WorkOS's documented logout URL for the stored session: it ends that session, signs the browser out and lands on the
  * default sign-out URI set in the dashboard (the device page in Production), where a bare AuthKit /api/logout, having
  * no session, falls back to the app homepage. The session id is the access token's `sid` claim; the token is decoded
- * only to read it, unverified, and is never printed. Absent when there is no session or the token names no session.
+ * only to read it, unverified, and is never printed. Absent when there is no session, the token names no session or the token endpoint is not WorkOS's.
  */
 export function endSessionUri(c) {
     if (!c || !endpointOk(c.token_endpoint))
+        return undefined;
+    // The URL is WorkOS's: build it only for WorkOS's API or the AuthKit domain the session signed in on.
+    const tokenHost = new URL(c.token_endpoint).host;
+    if (tokenHost !== "api.workos.com" && tokenHost !== c.sign_in_host)
         return undefined;
     const parts = c.access_token.split(".");
     if (parts.length !== 3)
