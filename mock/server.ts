@@ -203,7 +203,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return t;
   };
   const issue = (email: string) => {
-    const access_token = randomBytes(16).toString("hex");
+    // Shaped like a WorkOS access token, a JWT whose sid claim names the session; the signature is not checked.
+    const claims = Buffer.from(JSON.stringify({ sid: `session_${randomBytes(8).toString("hex").toUpperCase()}` })).toString("base64url");
+    const access_token = `eyJhbGciOiJub25lIn0.${claims}.${randomBytes(16).toString("hex")}`;
     const refresh_token = randomBytes(16).toString("hex");
     accessTokens.set(access_token, { email, expired: false });
     refreshTokens.set(refresh_token, email);

@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { DalmatianError } from "../errors.js";
 import { api, baseUrl, clientId, discover, endpointOk, LOGIN_HINT, oauthPost, sameApi, signupGone, signupInUse } from "../api.js";
-import { clearCredentials, clearSignedOut, readCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate, writeSignedOut } from "../config.js";
+import { type Credentials, clearCredentials, clearSignedOut, readCredentials, readPrivate, readSignup, signupExpired, removePrivate, writeCredentials, writePrivate, writeSignedOut } from "../config.js";
 import type { Io } from "../main.js";
 import { emit, utc } from "../output.js";
 import { NO_TEAM } from "../team.js";
@@ -27,6 +27,24 @@ export function switchAccountUri(verificationUri: unknown): string | undefined {
   return new URL("/api/logout", verificationUri).href;
 }
 
+/**
+ * WorkOS's documented logout URL for the stored session: it ends that session, signs the browser out and lands on the
+ * default sign-out URI set in the dashboard (the device page in Production), where the bare /api/logout above, having
+ * no session, falls back to the app homepage. The session id is the access token's `sid` claim; the token is decoded
+ * only to read it, unverified, and is never printed. Absent when there is no session or the token names no session.
+ */
+export function endSessionUri(c: Credentials | null): string | undefined {
+  if (!c || !endpointOk(c.token_endpoint)) return undefined;
+  const parts = c.access_token.split(".");
+  if (parts.length !== 3) return undefined;
+  let sid: unknown;
+  try { sid = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"))?.sid; } catch { return undefined; }
+  if (typeof sid !== "string" || !/^[A-Za-z0-9_]{1,128}$/.test(sid)) return undefined;
+  const u = new URL("/user_management/sessions/logout", c.token_endpoint);
+  u.searchParams.set("session_id", sid);
+  return u.href;
+}
+
 export async function loginStart(io: Io, json: boolean): Promise<void> {
   const base = baseUrl(io);
   const found = await discover(io);
@@ -40,7 +58,10 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
     || (!complete && typeof d.verification_uri !== "string")) {
     throw new DalmatianError("unavailable", "the API did not issue a device code");
   }
+  // The pending login and the session it becomes keep the bare link; a stored session's own logout URL is only shown.
   const sw = switchAccountUri(complete ? d.verification_uri_complete : d.verification_uri);
+  const stored = readCredentials(io);
+  const show = (stored && sameApi(io, stored.api_url) ? endSessionUri(stored) : undefined) ?? sw;
   const pending: Pending = {
     api_url: base, client_id, ...ep, device_code: d.device_code,
     interval: Number(d.interval) > 0 ? Number(d.interval) : 5,
@@ -50,8 +71,8 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
   writePrivate(io, PENDING, JSON.stringify(pending));
   const open = complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`;
   emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in,
-    ...(sw && { switch_account_uri: sw }) },
-    sw ? `${open}\nTo sign in as a different account than this browser uses, first open ${sw}\nthen the link above` : open);
+    ...(show && { switch_account_uri: show }) },
+    show ? `${open}\nTo sign in as a different account than this browser uses, first open ${show}\nthen the link above` : open);
 }
 
 /** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
@@ -118,7 +139,7 @@ export async function logout(io: Io, args: string[], json: boolean): Promise<voi
   const s = readSignup(io);
   const kept = s && !signupExpired(s) ? s : null;
   // The browser stays signed in to the identity provider, so a later login would sign straight back in as this person.
-  const sw = switchAccountUri(creds?.switch_account_uri);
+  const sw = endSessionUri(creds) ?? switchAccountUri(creds?.switch_account_uri);
   emit(io, json, { signed_out: true, ...(kept && { unclaimed_team: { slug: kept.team } }), ...(sw && { switch_account_uri: sw }) },
     `signed out${kept ? `; the unclaimed account ${kept.team} is kept, claim it with: dalmatian claim` : ""}`
     + (sw ? `\nyour browser may still be signed in; to sign in as another account, open ${sw} before dalmatian login` : ""));

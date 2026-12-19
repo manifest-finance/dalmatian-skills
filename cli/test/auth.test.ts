@@ -45,11 +45,39 @@ test("login says which account signed in and how to change it", async () => {
   assert.deepEqual(JSON.parse(ctx.out()), { signed_in: true, email: "dev@example.com" });
 });
 
-test("logout prints the link that signs the browser out too", async () => {
+const sidOf = (token: string): string => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sid;
+const endSession = (sid: string) => `${ctx.mock.url}/user_management/sessions/logout?session_id=${sid}`;
+
+// The provider's documented logout URL ends the stored session and lands on the configured sign-out URI; a bare
+// /api/logout has no session and lands on the app homepage instead (#50).
+test("logout prints the provider's logout URL for the stored session, never the token", async () => {
   await loginViaDeviceFlow(ctx);
+  const { access_token } = JSON.parse(readFileSync(credsPath(), "utf8")); const sid = sidOf(access_token);
+  assert.match(sid, /^session_/);
   assert.equal(await ctx.dalmatian("logout"), 0);
-  assert.equal(ctx.out(), `signed out\nyour browser may still be signed in; to sign in as another account, open ${ctx.mock.url}/api/logout before dalmatian login\n`);
+  assert.equal(ctx.out(), `signed out\nyour browser may still be signed in; to sign in as another account, open ${endSession(sid)} before dalmatian login\n`);
+  assert.equal(ctx.out().includes(access_token), false);
   await loginViaDeviceFlow(ctx);
+  const again = sidOf(JSON.parse(readFileSync(credsPath(), "utf8")).access_token);
+  assert.equal(await ctx.dalmatian("logout", "--json"), 0);
+  assert.deepEqual(JSON.parse(ctx.out()), { signed_out: true, switch_account_uri: endSession(again) });
+});
+
+test("login --start while signed in offers the provider's logout URL for the stored session", async () => {
+  await loginViaDeviceFlow(ctx);
+  const sid = sidOf(JSON.parse(readFileSync(credsPath(), "utf8")).access_token);
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+  assert.equal(JSON.parse(ctx.out()).switch_account_uri, endSession(sid));
+});
+
+test("a stored token with no session id falls back to the bare sign-out link", async () => {
+  await loginViaDeviceFlow(ctx);
+  const c = JSON.parse(readFileSync(credsPath(), "utf8"));
+  for (const access_token of ["opaque", "a.!!!.b", `x.${Buffer.from(JSON.stringify({ sid: "a b" })).toString("base64url")}.y`]) {
+    writeFileSync(credsPath(), JSON.stringify({ ...c, access_token }));
+    assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0);
+    assert.equal(JSON.parse(ctx.out()).switch_account_uri, `${ctx.mock.url}/api/logout`, access_token);
+  }
   assert.equal(await ctx.dalmatian("logout", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()), { signed_out: true, switch_account_uri: `${ctx.mock.url}/api/logout` });
 });
