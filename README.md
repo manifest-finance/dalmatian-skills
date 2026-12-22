@@ -1,30 +1,63 @@
 # Dalmatian
 
-Dalmatian watches smart contracts on Ethereum mainnet and sends alerts to Discord, Slack or a webhook. You choose which events, function calls and transactions to watch; Dalmatian runs the monitors. It only alerts: it never signs a transaction, pauses a contract or blocks anything.
+Dalmatian is for teams with smart contracts on Ethereum mainnet: your coding agent sets up monitors for them, and Dalmatian sends an alert to Discord, Slack or a webhook when one matches.
 
-It is built to be set up by a coding agent. The agent reads your contracts, proposes monitors with a severity and a reason for each, and shows you a plan. Nothing goes live until you approve that plan.
+You choose which events, function calls and transactions to watch. The agent reads your contracts, proposes monitors with a severity and a reason for each, and shows you a plan. Nothing goes live until you approve that plan. Dalmatian only alerts: it never signs a transaction, pauses a contract or blocks anything.
 
-This repository holds:
+**Website:** [usedalmatian.com](https://usedalmatian.com)
 
-- `dalmatian`, the command line tool (`cli/`);
-- six agent skills that drive it (`skills/`);
-- the API contract (`api/openapi.yaml`) and a mock API server for local development (`mock/`).
+**Pricing:** Free is $0 for 10 monitors. Pro is $99 a month for 100 monitors. An account opened without a sign-in holds 3 until you claim it. See [pricing](https://usedalmatian.com/pricing).
 
-**Status: preview.** The command uses the hosted API, `https://api.usedalmatian.com`, by default, and the package is not on npm. The npm package named `dalmatian` is an unrelated project: install with the command below, not `npm install -g dalmatian`.
+**Status: preview.** The package is not on npm. The npm package named `dalmatian` is an unrelated project, so install with the commands below, not `npm install -g dalmatian`.
+
+## Where things live
+
+| What | Where | Licence |
+| --- | --- | --- |
+| The `dalmatian` command, the agent skills, the API contract and a mock API | This repository: [`cli/`](cli), [`skills/`](skills), [`api/openapi.yaml`](api/openapi.yaml), [`mock/`](mock) | PolyForm Shield 1.0.0 |
+| The API behind the hosted service | [manifest-finance/dalmatian](https://github.com/manifest-finance/dalmatian) | PolyForm Shield 1.0.0 |
+| The engine that watches the chain, a modified OpenZeppelin Monitor | [manifest-finance/dalmatian-engine](https://github.com/manifest-finance/dalmatian-engine) | AGPL-3.0 |
+
+You do not need the API or engine repositories to use Dalmatian: the command uses the hosted API, `https://api.usedalmatian.com`, by default.
+
+## Choose a way in
+
+| You have | Use |
+| --- | --- |
+| A coding agent with a terminal, such as Claude Code or Codex | [Quick start with an agent](#quick-start-with-an-agent) |
+| A chat without a terminal on your machine, such as Claude on the web | [Quick start in a chat](#quick-start-in-a-chat) |
+| A terminal and no agent | [Quick start by hand](#quick-start-by-hand) |
 
 ## Quick start with an agent
 
-Start your agent (Claude Code, Codex or another agent with a terminal) in the repository whose contracts you want to watch, and paste:
+Start your agent in the repository whose contracts you want to watch, and paste:
 
 ```text
 Read https://api.usedalmatian.com/start.md and follow it to set me up with Dalmatian.
 ```
 
-The agent installs the command and the skills, opens an account for you without a sign-in, and proposes the first monitors. You approve the plan, and the monitors start. Three things stay with you:
+[start.md](https://api.usedalmatian.com/start.md) is a page of instructions for the agent. It can change, so open it first if you want to see exactly what the agent will read. It has the agent:
+
+1. Install the `dalmatian` command globally, if it is missing: `npm install -g github:manifest-finance/dalmatian-skills`. This needs Node 20 or later.
+2. Ask where to put the six [agent skills](#agent-skills), then install them with `npx skills@1.5.18`, a third-party installer from npm. The default is your home directory, for all your projects; the other choice is the current project only. It asks before replacing a `dalmatian-*` skill you already have.
+3. Follow the `dalmatian-get-started` skill. It signs you in, or runs `dalmatian signup` to open an account without a sign-in if you have none, and proposes the first monitors.
+
+The command and the skills both come from the `main` branch of this repository. After you approve a plan, the agent also adds a short note to your `AGENTS.md` or `CLAUDE.md` saying the repository is watched; it does not commit it.
+
+Three things stay with you:
 
 - **The plan.** The agent shows the output of `dalmatian plan` and asks `Apply this plan?`. Read it before you answer: nobody on the Dalmatian team reviews a monitor before it goes live.
 - **The alert channel.** A webhook URL is a secret, so you add a channel yourself, in your own terminal, at a hidden prompt: `dalmatian channel add <name> --type discord`. For the agent, a channel is offered, not required: without one, alerts are read with `dalmatian alerts` or by asking the agent.
 - **The account.** An account opened without a sign-in is temporary until you claim it. See [Accounts](#accounts).
+
+## Quick start in a chat
+
+Without a terminal, Dalmatian works through a connector that you add once.
+
+- **Claude:** follow the steps at [api.usedalmatian.com/connect](https://api.usedalmatian.com/connect), then ask for an alert in plain words. On a Team or Enterprise plan, an Owner adds the connector for the organization first.
+- **Another product:** if it accepts custom MCP connectors, add `https://api.usedalmatian.com/mcp`.
+
+You sign in to Dalmatian when you connect. The chat needs neither the command nor the skills.
 
 ## Quick start by hand
 
@@ -102,13 +135,15 @@ You need Node 20 or later.
 
 `dalmatian signup` opens an account with no sign-in. It stores the account's token in `signup.json` in the configuration directory, readable by you only, and prints the team slug and the claim and deletion dates in UTC.
 
-| | Unclaimed account | Claimed account (`personal` plan) |
+| | Unclaimed account | Claimed account (Free plan) |
 | --- | --- | --- |
 | Monitors | 3 | 10 |
 | Lifetime | Monitors stop after 14 days; the account is deleted after 30 days, or after 24 hours if it has no monitor by then | No expiry |
 | Channels | `discord` and `slack` | `discord`, `slack` and `webhook` |
 | Function-call monitors | No | Yes |
-| Paid plans | No | Yes, with `dalmatian upgrade` |
+| Pro plan | No | Yes, with `dalmatian upgrade` |
+
+The command and the API call the Free plan `personal` and the Pro plan `pro`.
 
 Until it is claimed, `dalmatian upgrade` is refused for the account, it cannot watch function calls (plan and apply refuse a monitor with `functions`), and a `webhook` channel is refused.
 
@@ -120,53 +155,58 @@ The agent skills open an account only when `dalmatian whoami` shows you are not 
 
 ## Agent skills
 
-Six skills under `skills/` let a coding agent drive the `dalmatian` command. You describe what you want; the agent picks the skill.
+You describe what you want; the agent picks the skill. None of them applies a plan before you approve it. [docs/skills.md](docs/skills.md) says what each one does and will not do.
 
-- `dalmatian-get-started`: the entry point for a new user, or for "set up Dalmatian for me". It finds the first step not done yet (installed and configured, signed in or an account opened without one, in a team, a first monitor, a first alert) and does or offers the next one: it signs you in through `dalmatian-setup`, has you join a team by typing your invite code at a hidden prompt in your own terminal, or creates one when you ask, offers a channel, which you add in your own terminal, and hands the first monitor to `dalmatian-monitor`. It never applies monitors itself.
-- `dalmatian-setup`: first use, or when a command reports you are not signed in: checks the `dalmatian` command is installed, asks for a corrected `DALMATIAN_API_URL` if the one set is refused, or for `DALMATIAN_CLIENT_ID` if the API names no client id, and runs the device-flow sign-in, showing you the link and code. When you are signed in but in no team, it sends you to `dalmatian-get-started`. It never writes or applies monitors.
-- `dalmatian-monitor`: adds monitors for a smart contract and updates monitors you ask about. Each monitor sends to alert channels the team already has: the skill lists them and uses the one you name, or asks which to use. It never creates a channel; you add a missing one in your own terminal with `dalmatian channel add`, as `dalmatian-setup` also asks. It never deletes a monitor or prunes; a removal or rename goes to `dalmatian-tune`.
-- `dalmatian-tune`: changes existing monitors: thresholds, severity, channels, silencing (`enabled: false`), renaming or removal. It is the only skill that removes or renames, and it does that from a private file so no other session can replace the plan you approve.
-- `dalmatian-upgrade`: buys a paid plan when the team is at its monitor limit and you agree, or when you ask. It shows you the Stripe Checkout link to pay, follows the payment, and on success goes back to the plan that did not fit. `dalmatian-monitor` and `dalmatian-tune` ask before handing over; none of the skills upgrades unasked. It also gives you the billing link to cancel or update the card. It keeps the team or file of the plan that did not fit, so it never upgrades a different team. While billing is off on a deployment, it says upgrades are unavailable and stops.
-- `dalmatian-feedback`: reports a bug, asks for a feature or passes on feedback to the Dalmatian team with `dalmatian feedback`. The other skills offer it when they hit something they cannot fix; it shows you the team, the message and any context it will send, and sends only after you say yes, and it keeps tokens, webhook URLs and keys out of it. When you ask for something Dalmatian cannot do, it records that as a feature gap without asking and tells you in one line.
+| Skill | Use it to |
+| --- | --- |
+| `dalmatian-get-started` | Set up Dalmatian from wherever you are; the entry point for a new user |
+| `dalmatian-setup` | Check the command is installed and sign in |
+| `dalmatian-monitor` | Add monitors for a contract, or update ones you ask about |
+| `dalmatian-tune` | Change thresholds, severity or channels; silence, rename or remove a monitor |
+| `dalmatian-upgrade` | Move to Pro, or get the link to cancel or update the card |
+| `dalmatian-feedback` | Report a bug, ask for a feature or send feedback |
 
-Install them in Claude Code:
+### Install the skills
+
+The agent quick start does this for you. To do it yourself, install the command first:
 
 ```sh
+npm install -g github:manifest-finance/dalmatian-skills
+```
+
+Then install the skills one of these ways, not both, so your agent does not list each skill twice.
+
+**Claude Code and Codex**, with the installer the quick start uses. It replaces any `dalmatian-*` skills already in the place it installs to, edits included.
+
+```sh
+# For all your projects: ~/.agents/skills/ and ~/.claude/skills/ (or $CLAUDE_CONFIG_DIR/skills/ when that is set)
+npx --yes skills@1.5.18 add manifest-finance/dalmatian-skills --agent claude-code codex --yes --global
+
+# Or for one project, from its root: .agents/skills/, .claude/skills/ and skills-lock.json
+npx --yes skills@1.5.18 add manifest-finance/dalmatian-skills --agent claude-code codex --yes
+```
+
+**Claude Code only**, as a plugin:
+
+```text
 /plugin marketplace add manifest-finance/dalmatian-skills
 /plugin install dalmatian@manifest-dalmatian
 ```
 
-Codex and opencode: copy the six directories into `.agents/skills/` of the repository you start the agent in. From a clone of this repository, with `/path/to/your/repo` replaced by that repository's path. Keep the quotes, so a path with spaces stays one argument:
+Then tell the agent: `get me started with Dalmatian`.
 
-```sh
-REPO="/path/to/your/repo"
-mkdir -p "$REPO/.agents/skills"
-for s in skills/dalmatian-*/; do rm -rf "$REPO/.agents/skills/$(basename "$s")"; cp -R "$s" "$REPO/.agents/skills/"; done
-```
+The skills were run in Claude Code and Codex. opencode is expected to work from a project's `.agents/skills/`, but it was not run.
 
-This touches only the six `dalmatian-*` directories: other skills in `.agents/skills/` are left as they are. The `rm -rf` line removes an earlier copy of these six, so files dropped in a newer version do not linger; it does nothing on a first install. Then start the agent in that repository (`cd "$REPO"`), not in the clone of this repository.
-
-The skills and the command install separately, so one can be newer than the other. Each skill starts with `dalmatian version --min <version>`. When the command is missing or older, the skill tells you to run `npm install -g github:manifest-finance/dalmatian-skills` and stops. Updating the skills therefore usually means reinstalling the command too.
-
-The skills were run in Claude Code and Codex. opencode is expected to work the same way from `.agents/skills`, but it was not run.
+The skills and the command install separately, so one can be newer than the other. Each skill starts with `dalmatian version --min <version>`. When the command is missing or older, the skill tells you to run the `npm install -g` command above and stops. Updating the skills therefore usually means reinstalling the command too.
 
 ## Configuration
 
-The command needs no configuration to reach the hosted API.
-
-| Variable | Meaning |
-| --- | --- |
-| `DALMATIAN_API_URL` | The API to use. Optional: when it is unset or empty, the CLI uses the hosted API, `https://api.usedalmatian.com`. Set it for the local mock or another deployment. The hosted API also answers at its earlier address, `https://azwqgjrqh4.execute-api.us-east-2.amazonaws.com`, the default before 0.8.0, and the CLI treats the two as one API: a session, unclaimed account or pending login stored under either is used at the other, and a `DALMATIAN_API_URL` set to the earlier address keeps working. It must be `https`, or plain `http` only on a loopback address such as `127.0.0.1` (the local mock). Any other URL is refused with exit status 2 before a request is sent, so the token and channel secrets are not sent over plain http to another host. |
-| `DALMATIAN_CLIENT_ID` | The OAuth client id `dalmatian login` sends to the identity provider. Optional: when it is unset, `login` takes the `client_id` that the API's discovery document, `<API URL>/.well-known/oauth-authorization-server`, names. It is not a secret. Set it to override that id or for a deployment whose discovery document names none, where `login` otherwise exits 2 naming `DALMATIAN_CLIENT_ID`. The local mock names and accepts `dalmatian-cli`. A session keeps the id it was issued to for refreshes. |
-| `DALMATIAN_TOKEN` | A bearer token for CI jobs and agent members. When it is set, the CLI sends it as is: it does not read the stored credentials file and does not refresh the token. It needs `DALMATIAN_API_URL` set too, even for the default API: the CLI never sends it there unasked, so a token meant for another deployment is not sent to the default one by mistake (exit 2 instead). |
-| `DALMATIAN_SKILL` | The agent skill running the command, such as `dalmatian-monitor`. Each skill sets it on the commands it runs; leave it unset when you run the CLI yourself. A value that is not a lowercase skill name is not sent. |
-| `XDG_CONFIG_HOME` | The CLI keeps credentials, a pending login, saved plans and records of the last `pull` or `apply`, and the unclaimed account `dalmatian signup` opened (`signup.json`, readable by you only), in `$XDG_CONFIG_HOME/dalmatian`, or `~/.config/dalmatian` when it is not set. |
-
-### Usage data
-
-Every API call the CLI makes carries three headers so the Dalmatian operators can count which commands and skills are used: `Dalmatian-Client` (`cli/<version>`), `Dalmatian-Command` (the command and its subcommand, such as `token issue`) and `Dalmatian-Skill` (from `DALMATIAN_SKILL`, when set). They name the command only, never its arguments, flags, files or output. The API counts them per team; it does not track individual people.
+The command needs no configuration to reach the hosted API. [docs/configuration.md](docs/configuration.md) lists the environment variables, such as `DALMATIAN_TOKEN` for CI jobs, where credentials are stored, and the usage data the command sends.
 
 ## Commands
+
+<details>
+<summary>Every command and its options</summary>
 
 Every command accepts `--json`, which prints a machine-readable result and writes errors as JSON to standard output.
 
@@ -201,7 +241,12 @@ A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that fil
 
 `dalmatian.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 
+</details>
+
 ## Exit status
+
+<details>
+<summary>Every exit code</summary>
 
 | Code | Name | Meaning |
 | --- | --- | --- |
@@ -224,31 +269,26 @@ A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that fil
 | 23 | `team_not_empty` | The team still has monitors, a live subscription or an upgrade in progress, so it cannot be deleted |
 | 24 | `rate_limited` | `signup`: sign-up is limited, or the API does not offer it; sign in instead, and do not retry in a loop |
 
+</details>
+
 ## Development
 
-```sh
-npm install
-npm test              # compiles, then runs the CLI and mock tests
-npm run mock          # the mock API on http://127.0.0.1:48611; it approves every login automatically
-```
-
-To use the command against the mock, in another shell:
-
-```sh
-export DALMATIAN_API_URL=http://127.0.0.1:48611
-dalmatian login         # no browser step is needed against the mock
-dalmatian whoami        # shows the signed-in user and the team acme
-```
-
-The mock keeps its data in memory, so it starts empty each time. `npm run mock -- --no-billing` answers `dalmatian upgrade` as a deployment without Stripe configured does. Without it, upgrades use an in-memory stand-in for Stripe: the Checkout links it prints do not open a real page.
-
-- **Committed build.** `dist/cli/src` is what `npm install -g` installs. When you change `cli/src`, run `npm run compile` and commit the regenerated directory with it. `npm run check:dist` rebuilds from scratch and fails if the committed copy differs. Do not add a `prepare`, `prepack`, `build`, `preinstall`, `install` or `postinstall` script: any of them makes npm run a nested install in its temporary clone, which breaks `npm install -g`.
-- **Version.** `package.json` is the only place to set it; sync `package-lock.json` with `npm install`. Bump it whenever the skills start to rely on a command, option or output the previous release did not have. `npm run compile` writes the version into the guard block of every `SKILL.md` and into `.claude-plugin/`; edit the guard's text in `scripts/sync-version.mjs`, never in a skill.
-- **Contract.** `api/openapi.yaml` is the API contract. The mock implements it, and the mock's tests check every response against it.
-- **Scenarios.** `scenarios/` holds the prompts and checks used to test the skills. `fixtures/sample-protocol` is an invented protocol used by them.
+[docs/development.md](docs/development.md) covers running the tests, the mock API and the committed build. Issues are welcome; pull requests are not accepted yet. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Licence
 
-This software is source available under [PolyForm Shield 1.0.0](LICENSE). You may use, change and share this software for any purpose except providing a product that competes with Dalmatian or with another product Villcaso Corporation provides using it.
+This repository is source available, under [PolyForm Shield 1.0.0](LICENSE). In plain language:
+
+**You may:**
+
+- use it for any purpose the noncompete below does not rule out, including commercially and inside your company;
+- read it, change it and build on it;
+- share it, changed or not, if you pass on the licence (or its URL) and the `Required Notice` line below.
+
+**You may not:**
+
+- use it to provide a product or service that competes with it, or with any product that Villcaso Corporation or any of its affiliates provides using it. This applies even if yours is free of charge or works through a different kind of interface.
+
+This is a summary, not the licence and not legal advice. Where they differ, [LICENSE](LICENSE) applies.
 
 Required Notice: Copyright Villcaso Corporation (https://usedalmatian.com)
