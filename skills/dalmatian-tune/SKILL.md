@@ -27,7 +27,7 @@ A change goes live when `dalmatian apply` runs; nobody on the Dalmatian team rev
    | Narrow `transaction.expression` | Transactions that no longer match it, whatever event or call they carry |
    | Remove an entry from `events` or `functions` | Every occurrence of that event or call. If no event or function would be left, propose `enabled: false` or removal instead: a monitor left with only its `transaction` block matches every such transaction |
    | Remove an entry from `addresses` | Everything at that contract. A monitor left with one contract takes `address` in place of `addresses` |
-   | Add a `check` | Each event on its own; the monitor alerts only when the check's condition is met. Dalmatian runs only `eoa_approval` today; a monitor with any other check never alerts (`dalmatian-monitor/patterns.md`, Checks), so do not propose one |
+   | Add a `check` | Each event on its own; the monitor alerts only when the check's condition is met. The check decides which event the monitor watches (`dalmatian-monitor/patterns.md`, Checks) |
    | Raise a check's threshold | Activity between the old and the new threshold |
    | Lower the `severity` | Nothing; the alerts arrive at the lower severity |
    | Move the `channels` | Nothing; the alerts go to the other channel |
