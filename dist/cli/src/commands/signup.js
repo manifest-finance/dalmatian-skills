@@ -18,10 +18,10 @@ export async function signup(io, args, json) {
     // A session stored for another API does not count here; signing up leaves it as it is.
     if (signedIn(io))
         throw new DalmatianError("usage", "you are signed in; sign up is for use without an account");
-    // A person whose session ended or who signed out has an account: a second one only when they ask for it by name.
+    // This machine was signed in before (the account may have no team): a second account only when asked for by name.
     const out = readSignedOut(io);
     if (out && sameApi(io, out.api_url) && !values["new-account"]) {
-        throw new DalmatianError("usage", `${out.reason === "ended" ? "your session ended" : "you signed out"}, so there is an account to sign in to; `
+        throw new DalmatianError("usage", `${out.reason === "ended" ? "your session ended" : "you signed out"}; this machine was signed in before, so sign in with that account; `
             + `${LOGIN_HINT}. To open a second, separate account without a sign-in instead, run: dalmatian signup --new-account`);
     }
     const old = readSignup(io);

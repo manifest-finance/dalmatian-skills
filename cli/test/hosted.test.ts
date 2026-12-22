@@ -159,7 +159,7 @@ for (const [from, to] of [[LEGACY_API_URL, DEFAULT_API_URL], [DEFAULT_API_URL, L
     assert.equal(await ctx.dalmatian("whoami"), EXIT.unauthorized);
     assert.match(ctx.err(), /error\[unauthorized\]: signed out;/);
     assert.equal(await ctx.dalmatian("signup"), EXIT.usage);
-    assert.match(ctx.err(), /you signed out, so there is an account to sign in to/);
+    assert.match(ctx.err(), /you signed out; this machine was signed in before, so sign in with that account/);
 
     await ctx.dalmatian("login", "--start", "--json");
     ctx.mock.approve(JSON.parse(ctx.out()).user_code);

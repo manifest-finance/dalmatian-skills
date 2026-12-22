@@ -260,7 +260,7 @@ test("signup refuses after an ended session or a logout unless --new-account is 
   await loginViaDeviceFlow(ctx); ctx.mock.revokeAllTokens();
   assert.equal(await ctx.dalmatian("whoami"), EXIT.unauthorized);
   assert.equal(await ctx.dalmatian("signup"), EXIT.usage);
-  assert.match(ctx.err(), /your session ended, so there is an account to sign in to; run: dalmatian login[^\n]*dalmatian signup --new-account/);
+  assert.match(ctx.err(), /your session ended; this machine was signed in before, so sign in with that account; run: dalmatian login[^\n]*dalmatian signup --new-account/);
   assert.equal(existsSync(join(dir(), "signup.json")), false);
   assert.equal(await ctx.dalmatian("signup", "--new-account"), 0, ctx.err());
   assert.ok(existsSync(join(dir(), "signup.json")));
@@ -271,7 +271,8 @@ test("signup refuses after an ended session or a logout unless --new-account is 
     await loginViaDeviceFlow(fresh);
     assert.equal(await fresh.dalmatian("logout"), 0);
     assert.equal(await fresh.dalmatian("signup"), EXIT.usage);
-    assert.match(fresh.err(), /you signed out, so there is an account to sign in to; /);
+    assert.match(fresh.err(), /you signed out; this machine was signed in before, so sign in with that account; /);
+    assert.doesNotMatch(fresh.err(), /there is an account to sign in to/);
   } finally { await fresh.close(); }
 });
 

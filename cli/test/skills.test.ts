@@ -148,8 +148,11 @@ test("dalmatian-get-started opens an account without a sign-in only under the op
   assert.match(s, /Claim only when the user asks, or says yes to your offer/);
   // An ended session has its own message: that user is signed in, not given a new account.
   assert.doesNotMatch(s, /cannot tell them apart|covers both a new user and a person whose session ended/);
-  assert.match(s, /Exit 10 with a message saying `your session ended` or `signed out`, or any exit 10 after a command in this conversation said so: the user had an account\.[^\n]*do not open a new account/);
-  assert.match(s, /\| 10 \|[^\n]*`your session ended` or `signed out`: the user had an account[^\n]*sign in after `your session ended` or `signed out`/);
+  assert.match(s, /Exit 10 with a message saying `your session ended` or `signed out`, or any exit 10 after a command in this conversation said so: this machine was signed in before; sign in again\. The account may have no team\.[^\n]*do not open a new account\. After sign-in, run `dalmatian whoami --json`: if it shows no team \(`teams` is `\[\]`\), go on with step 3 for a user with no team instead of assuming one exists/);
+  assert.match(s, /\| 10 \|[^\n]*`your session ended` or `signed out`: this machine was signed in before; the account may have no team[^\n]*sign in after `your session ended` or `signed out`, then run `dalmatian whoami --json` and go to step 3 if it shows no team/);
+  // An ended session proves a past sign-in on this machine, not an account with a team.
+  assert.doesNotMatch(s, /the user had an account|the user has an account|that user has an account/);
+  assert.match(s, /The session ended, so after sign-in the user has a team\." \| The account may have no team/);
   assert.match(s, /If you already have a Dalmatian account, tell me and I will sign you in instead; this new account can then be claimed into yours with `dalmatian claim`, or left to expire\./);
   assert.ok(s.includes("| 24 |"), "exit 24");
   assert.match(s, /\| 24 \|[^\n]*`rate_limited`[^\n]*sign in[^\n]*never retry in a loop/i);
@@ -231,7 +234,8 @@ test("claiming on request has a way in: the get-started description names it", (
 test("one rule for exit 10: dalmatian-setup sends a new user to get-started step 2 and signs in an ended session", () => {
   const s = skill("dalmatian-setup");
   assert.match(s, /Any other exit 10: if the user has said they have a Dalmatian account or asked to sign in, or the request that brought you here needs a team that already exists \([^)]*\), sign in with step 3; a new account has no such team\. Otherwise go to step 2 of the `dalmatian-get-started` skill, which opens an account without a sign-in, then come back to step 5 here\./);
-  assert.match(s, /If it exits 10 with a message saying `your session ended` or `signed out`, or a command in this conversation exited 10 saying so, the user had an account: sign in with step 3/);
+  assert.match(s, /If it exits 10 with a message saying `your session ended` or `signed out`, or a command in this conversation exited 10 saying so, this machine was signed in before; sign in again with step 3\. The account may have no team: step 5 runs `dalmatian whoami --json`, and if it shows no team, go on as for a user with no team instead of assuming one exists/);
+  assert.doesNotMatch(s, /the user had an account/);
 });
 
 // Sign-up without an account (skills side).
