@@ -28,15 +28,25 @@ export async function readPlans(io: Io): Promise<CataloguePlan[] | null> {
 export function priceText(price: Price | null, purchasable: boolean): string {
   if (!purchasable) return "not for sale";
   if (!price) return "price not available";
+  const unit = p(price.interval);
+  const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
+  return `${amountText(price)} ${every}`;
+}
+
+/** A price in short form, such as "29.00 USD/month", for a line that already says what it is. */
+export function rateText(price: Price): string {
+  const unit = p(price.interval);
+  return price.interval_count === 1 ? `${amountText(price)}/${unit}` : `${amountText(price)} every ${price.interval_count} ${unit}s`;
+}
+
+/** The amount and currency, such as "29.00 USD"; the amount is in the currency's smallest unit. */
+function amountText(price: Price): string {
   const currency = p(price.currency).toUpperCase();
   let digits = 2;
   try {
     digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
   } catch { /* an unknown code keeps two decimals */ }
-  const amount = (price.amount / 10 ** digits).toFixed(digits);
-  const unit = p(price.interval);
-  const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
-  return `${amount} ${currency} ${every}`;
+  return `${(price.amount / 10 ** digits).toFixed(digits)} ${currency}`;
 }
 
 /** The catalogue as a table, with the command that buys a plan. */

@@ -76,7 +76,9 @@ test("upgrade prints the link, follows the attempt every 5 seconds and reports t
   onFirstSleep(() => pay());
   assert.equal(await ctx.dalmatian("upgrade", "--plan", "pro"), 0, ctx.err());
   assert.match(ctx.out(), /^Open this link on any device/);
-  assert.match(ctx.out(), /\nteam acme: plan pro, 100 monitors\nsubscription: pro, active; .+\nupgraded: the team is on plan pro with 100 monitors\n$/);
+  assert.match(ctx.out(), /\nteam acme: plan pro, 100 monitors\nsubscription: pro, active; .+\nupgraded: the team is on plan pro with 100 monitors\n/);
+  assert.match(ctx.out(), /\nprice: 29\.00 USD per month, renews automatically until canceled; next renewal \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\n/);
+  assert.match(ctx.out(), /\nto cancel: a team owner runs dalmatian billing; canceling stops it at the end of the paid period\n$/);
   assert.match(ctx.err(), /waiting for the upgrade \(pending\)/);
   assert.deepEqual(ctx.sleeps, [5000]);
   assert.equal(await ctx.dalmatian("whoami"), 0);
@@ -90,7 +92,8 @@ test("upgrade --json prints the attempt, then the final status, one JSON line ea
   assert.equal(attempt.state, "pending");
   const { team, link_expired, ...upgrade } = attempt;
   assert.deepEqual(final, { team, upgrade: { ...upgrade, state: "complete" }, plan: "pro", limit: 100, timed_out: false,
-    subscription: { plan: "pro", status: "active", current_period_end: final.subscription.current_period_end } });
+    subscription: { plan: "pro", status: "active", current_period_end: final.subscription.current_period_end },
+    price: { amount: 2900, currency: "usd", interval: "month", interval_count: 1 } });
   assert.match(final.subscription.current_period_end, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(ctx.err(), "");
 });
@@ -128,7 +131,7 @@ test("a status read that fails with a 5xx is tried again on the polling cadence,
   assert.equal(await ctx.dalmatian("upgrade", "status", "--wait"), 0, ctx.err());
   assert.match(ctx.err(), /could not read the upgrade status \(busy\); trying again/);
   assert.deepEqual(ctx.sleeps, [5000]);
-  assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\n$/);
+  assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\nprice: .+\nto cancel: .+\n$/);
 });
 
 test("status reads that keep failing after a successful read end the wait at the deadline, exit 0, with the state last read", async () => {
@@ -322,7 +325,7 @@ test("the next command names the team when --team chose it", async () => {
   assert.equal(await ctx.dalmatian("upgrade", "--plan", "pro", "--team", "acme"), EXIT.already_subscribed);
   assert.match(ctx.err(), /run: dalmatian billing --team acme; /);
   assert.equal(await ctx.dalmatian("upgrade", "status", "--team", "acme"), 0);
-  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, active; the current period ends at .+ UTC; to cancel, update the card or see invoices, a team owner runs: dalmatian billing --team acme\nupgraded: the team is on plan pro with 100 monitors\n$/);
+  assert.match(ctx.out(), /^team acme: plan pro, 100 monitors\nsubscription: pro, active; the current period ends at .+ UTC; to cancel, update the card or see invoices, a team owner runs: dalmatian billing --team acme\nupgraded: the team is on plan pro with 100 monitors\nprice: .+\nto cancel: a team owner runs dalmatian billing --team acme; canceling stops it at the end of the paid period\n$/);
 });
 
 // --- The subscription's billing state, and the portal named where an agent reads the status -------
@@ -342,8 +345,66 @@ test("upgrade status names the subscription, when its period ends, and dalmatian
   const at = new Date(end).toISOString().slice(0, 16).replace("T", " ");
   assert.equal(ctx.out(), "team acme: plan pro, 100 monitors\n"
     + `subscription: pro, active; the current period ends at ${at} UTC; to cancel, update the card or see invoices, a team owner runs: dalmatian billing\n`
-    + "upgraded: the team is on plan pro with 100 monitors\n");
-  assert.doesNotMatch(ctx.out(), /renew/);   // a subscription canceled in the portal stays active until the period ends
+    + "upgraded: the team is on plan pro with 100 monitors\n"
+    + `price: 29.00 USD per month, renews automatically until canceled; next renewal ${at} UTC\n`
+    + "to cancel: a team owner runs dalmatian billing; canceling stops it at the end of the paid period\n");
+  // Without `renews` from the API, the subscription line keeps the period end: canceled in the portal, it stays active until then.
+  assert.doesNotMatch(ctx.out().split("\n")[1], /renew/);
+});
+
+// --- Renews or cancels, as the API states it ------------------------------------------------------------------------
+
+/** The mock's GET /upgrade answer with the subscription fields a newer API adds. */
+function withRenewal(fields: { cancels_at: string | null; renews: boolean }): void {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const r = await realFetch(input, init);
+    if (!/\/upgrade$/.test(String(input)) || (init?.method ?? "GET") !== "GET" || r.status !== 200) return r;
+    const body = await r.json() as { subscription: object | null };
+    return json(200, { ...body, subscription: body.subscription && { ...body.subscription, ...fields } });
+  }) as typeof fetch;
+}
+
+test("a renewing subscription says when it renews and at what price; the completed upgrade adds price, renewal and how to cancel", async () => {
+  await ctx.dalmatian("upgrade", "--plan", "pro", "--start");
+  pay();
+  withRenewal({ cancels_at: null, renews: true });
+  assert.equal(await ctx.dalmatian("billing", "status"), 0, ctx.err());
+  const at = new Date(billingOf().current_period_end!).toISOString().slice(0, 16).replace("T", " ");
+  assert.equal(ctx.out(), "team acme: plan pro, 100 monitors\n"
+    + `subscription: pro, active; renews on ${at} UTC at 29.00 USD/month; to cancel, update the card or see invoices, a team owner runs: dalmatian billing\n`
+    + "upgraded: the team is on plan pro with 100 monitors\n"
+    + `price: 29.00 USD per month, renews automatically until canceled; next renewal ${at} UTC\n`
+    + "to cancel: a team owner runs dalmatian billing; canceling stops it at the end of the paid period\n");
+  assert.equal(await ctx.dalmatian("billing", "status", "--json"), 0, ctx.err());
+  const s = JSON.parse(ctx.out());
+  assert.deepEqual([s.subscription.renews, s.subscription.cancels_at], [true, null]);
+  assert.deepEqual(s.price, { amount: 2900, currency: "usd", interval: "month", interval_count: 1 });
+});
+
+test("a subscription canceled in the portal says it stays on the plan until it ends, and never that it renews", async () => {
+  await ctx.dalmatian("upgrade", "--plan", "pro", "--start");
+  pay();
+  const end = new Date(billingOf().current_period_end!).toISOString();
+  withRenewal({ cancels_at: end, renews: false });
+  assert.equal(await ctx.dalmatian("upgrade", "status", "--team", "acme"), 0, ctx.err());
+  const at = end.slice(0, 16).replace("T", " ");
+  assert.equal(ctx.out(), "team acme: plan pro, 100 monitors\n"
+    + `subscription: pro, active; canceled: stays on plan pro until ${at} UTC, then the team returns to its earlier plan; `
+    + "to undo the cancellation or see invoices, a team owner runs: dalmatian billing --team acme\n"
+    + "upgraded: the team is on plan pro with 100 monitors\n"
+    + `price: 29.00 USD per month; canceled: it does not renew, and the team keeps plan pro until ${at} UTC\n`);
+  assert.doesNotMatch(ctx.out(), /renews (on|automatically)/);
+});
+
+test("a completed upgrade whose plans cannot be read still reports it, pointing at dalmatian plans for the price", async () => {
+  await ctx.dalmatian("upgrade", "--plan", "pro", "--start");
+  pay();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => /\/v1\/plans$/.test(String(input))
+    ? json(503, { error: { code: "unavailable", message: "busy" } }) : realFetch(input, init)) as typeof fetch;
+  assert.equal(await ctx.dalmatian("upgrade", "status"), 0, ctx.err());
+  assert.match(ctx.out(), /\nupgraded: the team is on plan pro with 100 monitors\nprice: see dalmatian plans, renews automatically until canceled; next renewal .+ UTC\nto cancel: /);
+  assert.equal(await ctx.dalmatian("upgrade", "status", "--json"), 0, ctx.err());
+  assert.equal(JSON.parse(ctx.out()).price, null);
 });
 
 test("a failed renewal says the card can be updated with dalmatian billing, and the team keeps its plan", async () => {
@@ -441,7 +502,7 @@ test("a fractional time left still reaches the API: the last capped read is sent
   onFirstSleep(() => pay());
   assert.equal(await ctx.dalmatian("upgrade", "status", "--wait"), 0, ctx.err());
   assert.equal(seen.gets(), 2);
-  assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\n$/);
+  assert.match(ctx.out(), /upgraded: the team is on plan pro with 100 monitors\nprice: .+\nto cancel: .+\n$/);
 });
 
 test("a token refresh on the last poll does not carry the wait past its deadline", async () => {
