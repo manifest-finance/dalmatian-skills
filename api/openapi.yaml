@@ -1409,11 +1409,17 @@ components:
             properties:
               name: { type: string }
               enabled: { type: boolean }
-              # not_running: enabled, but the compiler left it out of the engine's rules, or the engine reports it
-              # not running (its network has stalled, failed or is not watched, or it is missing from the engine's
-              # running rules while a newer version fails to load); `reason` says why.
-              state: { enum: [active, paused, not_running] }
+              # active: enabled, its revision compiled clean and, when the engine's status is fresh, the engine has
+              # loaded that version. paused: disabled. pending: enabled, but its revision is not compiled yet, or it
+              # compiled and the engine still runs an older version; `reason` says which. not_running: enabled, but
+              # the compiler left it out of the engine's rules, or the engine reports it not running (its network has
+              # stalled, failed or is not watched, or it is missing from the engine's running rules while a newer
+              # version fails to load); `reason` says why.
+              state: { enum: [active, paused, pending, not_running] }
               reason: { type: string }
+              # When the compiler last compiled the team's current revision for this monitor's network (ISO 8601);
+              # null when it has not yet. Optional so an older server still conforms.
+              compiled_at: { type: [string, "null"] }
               last_alert_at: { type: [string, "null"] }
               alerts_24h: { type: integer, minimum: 0 }
     Alerts:

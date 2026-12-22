@@ -32,6 +32,13 @@ export interface MockTeam {
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
   /** Compile errors by monitor name at the current revision, as the API records them; an apply that changes the set clears them. */
   notRunning: Record<string, string>;
+  /**
+   * Monitors at the current revision that are not compiled or loaded yet, with the reason status gives, and when the
+   * compiler last compiled the revision. Unset, status sends neither `pending` nor `compiled_at`, as an older
+   * server does; an apply that changes the set clears both.
+   */
+  pending?: Record<string, string>;
+  compiledAt?: string | null;
   /** The team's billing item and upgrade attempts, created by its first upgrade or portal request. */
   billing?: MockBilling;
   /**
@@ -599,6 +606,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       t.monitors = next;
       t.revision += 1;
       t.notRunning = {};
+      delete t.pending;
+      delete t.compiledAt;
       for (const [id, p] of plans) if (p.team === t.slug) plans.delete(id);
     }
     return { status: 200, body: { team: t.slug, revision: t.revision, monitors: t.monitors } };
@@ -610,8 +619,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       const mine = t.alerts.filter((a) => a.monitor === m.name);
       const last = mine.map((a) => a.at).sort().at(-1) ?? null;
       const reason = m.enabled && Object.hasOwn(t.notRunning, m.name) ? t.notRunning[m.name] : undefined;
-      return { name: m.name, enabled: m.enabled, state: !m.enabled ? "paused" : reason !== undefined ? "not_running" : "active",
-        ...(reason !== undefined ? { reason } : {}), last_alert_at: last,
+      const pending = m.enabled && reason === undefined && t.pending && Object.hasOwn(t.pending, m.name) ? t.pending[m.name] : undefined;
+      return { name: m.name, enabled: m.enabled,
+        state: !m.enabled ? "paused" : reason !== undefined ? "not_running" : pending !== undefined ? "pending" : "active",
+        ...(reason !== undefined ? { reason } : pending ? { reason: pending } : {}),
+        ...(t.compiledAt !== undefined ? { compiled_at: t.compiledAt } : {}), last_alert_at: last,
         alerts_24h: mine.filter((a) => Date.parse(a.at) >= day).length };
     }) } };
   });
