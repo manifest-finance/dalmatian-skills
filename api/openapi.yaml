@@ -568,6 +568,55 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/teams/{team}/channels/{name}/test:
+    parameters:
+      - $ref: "#/components/parameters/team"
+      - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/dalmatianClient"
+      - $ref: "#/components/parameters/dalmatianCommand"
+      - $ref: "#/components/parameters/dalmatianSkill"
+    post:
+      description: >-
+        Sends one test alert to the channel, so a person can see alerts arrive before a real event fires. The message
+        is marked as a test: its title starts with "Test alert", it says no on-chain event happened, and a webhook
+        payload carries test: true. It writes no alert history and is never retried. Any member may send one, team
+        tokens included; a team may send at most 5 a minute over all its channels. The body is optional; naming a
+        monitor puts it in the message. What the channel's destination answered comes back with a 200.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelTest" }
+      responses:
+        "200":
+          description: Sent, or refused by the destination (delivered false, with the reason)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChannelTestResult" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Team, channel or monitor not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the monitor does not alert this channel
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: The team has sent 5 test alerts this minute (rate_limited); Retry-After says when to try again
+          headers:
+            Retry-After:
+              description: Seconds until the next minute, when the team may send test alerts again
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /v1/teams/{team}/tokens:
     parameters:
       - $ref: "#/components/parameters/team"
@@ -1268,6 +1317,25 @@ components:
         id: { type: string, description: Reference for the submission }
         type: { enum: [feedback, bug, feature, gap] }
         created_at: { type: string, description: "ISO 8601 UTC" }
+    ChannelTest:
+      type: object
+      additionalProperties: false
+      properties:
+        monitor: { type: string, minLength: 1, maxLength: 256, description: "A monitor that alerts this channel, named in the message" }
+    ChannelTestResult:
+      type: object
+      required: [delivered]
+      additionalProperties: false
+      properties:
+        delivered: { type: boolean, description: The channel's destination accepted the test alert }
+        error:
+          type: string
+          description: >-
+            When delivered is false: why, as the destination answered, such as "discord POST 404 code 10015" (the
+            webhook was deleted), "slack 404 no_service", "webhook 429" or "webhook request failed (TimeoutError)".
+            Never the channel's URL.
+      if: { properties: { delivered: { const: false } } }
+      then: { required: [error] }
     TokenCreate:
       type: object
       required: [name]

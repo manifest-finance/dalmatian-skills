@@ -13,8 +13,11 @@ export const EXIT: Record<ErrorCode, number> = {
 };
 
 export class DalmatianError extends Error {
-  /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
-  http?: { status: number; code: string };
+  /**
+   * For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them, and the
+   * Retry-After header when the response carried one.
+   */
+  http?: { status: number; code: string; retryAfter?: string };
   constructor(public code: ErrorCode, message: string, public details?: Record<string, unknown>) {
     super(message);
     this.name = "DalmatianError";

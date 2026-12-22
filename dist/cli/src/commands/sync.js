@@ -11,6 +11,8 @@ import { resolveTeam, TEAM_OPTS, teamBase } from "../team.js";
 export const shellArg = (s) => /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
 /** The `--file`/`--team` suffix to echo in a printed recovery command, so a copied line targets the same file. */
 export const teamTarget = (values) => values.file ? ` --file ${shellArg(values.file)}` : values.team ? ` --team ${values.team}` : "";
+/** The plan's one line for the monitors the API cannot backtest; the test alert checks a channel after apply instead. */
+export const NO_BACKTEST = 'Backtest is not available yet. After apply, run "dalmatian test <monitor>" to send a test alert.';
 /** One change on one line: a line break or escape sequence in a name must not alter the plan a person approves. */
 const line = (c) => c.action === "create" ? `+ create ${p(c.name)}` : c.action === "delete" ? `- delete ${p(c.name)}`
     : `~ update ${p(c.name)} (${(c.fields ?? []).map(p).join(", ")})`;
@@ -122,8 +124,11 @@ export async function plan(io, args, json) {
         const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
         return `ready; run: dalmatian apply${target}${prune}`;
     };
+    // A monitor with no backtest gets no line of its own: one line for all of them points to the test alert instead.
+    const tested = r.backtest.filter((b) => b.supported && b.matches !== null);
     emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
-        ...r.backtest.map((b) => b.supported && b.matches !== null ? `${p(b.name)}: would have fired ${b.matches} times in ${lookback}` : `${p(b.name)}: backtest not available`),
+        ...tested.map((b) => `${p(b.name)}: would have fired ${b.matches} times in ${lookback}`),
+        ...(tested.length < r.backtest.length ? [NO_BACKTEST] : []),
         `monitors: ${r.usage.monitors.current} -> ${r.usage.monitors.after} of ${r.usage.monitors.limit ?? "unlimited"}`,
         next()].join("\n"));
 }
