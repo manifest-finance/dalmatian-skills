@@ -142,6 +142,14 @@ test("channel add takes the secret from the prompt and never prints it", async (
   assert.equal(team().channels.find((c) => c.name === "ops")!.secret, "https://hooks.example/s3cret");
 });
 
+test("channel add shows a webhook's signing key, and none for other types", async () => {
+  ctx.io.promptSecret = async () => "https://hooks.example/s3cret";
+  assert.equal(await ctx.dalmatian("channel", "add", "siem", "--type", "webhook"), 0, ctx.err());
+  assert.match(ctx.out(), /added channel siem \(webhook\)\nsigning key, shown only once: dwk_[\w-]{43}\n/);
+  assert.equal(await ctx.dalmatian("channel", "add", "chat", "--type", "slack"), 0, ctx.err());
+  assert.ok(ctx.out().endsWith("added channel chat (slack)\n"));
+});
+
 test("channel add rejects a secret passed as an argument", async () => {
   assert.equal(await ctx.dalmatian("channel", "add", "ops", "--type", "slack", "--secret", "x"), EXIT.usage);
   assert.ok(!team().channels.some((c) => c.name === "ops"));

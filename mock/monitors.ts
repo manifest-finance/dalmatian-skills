@@ -42,27 +42,58 @@ const STATUSES = ["any", "success", "failure"];
 const CONTROL = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const FRAGMENT = { events: /^event \w+\(.*\)$/, functions: /^function \w+\(.*\)$/ };
-// The filter script reads `spender` and the amount from this one event.
-const APPROVAL = /^event Approval\(.*\bspender, uint256 (value|amount)\)$/;
+// As the real API: the check's script reads these events by name or position, so a monitor with the check has exactly one.
+const TRANSFER = {
+  pattern: /^event Transfer\(address indexed \w+, address indexed \w+, uint256 \w+\)$/,
+  example: "event Transfer(address indexed from, address indexed to, uint256 value)",
+};
+const CHECK_EVENTS: Record<string, { pattern: RegExp; example: string }> = {
+  eoa_approval: {
+    pattern: /^event Approval\(.*\bspender, uint256 (value|amount)\)$/,
+    example: "event Approval(address indexed owner, address indexed spender, uint256 value)",
+  },
+  rate_limit: TRANSFER, supply_change: TRANSFER, balance_below: TRANSFER, reserve_below: TRANSFER,
+  oracle_change: {
+    pattern: /^event AnswerUpdated\(int256 indexed \w+, uint256 indexed \w+, uint256 \w+\)$/,
+    example: "event AnswerUpdated(int256 indexed current, uint256 indexed roundId, uint256 updatedAt)",
+  },
+};
 const SEVERITIES = ["INFO", "HIGH", "CRITICAL"];
 const int = (min: number) => (v: unknown) => Number.isInteger(v) && (v as number) >= min;
+const windowSeconds = (v: unknown) => int(1)(v) && (v as number) <= 604_800;
 const num = (v: unknown) => typeof v === "number" && v > 0;
 const pair = (t: (x: unknown) => boolean) => (v: unknown) => Array.isArray(v) && v.length === 2 && v.every(t);
+const address = (v: unknown) => typeof v === "string" && ADDRESS.test(v);
+const amount = (v: unknown) => typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v);
 const CHECKS: Record<string, Record<string, (v: unknown) => boolean>> = {
-  frequency: { window_seconds: int(1), threshold: int(1) },
+  frequency: { window_seconds: windowSeconds, threshold: int(1) },
   rate_limit: {
     direction: (v) => v === "mint" || v === "burn", limit: (v) => typeof v === "string" && /^[0-9]+(\.[0-9]+)?$/.test(v),
-    decimals: int(0), window_seconds: int(1),
+    decimals: int(0), window_seconds: windowSeconds,
   },
-  supply_change: { percent: num, window_seconds: int(1), decimals: int(0) },
-  oracle_change: { percent: num, window_seconds: int(1), decimals: int(0) },
+  supply_change: { percent: num, window_seconds: windowSeconds, decimals: int(0) },
+  oracle_change: { percent: num, window_seconds: windowSeconds, decimals: int(0) },
   depeg: {
     pool: (v) => typeof v === "string", token0_decimals: int(0), token1_decimals: int(0),
     warn_band: pair((x) => typeof x === "number"), critical_band: pair((x) => typeof x === "number"),
     feeds: pair((x) => typeof x === "string"),
   },
+  balance_below: { holder: address, decimals: int(0), min: amount },
+  reserve_below: {
+    holder: address, decimals: int(0), reserve: address,
+    reserve_function: (v) => typeof v === "string" && /^[A-Za-z_$][A-Za-z0-9_$]*\(\)$/.test(v),
+    reserve_decimals: int(0), ratio: num,
+  },
   eoa_approval: {},
 };
+
+/** Whether a balance check's expression lets through every transfer in or out of the holder, as the real API requires. */
+function matchesEveryMove(event: string, expression: unknown, holder: string): boolean {
+  if (expression === null || expression === undefined) return true;
+  const [from, to] = [...event.matchAll(/address indexed (\w+)/g)].map((p) => `${p[1]} == ${holder}`.toLowerCase());
+  const sides = String(expression).split(/\s+OR\s+/).map((side) => side.replace(/[()]/g, "").replace(/\s*==\s*/, " == ").trim().toLowerCase());
+  return sides.length === 2 && sides.includes(from) && sides.includes(to);
+}
 
 function checkError(c: unknown): string | null {
   if (!isObj(c)) return "check must be an object";
@@ -143,8 +174,17 @@ export function validate(list: any[], channels: string[], networks: string[]): {
     }
     if (m.check !== undefined) {
       const e = checkError(m.check); if (e) err("check", e);
-      else if (m.check.type === "eoa_approval" && !(Array.isArray(m.events) && m.events.length === 1 && APPROVAL.test(m.events[0]) && m.functions === undefined)) {
-        err("check", 'eoa_approval needs exactly the event "event Approval(address indexed owner, address indexed spender, uint256 value)" and no functions');
+      else {
+        const need = CHECK_EVENTS[m.check.type];
+        if (need && !(Array.isArray(m.events) && m.events.length === 1 && need.pattern.test(m.events[0]) && m.functions === undefined)) {
+          err("check", `${m.check.type} needs exactly the event "${need.example}" and no functions`);
+        } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && m.addresses !== undefined) {
+          err("check", `${m.check.type} watches one token: set address, not addresses`);
+        } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && !matchesEveryMove(m.events[0], m.expression, m.check.holder)) {
+          err("check", `${m.check.type} must see every transfer that moves the balance: set expression to null or to "from == <holder> OR to == <holder>", with the event's own parameter names`);
+        } else if ((m.check.type === "balance_below" || m.check.type === "reserve_below") && typeof m.transaction?.expression === "string") {
+          err("check", `${m.check.type} must see every transfer that moves the balance: set transaction.expression to null`);
+        }
       }
     }
   });
