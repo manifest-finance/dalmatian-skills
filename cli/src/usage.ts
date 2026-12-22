@@ -10,7 +10,7 @@ export const CLIENT = `cli/${VERSION}`;
 
 /** Commands whose first argument picks a subcommand; the subcommand is part of the command's name. */
 const SUBCOMMANDS: Record<string, readonly string[]> = {
-  channel: ["list", "add", "remove"],
+  channel: ["list", "add", "remove", "test"],
   token: ["list", "issue", "revoke"],
   team: ["create", "join", "invite"],
   upgrade: ["status"],
