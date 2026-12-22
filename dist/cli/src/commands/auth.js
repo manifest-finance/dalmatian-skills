@@ -12,6 +12,11 @@ const SLOW_DOWN_STEP_MS = 5000;
  * stored session there is no logout URL to give (a bare AuthKit /api/logout lands on an error page), so this says how.
  */
 export const switchAccountHint = (host) => `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host ?? "the Dalmatian sign-in site"} first`;
+/** A device code's lifetime in words: "5 minutes", "1 minute", "45 seconds". */
+const lifetime = (s) => {
+    const n = s >= 60 ? Math.round(s / 60) : s;
+    return `${n} ${s >= 60 ? "minute" : "second"}${n === 1 ? "" : "s"}`;
+};
 const hostOf = (u) => typeof u === "string" && endpointOk(u) ? new URL(u).host : undefined;
 /**
  * WorkOS's documented logout URL for the stored session: it ends that session, signs the browser out and lands on the
@@ -65,8 +70,11 @@ export async function loginStart(io, json) {
         ...(host && { sign_in_host: host }),
     };
     writePrivate(io, PENDING, JSON.stringify(pending));
-    const open = complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`;
-    emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in,
+    // The identity provider sets the lifetime (WorkOS: 300 s), so the person relaying the code needs to see the deadline.
+    const expires_at = new Date(Date.now() + pending.expires_in * 1000).toISOString();
+    const open = (complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`)
+        + `\nCode expires in ${lifetime(pending.expires_in)} (at ${utc(expires_at)})`;
+    emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in, expires_at,
         ...(end ? { switch_account_uri: end } : { switch_account_hint: switchAccountHint(host) }) }, end ? `${open}\nTo sign in as a different account than this browser uses, first open ${end}\nthen the link above` : `${open}\n${switchAccountHint(host)}`);
 }
 /** `cmd` is the command running the device flow: its errors name that command, so `claim` is not sent to a bare login. */
@@ -83,6 +91,8 @@ export async function loginWait(io, json, cmd = "login") {
         removePrivate(io, PENDING);
         throw new DalmatianError("usage", `the pending login was started against a different API; run: dalmatian ${cmd} --start`);
     }
+    // Says plainly that the code ran out unapproved and how to get a new one; the error code stays `unauthorized`.
+    const expired = `login code expired after ${lifetime(p.expires_in)} before it was approved; run dalmatian ${cmd} --start for a new code`;
     const polls = Math.ceil(p.expires_in / p.interval);
     let interval = p.interval * 1000;
     for (let i = 0; i < polls; i++) {
@@ -108,13 +118,13 @@ export async function loginWait(io, json, cmd = "login") {
         else if (t.error !== "authorization_pending") {
             removePrivate(io, PENDING);
             throw new DalmatianError("unauthorized", t.error === "access_denied" ? "login was denied"
-                : t.error === "expired_token" ? `login expired; ${hint}` : `login failed; ${hint}`);
+                : t.error === "expired_token" ? expired : `login failed; ${hint}`);
         }
         if (i < polls - 1)
             await io.sleep(interval);
     }
     removePrivate(io, PENDING);
-    throw new DalmatianError("unauthorized", `login expired; ${hint}`);
+    throw new DalmatianError("unauthorized", expired);
 }
 export async function login(io, args, json) {
     const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
