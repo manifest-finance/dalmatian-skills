@@ -73,14 +73,17 @@ You need Node 20 or later.
    dalmatian apply
    ```
 
-   Read the plan first. It lists every change as `+ create`, `~ update` or `- delete`, with a backtest of how often the monitor would have fired.
+   Read the plan first. It lists every change as `+ create`, `~ update` or `- delete`. Backtest is not available yet: the plan says so in one line, and `dalmatian test` checks the channel after apply instead.
 
-5. Check that it runs and look for alerts:
+5. Send a test alert, then check that it runs and look for alerts:
 
    ```sh
+   dalmatian test "USDC transfer >= 1B"   # <channel>: delivered, one line per channel
    dalmatian status    # NAME  STATE  ALERTS 24H  LAST ALERT
    dalmatian alerts --since 1h
    ```
+
+   The test alert is marked as a test, says no on-chain event happened, and is not an alert in `dalmatian alerts`.
 
    An alert is one line per matching event, and the same alert is posted to the monitor's channels:
 
@@ -179,7 +182,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `team join [<code>]` | Join a team with a one-time invite code from one of its owners. Without the code as an argument, it asks for it at a hidden prompt; prefer that, because shell history and command logs keep arguments. The code is never echoed; an unknown, used, revoked or expired code exits 11. |
 | `team invite` | Owners only: create a one-time invite code for one person (`--role owner\|member`, default `member`; `--label <text>`, such as their email). The code is printed once, alone on standard output, and expires after 7 days. Pass it to that person privately. A team holds at most 50 open invites (exit 18); the CLI cannot list or revoke them yet. A member who is not an owner gets exit 22. |
 | `pull` | Write the server's monitors to a file (`--team`, `--force`, `--file`). |
-| `plan` | Preview the changes in the file and a backtest (`--team`, `--lookback`, `--file`). |
+| `plan` | Preview the changes in the file (`--team`, `--lookback`, `--file`). When the API backtests a monitor, the plan says how often it would have fired; for the monitors it cannot backtest, one line says backtest is not available yet and points to `dalmatian test`. |
 | `apply` | Apply the planned changes (`--team`, `--prune` allows deletions, `--file`). |
 | `status` | Show each monitor's state (`active`, `paused` or `not_running`), alerts in the last 24 hours and last alert. A `not_running` monitor is enabled but the control plane rejected it or could not compile it; status prints `<name> is not running: <reason>` under the table. Fix what the reason names; applying the same definition again does not help. The compile runs after `apply` returns, so `active` right after an apply means the server accepted the change, not that the engine runs it. |
 | `alerts` | List alerts, newest first (`--monitor <name>`, `--since <duration>`, default `24h`; durations look like `12h` or `7d`). |
@@ -187,6 +190,8 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `channel list` | List the team's alert channels. |
 | `channel add <name> --type <type>` | Add a channel. The secret, such as a webhook URL, is read from a hidden prompt in a terminal. There is no `--secret` flag, and the secret is never printed. An unclaimed account can add only `discord` and `slack` channels. |
 | `channel remove <name>` | Remove a channel that no monitor uses. |
+| `channel test <name>` | Send one test alert to the channel and print `delivered`, or `not delivered: <reason>` with what the destination answered, such as a deleted webhook (`--monitor <name>` names a monitor that alerts the channel in the message). The alert is marked as a test, writes no alert history and is never retried. Any member may send one, team tokens included. Exits 11 for an unknown channel or monitor, 16 when the monitor does not alert that channel, and 24 (`rate_limited`) past 5 test alerts a minute per team, saying when to try again (`error.details.retry_after`, in seconds, with `--json`). |
+| `test <monitor>` | Send one test alert to each channel the applied monitor alerts, as `channel test` does, and print one line per channel (`--team`, `--file`). It reads the monitor from the server, not from the file. Exits 11 when the monitor is not applied and 16 when it has no channels. When the team runs out of test alerts partway, the channels not reached print `not sent, rate limited`; when the first is refused, it exits 24. |
 | `token list` | List the team's unrevoked tokens: id, name, expiry and who issued each. The token itself is never listed. |
 | `token issue <name>` | Issue a team token for a CI job or an agent, valid for 90 days or `--expires-in-days <n>` (1 to 365). The token is printed once, alone on standard output, so it can be piped into a secret store; set it as `DALMATIAN_TOKEN` where it runs. A team holds at most 50 unrevoked tokens. |
 | `token revoke <id>` | Revoke a token by the 32-character id that `token list` shows, never the token itself. The next request made with it is refused. |
@@ -197,7 +202,7 @@ Every command accepts `--json`, which prints a machine-readable result and write
 | `version` | Print the CLI version (also `dalmatian --version`). `--min <version>` exits 2 with the reinstall command when the CLI is older than that version; the skills run it before any other command. It needs no configuration and makes no request. |
 | `billing` | Print a Stripe link where a team owner cancels the subscription (at the end of the paid period, with no refund), updates the card or sees invoices; it does not change plans. A team token is refused, and so is a team that never started an upgrade; `DALMATIAN_TOKEN` takes precedence over `dalmatian login`, so run it where `DALMATIAN_TOKEN` is not set. A member who is not an owner gets exit 22. It exits 1 (`internal`) when the portal could not be opened: the API answers the same 500 when the deployment's portal is not set up and when a Stripe call failed. After a subscription ends, the portal still shows the team's past invoices. `billing status` prints what `upgrade status` prints, for any member or team token, without opening the portal. On an unclaimed account, `upgrade` without `--plan`, `upgrade status` and `billing status` say to claim it first with `dalmatian claim`. `dalmatian <command> --help` prints a command's usage line; a `--help` after `--` is passed to the command as a value. |
 
-A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. With no team at all it exits 2 and says to run `dalmatian team create` or `dalmatian team join`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `dalmatian.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `dalmatian.yaml`), while `status`, `alerts`, `channel`, `token`, `team invite`, `upgrade`, `billing` and `feedback` act on the team without reading a file. A `dalmatian.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
+A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that file exists (reading the team from inside it), otherwise your only team from `/v1/me`. With no team at all it exits 2 and says to run `dalmatian team create` or `dalmatian team join`. `--team <slug>` names the team directly: `pull`, `plan` and `apply` read and write `dalmatian.<slug>.yaml` (so several teams keep one file each in a directory, and a bare `pull` still writes `dalmatian.yaml`), while `status`, `alerts`, `channel`, `test`, `token`, `team invite`, `upgrade`, `billing` and `feedback` act on the team without reading a file. A `dalmatian.<slug>.yaml` whose inside `team` is not `<slug>` is a usage error. `--file <path>` overrides both: it uses that exact file, with the team read from inside.
 
 `dalmatian.yaml` holds the whole team's monitors, so it goes stale whenever someone else applies a change. `pull` refreshes the file when it is unchanged since `pull` or `apply` last wrote it on this machine, and lists what changed. If the file has local edits, or there is no record of that last write (for example in a fresh clone), `pull` lists the differences, leaves the file as it is and exits 15; `pull --force` overwrites it.
 

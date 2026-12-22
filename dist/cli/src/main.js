@@ -3,7 +3,7 @@ import { printableLines } from "./output.js";
 import { login, logout, whoami } from "./commands/auth.js";
 import { apply, plan, pull } from "./commands/sync.js";
 import { alerts, schema, status } from "./commands/info.js";
-import { channel } from "./commands/channel.js";
+import { channel, testAlert } from "./commands/channel.js";
 import { token } from "./commands/token.js";
 import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
@@ -26,7 +26,8 @@ const COMMANDS = {
     status: { summary: "show each monitor's state and recent alerts (--team, --file)", run: status },
     alerts: { summary: "list alerts (--monitor, --since <24h|7d>, --team, --file)", run: alerts },
     schema: { summary: "show the dalmatian.yaml fields, networks, channel types and checks", run: schema },
-    channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name>", run: channel },
+    channel: { summary: "channel list | channel add <name> --type <type> | channel remove <name> | channel test <name> [--monitor <name>]", run: channel },
+    test: { summary: "test <monitor>: send a test alert to each channel the applied monitor alerts, and say if each was delivered (--team, --file)", run: testAlert },
     token: { summary: "token list | token issue <name> [--expires-in-days <n>] | token revoke <id>", run: token },
     plans: { summary: "list the plans: monitor limit and price of each, and which can be bought", run: plans },
     upgrade: { summary: "upgrade --plan <plan> [--start] | upgrade status [--wait]: buy a paid plan through Stripe; without --plan, lists the plans", run: upgrade },

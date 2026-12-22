@@ -346,9 +346,11 @@ test("plan --json is the server's PlanResult", async () => {
   assert.deepEqual(r.changes, [{ action: "create", name: "A" }]);
 });
 
-test("a backtest-less monitor prints 'backtest not available'", async () => {
+test("a backtest-less monitor gets no line of its own; the plan points to the test alert", async () => {
   write(ctx, FILE(0, M("C", { check: { type: "frequency", window_seconds: 60, threshold: 3 } })));
-  await ctx.dalmatian("plan"); assert.match(ctx.out(), /C: backtest not available/);
+  await ctx.dalmatian("plan");
+  assert.doesNotMatch(ctx.out(), /C: /);
+  assert.match(ctx.out(), /\nBacktest is not available yet\. After apply, run "dalmatian test <monitor>" to send a test alert\.\nmonitors: /);
 });
 
 test("plan --lookback is sent and echoed", async () => {

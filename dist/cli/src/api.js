@@ -49,7 +49,7 @@ async function send(io, url, init, deadline) {
     try {
         // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
         const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(ms) });
-        return { status: res.status, text: await res.text() };
+        return { status: res.status, text: await res.text(), retryAfter: res.headers.get("retry-after") };
     }
     catch (e) {
         throw new DalmatianError("unavailable", e.name === "TimeoutError" ? TIMED_OUT : "cannot reach the API: network error");
@@ -137,7 +137,7 @@ async function request(io, method, path, token, opts) {
     // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
     const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code;
     const err = new DalmatianError(code, typeof e.message === "string" ? e.message : "", e.details);
-    err.http = { status: r.status, code: e.code };
+    err.http = { status: r.status, code: e.code, ...(r.retryAfter !== null ? { retryAfter: r.retryAfter } : {}) };
     throw err;
 }
 /** Credentials written before the client id was configurable were issued to this id, which keeps the command's old name. */

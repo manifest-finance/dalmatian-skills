@@ -9,6 +9,15 @@ import { atLeast } from "../src/version.js";
 // Runs from dist/cli/test, so the repo root is three levels up.
 const skill = (name: string) => readFileSync(fileURLToPath(new URL(`../../../skills/${name}/SKILL.md`, import.meta.url)), "utf8");
 
+test("dalmatian-monitor offers a test alert after the first apply, asks first and reports each channel", () => {
+  const s = skill("dalmatian-monitor");
+  assert.match(s, /11\. \*\*Test alert\.\*\* After the first successful `dalmatian apply` in this conversation, offer a test alert/);
+  assert.match(s, /Run `dalmatian test <monitor>`, with the same `--team` or `--file` as the apply, only after the user says yes/);
+  assert.match(s, /`not delivered: <reason>` is what the destination answered/);
+  assert.match(s, /do not retry in a loop/);
+  for (const name of ["dalmatian-monitor", "dalmatian-get-started", "dalmatian-tune"]) assert.doesNotMatch(skill(name), /backtest not available/, name);
+});
+
 test("dalmatian-upgrade keeps the caller's --file or --team and confirms the team when none is given", () => {
   const s = skill("dalmatian-upgrade");
   assert.match(s, /same `--file <path>` if it used one/);
@@ -119,7 +128,9 @@ test("dalmatian-get-started routes every gate to a next step and never acts unas
   assert.match(s, /Never run `channel add` yourself and never ask for the secret/);
   assert.match(s, /follow the `dalmatian-monitor` skill with the same `--team <slug>`/);
   assert.match(s, /never writes monitors, runs `dalmatian plan` or runs `dalmatian apply`/);
-  assert.match(s, /There is no test alert/);
+  assert.doesNotMatch(s, /no test alert/);
+  assert.match(s, /only after the user says yes, run `dalmatian test <monitor> --team <slug>`/);
+  assert.match(s, /Right after that first apply it offers a test alert \(its step 11\)/);
   for (const code of ["1 (`internal`)", "2, `you are in no team yet`", "10", "11", "18, from `team create`", "18, from `plan` or `apply`", "19", "22"]) assert.ok(s.includes(`| ${code} |`), `exit ${code}`);
 });
 

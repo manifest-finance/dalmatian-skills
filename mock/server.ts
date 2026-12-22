@@ -22,7 +22,10 @@ export interface Monitor {
   expression: string | null; check?: Check; severity: Severity;
   channels: string[]; enabled: boolean; reason?: string;
 }
-export interface MockChannel { name: string; type: string; secret: string }
+/** `testError`: a test alert to this channel is not delivered, and the API reports this as the destination's answer. */
+export interface MockChannel { name: string; type: string; secret: string; testError?: string }
+/** A test alert the mock accepted: what POST .../channels/{name}/test was asked to send, and when (epoch ms). */
+export interface MockTestSend { channel: string; monitor?: string; at: number }
 export interface MockAlert {
   id: string; monitor: string; severity: Severity; at: string; network: string; tx_hash: string; summary: string;
 }
@@ -43,6 +46,8 @@ export interface MockTeam {
   createdBy?: string;
   /** Submissions from POST /feedback, oldest first; created by the first one. */
   feedback?: MockFeedback[];
+  /** Test alerts sent, oldest first; created by the first one. They count toward the 5 a minute and are no alert history. */
+  testSends?: MockTestSend[];
   /** Set on an unclaimed team (epoch ms): claimBy is the deadline the API reports (the mock does not stop monitors at it), the team is gone at deleteAt. */
   claimBy?: number;
   deleteAt?: number;
@@ -531,6 +536,32 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     if (t.monitors.some((m) => m.channels.includes(name))) throw new ApiError("validation_failed", `channel ${name} is used by a monitor`);
     t.channels = t.channels.filter((ch) => ch.name !== name);
     return { status: 204 };
+  });
+  // A test alert, as the API sends one: any member, team tokens included; at most 5 a team per clock minute. The mock
+  // reaches no destination: a channel's testError stands for what its destination answered.
+  route("POST", "/v1/teams/{team}/channels/{name}/test", true, (c) => {
+    const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
+    const name = decodeURIComponent(c.params[1]);
+    const body = c.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) throw new ApiError("validation_failed", "body must be an object");
+    const { monitor, ...extra } = body;
+    if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
+    if (monitor !== undefined && (typeof monitor !== "string" || !monitor || monitor.length > 256)) {
+      throw new ApiError("validation_failed", "monitor must be 1 to 256 characters");
+    }
+    const ch = t.channels.find((x) => x.name === name);
+    if (!ch) throw new ApiError("not_found", `channel ${name} not found`);
+    const m = monitor === undefined ? undefined : t.monitors.find((x) => x.name === monitor);
+    if (monitor !== undefined && !m) throw new ApiError("not_found", `monitor ${monitor} not found`);
+    if (m && !m.channels.includes(name)) throw new ApiError("validation_failed", `monitor ${monitor} does not alert channel ${name}`);
+    const at = now();
+    const sends = (t.testSends ??= []);
+    if (sends.filter((s) => Math.floor(s.at / 60_000) === Math.floor(at / 60_000)).length >= 5) {
+      const wait = Math.ceil((60_000 - (at % 60_000)) / 1000);
+      throw new ApiError("rate_limited", `a team can send at most 5 test alerts a minute; try again in ${wait}s`, undefined, { "retry-after": String(wait) });
+    }
+    sends.push({ channel: name, ...(monitor !== undefined ? { monitor } : {}), at });
+    return { status: 200, body: ch.testError === undefined ? { delivered: true } : { delivered: false, error: ch.testError } };
   });
 
   // Plan ids are random handles; the server remembers what each was issued for.

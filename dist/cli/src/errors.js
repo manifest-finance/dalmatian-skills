@@ -8,7 +8,10 @@ export const EXIT = {
 export class DalmatianError extends Error {
     code;
     details;
-    /** For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them. */
+    /**
+     * For an error the API answered: the HTTP status and the error code as sent, before the CLI translated them, and the
+     * Retry-After header when the response carried one.
+     */
     http;
     constructor(code, message, details) {
         super(message);

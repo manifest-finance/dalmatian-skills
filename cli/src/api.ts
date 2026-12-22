@@ -36,7 +36,7 @@ export const LOGIN_HINT = "run: dalmatian login (agents: dalmatian login --start
  */
 export const sameApi = (io: Io, stored: string): boolean => sameService(stored, baseUrl(io));
 
-interface Raw { status: number; text: string }
+interface Raw { status: number; text: string; retryAfter: string | null }
 
 const TIMED_OUT = "cannot reach the API: request timed out";
 
@@ -57,7 +57,7 @@ async function send(io: Io, url: string, init: RequestInit, deadline?: number): 
   try {
     // redirect: "manual" keeps the bearer from following a redirect to another host, and the caller reports the 3xx status.
     const res = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(ms) });
-    return { status: res.status, text: await res.text() };
+    return { status: res.status, text: await res.text(), retryAfter: res.headers.get("retry-after") };
   } catch (e) {
     throw new DalmatianError("unavailable", (e as Error).name === "TimeoutError" ? TIMED_OUT : "cannot reach the API: network error");
   }
@@ -143,7 +143,7 @@ async function request<T>(io: Io, method: string, path: string, token: string | 
   // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
   const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code as ErrorCode;
   const err = new DalmatianError(code, typeof e.message === "string" ? e.message : "", e.details);
-  err.http = { status: r.status, code: e.code };
+  err.http = { status: r.status, code: e.code, ...(r.retryAfter !== null ? { retryAfter: r.retryAfter } : {}) };
   throw err;
 }
 
