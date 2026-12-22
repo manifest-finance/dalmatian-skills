@@ -59,8 +59,7 @@ export async function run(argv, io) {
             io.stdout(`usage: dalmatian ${name} [--json]\n  ${COMMANDS[name].summary}\n`);
             return 0;
         }
-        await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json);
-        return 0;
+        return await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json) ?? 0;
     }
     catch (e) {
         let err;

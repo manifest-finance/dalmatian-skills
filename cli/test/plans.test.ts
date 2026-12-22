@@ -11,9 +11,9 @@ beforeEach(async () => { ctx = await setup(); signIn(ctx); realFetch = globalThi
 afterEach(async () => { globalThis.fetch = realFetch; await ctx.close(); });
 
 const TABLE = [
-  "PLAN      MONITORS  PRICE",
-  "personal  10        not for sale",
-  "pro       100       99.00 USD per month",
+  "PLAN             MONITORS  PRICE",
+  "free (personal)  10        free",
+  "pro              100       99.00 USD per month",
 ].join("\n");
 const PLANS = [
   { plan: "personal", limit: 10, purchasable: false, price: null },
@@ -46,7 +46,7 @@ test("dalmatian plans --json prints the API's listing", async () => {
 test("dalmatian plans says when the deployment cannot price a plan, instead of inventing one", async () => {
   ctx.mock.setBilling(false);
   assert.equal(await ctx.dalmatian("plans"), 0, ctx.err());
-  assert.match(ctx.out(), /^pro {7}100 {7}price not available$/m);
+  assert.match(ctx.out(), /^pro {14}100 {7}price not available$/m);
 });
 
 test("dalmatian plans against an API without GET /v1/plans exits 11 and names the paid plan", async () => {
@@ -143,7 +143,7 @@ test("a signed-out plans read keeps its own exit status, so the skills send the 
 
 test("dalmatian plans accepts and ignores --team and --file: the listing names no team", async () => {
   assert.equal(await ctx.dalmatian("plans", "--team", "acme"), 0, ctx.err());
-  assert.match(ctx.out(), /^PLAN {6}MONITORS {2}PRICE\n/);
+  assert.match(ctx.out(), /^PLAN {13}MONITORS {2}PRICE\n/);
 });
 
 test("priceText reads the amount in the currency's smallest unit and the billing period", () => {
