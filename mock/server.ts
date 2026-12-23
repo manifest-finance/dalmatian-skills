@@ -6,6 +6,7 @@ import { diff, listKey, normalise, validate } from "./monitors.js";
 import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
 import { ApiError, STATUS } from "./errors.js";
 import { submitFeedback, type MockFeedback } from "./feedback.js";
+import { CORS, indexDocument, openapiDocument, plansDocument, PREFLIGHT, PUBLIC_CACHE, PUBLIC_READS, UNCLAIMED_LIMIT, type PublicInfo } from "./public.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -395,7 +396,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const expiresAt = createdAt + 90 * 86_400_000;
     const t: MockTeam = {
       slug: `a-${randomBytes(16).toString("hex")}`, name: "Unclaimed", plan: "unclaimed", members: [`token:${id}`], revision: 0,
-      monitors: [], channels: [], limit: 3, alerts: [], backtest: {}, notRunning: {}, feedback: [],
+      monitors: [], channels: [], limit: UNCLAIMED_LIMIT, alerts: [], backtest: {}, notRunning: {}, feedback: [],
       claimBy: createdAt + 14 * 86_400_000, deleteAt: createdAt + 30 * 86_400_000,
     };
     teamTokens.set(id, {
@@ -670,6 +671,14 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
   let billingOn = opts.billing ?? true;
   const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam, enabled: () => billingOn });
   route("GET", "/v1/plans", true, () => billing.plans());
+  // Public reads: no token, and the same answer for everyone.
+  const publicRead = (path: string, document: (info: PublicInfo) => unknown) => route("GET", path, false, () => ({
+    status: 200, headers: PUBLIC_CACHE,
+    body: document({ url, networks: SCHEMA.networks, signup: maxUnclaimed > 0, billing: billingOn }),
+  }));
+  publicRead("/", indexDocument);
+  publicRead("/openapi.json", openapiDocument);
+  publicRead("/plans", plansDocument);
   route("POST", "/v1/teams/{team}/upgrade", true, (c) => {
     const t = teamParam(c);
     if (t.plan === "unclaimed") throw new ApiError("validation_failed", "an unclaimed team cannot upgrade; claim it first with dalmatian claim");
@@ -729,8 +738,10 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     const send = (status: number, body: unknown, template = path, headers: Record<string, string> = {}) => {
       seen.add(`${method} ${template} ${status}`);
-      res.writeHead(status, body === undefined ? headers : { ...headers, "content-type": "application/json" });
-      res.end(body === undefined ? undefined : JSON.stringify(body));
+      const text = body === undefined ? undefined : JSON.stringify(body);
+      // Node sends no body for HEAD; the length is still the one GET has.
+      res.writeHead(status, text === undefined ? headers : { ...headers, "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) });
+      res.end(text);
     };
     try {
       const bytes = await readBody(req);
@@ -755,7 +766,10 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         const r = await oauthRoutes(method, path, new URLSearchParams(raw));
         return r ? send(r.status, r.body) : send(404, { error: "not_found" });
       }
-      const match = routes.map((r) => ({ r, m: r.method === method ? r.re.exec(path) : null })).find((x) => x.m);
+      const publicPath = PUBLIC_READS.has(path);
+      if (publicPath && method === "OPTIONS") return send(204, undefined, path, PREFLIGHT);
+      const routed = publicPath && method === "HEAD" ? "GET" : method;
+      const match = routes.map((r) => ({ r, m: r.method === routed ? r.re.exec(path) : null })).find((x) => x.m);
       let reply: Reply;
       if (!match) reply = { status: 404, body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
       else {
@@ -783,11 +797,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
           reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
         }
         try {
-          assertMatchesContract(method, r.template, reply.status, reply.body);
+          assertMatchesContract(routed, r.template, reply.status, reply.body);
         } catch (e) {
           return send(500, { error: { code: "internal", message: (e as Error).message } }, r.template);
         }
-        return send(reply.status, reply.body, r.template, reply.headers);
+        return send(reply.status, reply.body, r.template, publicPath ? { ...reply.headers, ...CORS } : reply.headers);
       }
       send(reply.status, reply.body);
     } catch (e) {

@@ -9,6 +9,9 @@ const doc = parse(readFileSync(fileURLToPath(new URL("../../api/openapi.yaml", i
 const ajv = new (Ajv2020 as unknown as typeof Ajv2020.default)({ strict: false, allErrors: true });
 ajv.addSchema({ $id: ID, ...doc });
 
+/** api/openapi.yaml, parsed. */
+export const contract = doc;
+
 export function documentedOperations(): { method: string; path: string; statuses: number[] }[] {
   return Object.entries<any>(doc.paths).flatMap(([path, ops]) =>
     // A path item's `parameters` apply to its operations; it is not an operation itself.
