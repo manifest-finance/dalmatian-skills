@@ -6,7 +6,7 @@ import { diff, listKey, normalise, validate } from "./monitors.js";
 import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
 import { ApiError, STATUS } from "./errors.js";
 import { submitFeedback, type MockFeedback } from "./feedback.js";
-import { CORS, indexDocument, openapiDocument, plansDocument, PREFLIGHT, PUBLIC_CACHE, PUBLIC_READS, UNCLAIMED_LIMIT, type PublicInfo } from "./public.js";
+import { CORS, indexDocument, noRouteHeaders, openapiDocument, plansDocument, PREFLIGHT, PUBLIC_CACHE, PUBLIC_READS, UNCLAIMED_LIMIT, type PublicInfo } from "./public.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -771,7 +771,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       const routed = publicPath && method === "HEAD" ? "GET" : method;
       const match = routes.map((r) => ({ r, m: r.method === routed ? r.re.exec(path) : null })).find((x) => x.m);
       let reply: Reply;
-      if (!match) reply = { status: 404, body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
+      if (!match) reply = { status: 404, headers: noRouteHeaders(method, path, req.headers), body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
       else {
         const { r, m } = match;
         // Like the API, the mock accepts the optional usage headers on any route and never fails a request over them.
@@ -803,7 +803,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         }
         return send(reply.status, reply.body, r.template, publicPath ? { ...reply.headers, ...CORS } : reply.headers);
       }
-      send(reply.status, reply.body);
+      send(reply.status, reply.body, path, reply.headers);
     } catch (e) {
       send(500, { error: { code: "internal", message: (e as Error).message } });
     }

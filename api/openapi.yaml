@@ -11,9 +11,10 @@ paths:
       summary: List what this API offers
       security: []
       description: >-
-        What this API offers, as links: the documentation, this OpenAPI description, the plans and where to sign in.
+        What this API offers. The links name the documentation, this OpenAPI description, the plans and where to sign in.
         The MCP links are present only when the deployment serves MCP, the sign-up link only when sign-up is open, and
-        the upgrade link only when it takes new upgrades.
+        the upgrade link only when it takes new upgrades. The routes are every operation of this OpenAPI description, on
+        every deployment.
       responses:
         "200":
           description: The index
@@ -1213,7 +1214,7 @@ components:
   schemas:
     ApiIndex:
       type: object
-      required: [name, description, links]
+      required: [name, description, links, routes]
       additionalProperties: false
       properties:
         name: { type: string }
@@ -1229,6 +1230,18 @@ components:
             properties:
               url: { type: string, description: "An absolute URL; one with {team} takes a team slug there" }
               description: { type: string }
+        routes:
+          type: array
+          minItems: 1
+          description: Every operation of this OpenAPI description, in its order
+          items:
+            type: object
+            required: [method, path, summary]
+            additionalProperties: false
+            properties:
+              method: { type: string, examples: [GET] }
+              path: { type: string, description: "As in this description, such as /v1/teams/{team}/monitors" }
+              summary: { type: string }
     OpenApiDocument:
       type: object
       required: [openapi, info, servers, paths, components]

@@ -12,11 +12,11 @@ ajv.addSchema({ $id: ID, ...doc });
 /** api/openapi.yaml, parsed. */
 export const contract = doc;
 
-export function documentedOperations(): { method: string; path: string; statuses: number[] }[] {
+export function documentedOperations(): { method: string; path: string; summary?: string; statuses: number[] }[] {
   return Object.entries<any>(doc.paths).flatMap(([path, ops]) =>
     // A path item's `parameters` apply to its operations; it is not an operation itself.
     Object.entries<any>(ops).filter(([key]) => key !== "parameters").map(([method, op]) => ({
-      method: method.toUpperCase(), path, statuses: Object.keys(op.responses).map(Number),
+      method: method.toUpperCase(), path, summary: op.summary, statuses: Object.keys(op.responses).map(Number),
     })));
 }
 

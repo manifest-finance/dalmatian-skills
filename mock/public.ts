@@ -1,7 +1,11 @@
 // What anyone may read without a token: the index (GET /), the contract (GET /openapi.json) and the plans (GET /plans).
 // The texts are the hosted API's own answers. The mock serves no MCP endpoint, so its index has none of those links.
+import type { IncomingHttpHeaders } from "node:http";
 import { CATALOGUE, PERSONAL_LIMIT } from "./billing.js";
-import { contract } from "./contract.js";
+import { contract, documentedOperations } from "./contract.js";
+
+/** Only Stripe calls it, so neither GET / nor GET /openapi.json names it. */
+const STRIPE_ONLY = "/webhooks/stripe";
 
 export interface PublicInfo { url: string; networks: string[]; signup: boolean; billing: boolean }
 
@@ -16,6 +20,15 @@ export const PREFLIGHT = {
   "access-control-max-age": "3600", allow: "GET, HEAD, OPTIONS",
 };
 
+/**
+ * The headers of a "no route" answer. A page on another site may read it for a GET of one segment, such as /pricing,
+ * without credentials, so an agent that guessed an address sees a 404 and not a network failure.
+ */
+export function noRouteHeaders(method: string, path: string, headers: IncomingHttpHeaders): Record<string, string> {
+  const credentials = headers.authorization !== undefined || headers.cookie !== undefined;
+  return method === "GET" && /^\/[^/]+$/.test(path) && !credentials ? CORS : {};
+}
+
 export function indexDocument({ url, signup, billing }: PublicInfo) {
   const link = (path: string, description: string) => ({ url: url + path, description });
   return {
@@ -29,12 +42,13 @@ export function indexDocument({ url, signup, billing }: PublicInfo) {
       ...(signup ? { signup: link("/v1/signup", "POST opens an account without a sign-in and returns its token once.") } : {}),
       source: { url: "https://github.com/manifest-finance/dalmatian", description: "The source code and its documentation." },
     },
+    routes: documentedOperations().filter((o) => o.path !== STRIPE_ONLY).map(({ method, path, summary }) => ({ method, path, summary })),
   };
 }
 
 /** The contract with this server's address, without the webhook, which only Stripe calls. */
 export function openapiDocument({ url }: PublicInfo) {
-  const { "/webhooks/stripe": _stripeOnly, ...paths } = contract.paths;
+  const { [STRIPE_ONLY]: _stripeOnly, ...paths } = contract.paths;
   return { ...contract, servers: [{ url }], paths };
 }
 

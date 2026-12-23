@@ -30,9 +30,20 @@ test("GET / links to what the mock serves, at the mock's own address", () => wit
   for (const name of ["openapi", "plans", "authorization"]) assert.equal((await fetch(own[name].url)).status, 200, name);
 }));
 
+test("GET / lists every operation of GET /openapi.json, in its order", () => withMock({}, async (mock) => {
+  const { routes } = (await read(mock, "/")).body;
+  const { paths } = (await read(mock, "/openapi.json")).body;
+  assert.deepEqual(routes, Object.entries<any>(paths).flatMap(([path, ops]) =>
+    Object.entries<any>(ops).filter(([key]) => key !== "parameters").map(([method, op]) => ({ method: method.toUpperCase(), path, summary: op.summary }))));
+  assert.deepEqual(routes[0], { method: "GET", path: "/", summary: "List what this API offers" });
+  assert.ok(!routes.some((r: { path: string }) => r.path === "/webhooks/stripe"));
+}));
+
 test("GET / leaves out sign-up when it is closed and upgrades when billing is off", () => withMock({ maxUnclaimed: 0, billing: false }, async (mock) => {
   const { body } = await read(mock, "/");
   assert.deepEqual(Object.keys(body.links), ["openapi", "plans", "authorization", "source"]);
+  // The routes are the contract's, whatever this server has switched off.
+  assert.ok(body.routes.some((r: { path: string }) => r.path === "/v1/signup"));
 }));
 
 test("GET /openapi.json is the contract with the mock's address and without the webhook, which only Stripe calls", () => withMock({}, async (mock) => {
@@ -123,8 +134,21 @@ test("the public reads answer HEAD without a body and OPTIONS with 204", () => w
   }
 }));
 
-test("every other method and path is as before: 404, with no CORS header", () => withMock({}, async (mock) => {
-  for (const [method, path] of [["POST", "/plans"], ["POST", "/"], ["GET", "/plans/"], ["OPTIONS", "/v1/me"], ["HEAD", "/v1/me"]]) {
+test("any site may read the 404 of a GET for an unknown one-segment path, unless the request carries credentials", () => withMock({}, async (mock) => {
+  const get = async (path: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(mock.url + path, { headers });
+    assert.equal(res.status, 404, path);
+    assert.deepEqual(await res.json(), { error: { code: "not_found", message: `no route GET ${path.split("?")[0]}` } });
+    return res.headers.get("access-control-allow-origin");
+  };
+  for (const path of ["/pricing", "/pricing?x=1", "/v1", "/oauth"]) assert.equal(await get(path), "*", path);
+  assert.equal(await get("/pricing", { authorization: "Bearer test-token" }), null);
+  assert.equal(await get("/pricing", { cookie: "a=b" }), null);
+}));
+
+test("every other method and path answers 404 with no CORS header", () => withMock({}, async (mock) => {
+  for (const [method, path] of [["POST", "/plans"], ["POST", "/"], ["GET", "/plans/"], ["GET", "/v1/nope"], ["GET", "/webhooks/stripe"],
+    ["POST", "/pricing"], ["HEAD", "/pricing"], ["OPTIONS", "/pricing"], ["OPTIONS", "/v1/me"], ["HEAD", "/v1/me"]]) {
     const res = await fetch(mock.url + path, { method });
     assert.equal(res.status, 404, `${method} ${path}`);
     assert.equal(res.headers.get("access-control-allow-origin"), null, `${method} ${path}`);
