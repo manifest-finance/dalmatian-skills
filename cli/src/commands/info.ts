@@ -15,7 +15,7 @@ const table = (cells: string[][]) => {
 export async function status(io: Io, args: string[], json: boolean): Promise<void> {
   const { values } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: false });
   const path = await teamPath(io, values);
-  const r = await api<{ revision: number; claim_by?: string; delete_at?: string; monitors: { name: string; state: string; reason?: string; alerts_24h: number; last_alert_at: string | null }[] }>(
+  const r = await api<{ revision: number; claim_by?: string; delete_at?: string; monitors: { name: string; state: string; reason?: string; compiled_at?: string | null; alerts_24h: number; last_alert_at: string | null }[] }>(
     io, "GET", `${path}/status`);
   // The status route does not carry the deadlines. The stored sign-up tells an unclaimed team apart: a claimed team
   // keeps its a- slug, and must not cost a second request for good.
@@ -34,8 +34,10 @@ export async function status(io: Io, args: string[], json: boolean): Promise<voi
     const rows = table([["NAME", "STATE", "ALERTS 24H", "LAST ALERT"],
       ...r.monitors.map((m) => [m.name, m.state, String(m.alerts_24h), m.last_alert_at ?? "-"])]);
     // not_running: enabled, but the control plane left it out of the engine's rules; the reason says what to fix.
-    const down = r.monitors.filter((m) => m.state === "not_running")
-      .map((m) => `${printable(m.name)} is not running: ${printable(m.reason ?? "").trim() || "no reason given"}`);
+    // pending: enabled, but its revision is not compiled yet or the engine has not loaded it; the reason says which.
+    const down = r.monitors.flatMap((m) =>
+      m.state === "not_running" ? [`${printable(m.name)} is not running: ${printable(m.reason ?? "").trim() || "no reason given"}`]
+        : m.state === "pending" ? [`${printable(m.name)} is pending: ${printable(m.reason ?? "").trim() || "not compiled yet"}`] : []);
     return unclaimed + (down.length ? [rows, "", ...down].join("\n") : rows);
   });
 }

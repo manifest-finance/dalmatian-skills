@@ -141,5 +141,5 @@ export async function apply(io, args, json) {
     writeFile(path, { team: f.team, revision: r.revision, monitors: f.monitors });
     recordSynced(io, path, f.monitors);
     removePrivate(io, stateName("plans", path));
-    emit(io, json, { applied: true, revision: r.revision }, `applied; revision ${r.revision}`);
+    emit(io, json, { applied: true, revision: r.revision }, `applied; revision ${r.revision}\nrun "dalmatian status${target}" to confirm the monitors are compiled (pending until then)`);
 }

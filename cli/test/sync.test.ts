@@ -82,6 +82,18 @@ test("a validation error's monitor, field and message each stay on their own lin
   } finally { globalThis.fetch = real; }
 });
 
+test("apply says to confirm the compile with status, and --json output is unchanged", async () => {
+  write(ctx, FILE(0, M("A"))); assert.equal(await ctx.dalmatian("plan"), 0);
+  assert.equal(await ctx.dalmatian("apply"), 0);
+  assert.equal(ctx.out(), `applied; revision 1\nrun "dalmatian status" to confirm the monitors are compiled (pending until then)\n`);
+  write(ctx, FILE(1, M("A"), M("B"))); assert.equal(await ctx.dalmatian("plan", "--file", "dalmatian.yaml"), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("apply", "--file", "dalmatian.yaml"), 0, ctx.err());
+  assert.match(ctx.out(), /\nrun "dalmatian status --file dalmatian\.yaml" to confirm/);
+  write(ctx, FILE(2, M("A"), M("B"), M("C"))); assert.equal(await ctx.dalmatian("plan"), 0);
+  assert.equal(await ctx.dalmatian("apply", "--json"), 0, ctx.err());
+  assert.deepEqual(JSON.parse(ctx.out()), { applied: true, revision: 3 });
+});
+
 test("apply without a prior plan is plan_required", async () => {
   write(ctx, FILE(0, M("A"))); assert.equal(await ctx.dalmatian("apply"), EXIT.plan_required);
   assert.equal(server().monitors.length, 0);
