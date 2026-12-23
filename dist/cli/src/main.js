@@ -16,10 +16,10 @@ import { VERSION, version } from "./version.js";
 const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
     signup: { summary: "open an account without signing in (3 monitors, claim within 14 days); --new-account after a session ended or a logout", run: signup },
-    claim: { summary: "take over the account dalmatian signup opened, as the signed-in person (--start, --wait)", run: claim },
+    claim: { summary: "take over the account dalmatian signup opened, as the signed-in person (--start, --wait, --name <team name>)", run: claim },
     logout: { summary: "forget the stored credentials", run: logout },
     whoami: { summary: "show the signed-in user and team usage", run: whoami },
-    team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>]", run: team },
+    team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>] | team rename <name> [--team <slug>]", run: team },
     pull: { summary: "write the server's monitors to a file (--team, --force, --file)", run: pull },
     plan: { summary: "preview the file's changes (--team, --lookback, --file)", run: plan },
     apply: { summary: "apply the planned changes (--team, --prune, --file)", run: apply },

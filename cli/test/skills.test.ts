@@ -146,6 +146,9 @@ test("dalmatian-get-started opens an account without a sign-in only under the op
   assert.match(s, /I opened a Dalmatian account without a sign-in\. It holds 3 monitors\. If nobody claims it, its monitors stop after 14 days and it is deleted after 30, or after 24 hours if it has no monitor by then\. To keep it, claim it with `dalmatian claim`; I can start that whenever you want\./);
   assert.match(s, /Opening the account is not a yes to anything: no monitor goes live until the user has seen its plan and said yes/);
   assert.match(s, /`dalmatian claim --start`[^\n]*`dalmatian claim --wait`/);
+  // A claim names the team; until then it is called Unclaimed.
+  assert.match(s, /Ask the user what to name the team[^\n]*`dalmatian claim --start --name "<name>"`/);
+  assert.match(s, /`dalmatian claim --wait --name "<name>"`/);
   assert.match(s, /Show the link and code `dalmatian claim --start` printed, exactly as printed; you handle no other code or secret/);
   assert.match(s, /Claim only when the user asks, or says yes to your offer/);
   // An ended session has its own message: that user is signed in, not given a new account.
@@ -186,7 +189,8 @@ test("a plan refused at the limit on an unclaimed team offers the claim, not an 
   for (const name of ["dalmatian-monitor", "dalmatian-tune", "dalmatian-upgrade"]) {
     const s = skill(name);
     assert.match(s, /`unclaimed`/, name);
-    assert.match(s, /`dalmatian claim --start`[^\n]*`dalmatian claim --wait`/, name);
+    assert.match(s, /`dalmatian claim --start --name "<name>"`[^\n]*`dalmatian claim --wait --name "<name>"`/, name);
+    assert.match(s, /Ask the user what to name the team as well/, name);
     assert.match(s, /limit is 10/, name);
     assert.match(s, /Show the link and code `dalmatian claim --start` printed, exactly as printed; you handle no other code or secret/, name);
     assert.match(s, /run `dalmatian claim --start` only after the user says yes to the claim/, name);

@@ -9,7 +9,7 @@ export const CLIENT = `cli/${VERSION}`;
 const SUBCOMMANDS = {
     channel: ["list", "add", "remove"],
     token: ["list", "issue", "revoke"],
-    team: ["create", "join", "invite"],
+    team: ["create", "join", "invite", "rename"],
     upgrade: ["status"],
     billing: ["status"],
 };

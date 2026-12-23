@@ -123,10 +123,32 @@ test("team join without a code asks for it at a hidden prompt", async () => {
   assert.match(ctx.out(), /^joined team acme/);
 });
 
+test("team rename renames the team and keeps its slug; --json prints the team", async () => {
+  signIn(ctx);
+  assert.equal(await ctx.dalmatian("team", "create", "Second"), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("team", "rename", "Acme Labs", "--team", "acme"), 0, ctx.err());
+  assert.equal(ctx.out(), "renamed team acme to Acme Labs\n");
+  assert.equal(ctx.mock.state.teams.acme.name, "Acme Labs");
+  assert.deepEqual(ctx.mock.usage.at(-1), { method: "PATCH", template: "/v1/teams/{team}", client: ctx.mock.usage.at(-1)!.client, command: "team rename" });
+  assert.equal(await ctx.dalmatian("team", "rename", "Acme Two", "--team", "acme", "--json"), 0, ctx.err());
+  assert.deepEqual(JSON.parse(ctx.out()), { slug: "acme", name: "Acme Two", plan: "personal", monitors: { current: 0, limit: 10 }, role: "owner" });
+});
+
+test("team rename by a member who is not an owner shows the API's refusal", async () => {
+  signIn(ctx);
+  await ctx.dalmatian("team", "invite");
+  const code = ctx.out().trim();
+  signInNew(ctx);
+  assert.equal(await ctx.dalmatian("team", "join", code), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("team", "rename", "Mine"), EXIT.forbidden);
+  assert.match(ctx.err(), /only an owner can rename the team/);
+  assert.equal(ctx.mock.state.teams.acme.name, "Acme Corp");
+});
+
 test("usage errors: no subcommand, no name, extra arguments", async () => {
   signIn(ctx);
   for (const argv of [["team"], ["team", "list"], ["team", "create"], ["team", "create", "a", "b"],
-    ["team", "join", "lki_a", "lki_b"], ["team", "invite", "extra"]]) {
+    ["team", "join", "lki_a", "lki_b"], ["team", "invite", "extra"], ["team", "rename"], ["team", "rename", "a", "b"]]) {
     assert.equal(await ctx.dalmatian(...argv), EXIT.usage, argv.join(" "));
   }
 });

@@ -12,7 +12,7 @@ export const CLIENT = `cli/${VERSION}`;
 const SUBCOMMANDS: Record<string, readonly string[]> = {
   channel: ["list", "add", "remove"],
   token: ["list", "issue", "revoke"],
-  team: ["create", "join", "invite"],
+  team: ["create", "join", "invite", "rename"],
   upgrade: ["status"],
   billing: ["status"],
 };
