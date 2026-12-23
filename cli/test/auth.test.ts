@@ -28,6 +28,43 @@ test("login --start in text mode prints the code and URL", async () => {
   assert.match(ctx.out(), /[0-9A-F]{4}-[0-9A-F]{4}/); assert.match(ctx.out(), /http:\/\/127\.0\.0\.1:\d+\/device\?user_code=/);
 });
 
+// The device code lives 5 minutes, so login says when it runs out.
+test("login --start says when the code expires, in minutes and as a UTC time, and --json carries expires_at", async () => {
+  const before = Date.now();
+  assert.equal(await ctx.dalmatian("login", "--start", "--json"), 0, ctx.err());
+  const o = JSON.parse(ctx.out());
+  assert.ok(o.expires_in > 0);
+  assert.match(o.expires_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const at = Date.parse(o.expires_at);
+  assert.ok(at >= before + o.expires_in * 1000 && at <= Date.now() + o.expires_in * 1000, o.expires_at);
+  assert.equal(await ctx.dalmatian("login", "--start"), 0, ctx.err());
+  const m = /\nand confirm the code [0-9A-F]{4}-[0-9A-F]{4}\nCode expires in (\d+) minutes? \(at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC\)\n/.exec(ctx.out());
+  assert.ok(m, ctx.out());
+  assert.equal(Number(m[1]), Math.round(o.expires_in / 60));
+  const at2 = Date.parse(`${m[2].replace(" ", "T")}:00Z`);
+  assert.ok(Math.abs(at2 - (Date.now() + o.expires_in * 1000)) < 120_000, m[2]);
+});
+
+test("claim --start says when the code expires too, and an expired claim code names claim --start", async () => {
+  assert.equal(await ctx.dalmatian("signup"), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("claim", "--start"), 0, ctx.err());
+  assert.match(ctx.out(), /\nCode expires in \d+ minutes? \(at [^)]+ UTC\)\n/);
+  assert.equal(await ctx.dalmatian("claim", "--start", "--json"), 0, ctx.err());
+  const o = JSON.parse(ctx.out()); assert.match(o.expires_at, /Z$/);
+  writeFileSync(pendingPath(), JSON.stringify({ ...JSON.parse(readFileSync(pendingPath(), "utf8")), expires_in: 300 }));
+  ctx.mock.expireDevice(o.user_code);
+  assert.equal(await ctx.dalmatian("claim", "--wait"), EXIT.unauthorized);
+  assert.equal(ctx.err(), "error[unauthorized]: login code expired after 5 minutes before it was approved; run dalmatian claim --start for a new code\n");
+});
+
+test("an expired device code says it expired unapproved and how to get a new one", async () => {
+  await ctx.dalmatian("login", "--start", "--json");
+  writeFileSync(pendingPath(), JSON.stringify({ ...JSON.parse(readFileSync(pendingPath(), "utf8")), expires_in: 300 }));
+  ctx.mock.expireDevice(JSON.parse(ctx.out()).user_code);
+  assert.equal(await ctx.dalmatian("login", "--wait"), EXIT.unauthorized);
+  assert.equal(ctx.err(), "error[unauthorized]: login code expired after 5 minutes before it was approved; run dalmatian login --start for a new code\n");
+});
+
 // The device page reuses the browser's sign-in, so login must say how to use another account.
 const hint = (host: string) => `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host} first`;
 const host = () => new URL(ctx.mock.url).host;
@@ -173,6 +210,7 @@ test("an unapproved login stops after expires_in/interval polls", async () => {
   assert.equal(await ctx.dalmatian("login", "--wait"), EXIT.unauthorized);
   assert.equal(ctx.sleeps.length, 4);   // 5 polls, and no sleep after the last
   assert.equal(existsSync(pendingPath()), false);
+  assert.equal(ctx.err(), "error[unauthorized]: login code expired after 5 seconds before it was approved; run dalmatian login --start for a new code\n");
 });
 
 test("a new --start replaces pending state", async () => {
