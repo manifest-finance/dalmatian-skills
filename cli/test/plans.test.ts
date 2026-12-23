@@ -13,11 +13,11 @@ afterEach(async () => { globalThis.fetch = realFetch; await ctx.close(); });
 const TABLE = [
   "PLAN      MONITORS  PRICE",
   "personal  10        not for sale",
-  "pro       100       29.00 USD per month",
+  "pro       100       99.00 USD per month",
 ].join("\n");
 const PLANS = [
   { plan: "personal", limit: 10, purchasable: false, price: null },
-  { plan: "pro", limit: 100, purchasable: true, price: { amount: 2900, currency: "usd", interval: "month", interval_count: 1 } },
+  { plan: "pro", limit: 100, purchasable: true, price: { amount: 9900, currency: "usd", interval: "month", interval_count: 1 } },
 ];
 /** No checkout session was created and no attempt recorded. */
 const nothingStarted = () => {
@@ -147,7 +147,7 @@ test("dalmatian plans accepts and ignores --team and --file: the listing names n
 });
 
 test("priceText reads the amount in the currency's smallest unit and the billing period", () => {
-  assert.equal(priceText({ amount: 2900, currency: "usd", interval: "month", interval_count: 1 }, true), "29.00 USD per month");
+  assert.equal(priceText({ amount: 9900, currency: "usd", interval: "month", interval_count: 1 }, true), "99.00 USD per month");
   assert.equal(priceText({ amount: 5000, currency: "jpy", interval: "year", interval_count: 1 }, true), "5000 JPY per year");
   assert.equal(priceText({ amount: 7500, currency: "eur", interval: "month", interval_count: 3 }, true), "75.00 EUR every 3 months");
   assert.equal(priceText(null, true), "price not available");

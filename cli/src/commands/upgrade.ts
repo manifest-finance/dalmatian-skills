@@ -6,7 +6,7 @@ import type { Io } from "../main.js";
 import { emit, printable as p, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 import { teamTarget } from "./sync.js";
-import { plansTable, readPlans } from "./plans.js";
+import { plansTable, priceText, rateText, readPlans, type Price } from "./plans.js";
 
 // Paid-plan upgrades. The person pays on a Stripe-hosted page; the CLI only
 // prints the link and follows the attempt, so no card data reaches Dalmatian, the CLI or an agent.
@@ -18,8 +18,17 @@ import { plansTable, readPlans } from "./plans.js";
 
 type State = "reserving" | "pending" | "processing" | "complete" | "failed" | "expired" | "abandoned" | "duplicate";
 interface Upgrade { upgrade_id: string; plan: string; url: string | null; expires_at: string | null; state: State }
-/** The subscription that owns, or last owned, the team's paid plan. */
-interface Subscription { plan: string | null; status: string; current_period_end: string | null }
+/**
+ * The subscription that owns, or last owned, the team's paid plan. `cancels_at` and `renews` are optional:
+ * an older API leaves them out, and the CLI then says nothing about renewal.
+ */
+interface Subscription {
+  plan: string | null; status: string; current_period_end: string | null;
+  /** When a cancellation scheduled in Stripe ends the subscription; null when none is scheduled. */
+  cancels_at?: string | null;
+  /** Whether it renews at current_period_end: active or trialing with no cancellation scheduled. */
+  renews?: boolean;
+}
 /** `subscription` is absent from an older API; the CLI then says nothing about it. */
 interface UpgradeStatus { upgrade: Upgrade | null; plan: string; limit: number | null; subscription?: Subscription | null }
 
@@ -52,11 +61,30 @@ const limitText = (limit: number | null) => limit === null ? "unlimited monitors
 const linkExpired = (u: Upgrade) => u.state === "pending" && u.expires_at !== null && Date.parse(u.expires_at) <= Date.now();
 /** The JSON output: the API's object, plus `link_expired` for a pending attempt. */
 const withLink = (u: Upgrade) => u.state === "pending" ? { ...u, link_expired: linkExpired(u) } : u;
-const statusJson = (team: string, s: UpgradeStatus) => ({ team, ...s, upgrade: s.upgrade && withLink(s.upgrade) });
+/** A completed upgrade whose subscription still holds the plan: the output then names the plan's price. */
+const holds = (s: UpgradeStatus) => s.upgrade?.state === "complete" && !ended(s.subscription);
+/** The JSON output: the API's status, plus `price` (from GET /v1/plans, null when unknown) for a completed upgrade. */
+const statusJson = (team: string, s: UpgradeStatus, price: Price | null = null) => ({ team, ...s,
+  upgrade: s.upgrade && withLink(s.upgrade), ...(holds(s) && { price }) });
 /** What a --wait found: the status last read, whether the 15 minutes ran out, and why the last reads failed, if they did. */
 interface Followed { s: UpgradeStatus; timedOut: boolean; readError?: string }
-const followedJson = (team: string, f: Followed) => ({ ...statusJson(team, f.s), timed_out: f.timedOut,
+const followedJson = (team: string, f: Followed, price: Price | null) => ({ ...statusJson(team, f.s, price), timed_out: f.timedOut,
   ...(f.readError !== undefined && { read_error: f.readError }) });
+
+/**
+ * The catalogue price of the team's paid plan, read only when the output names it: for a completed upgrade, or a
+ * subscription that renews. The price only adds to the status, so a failed read leaves it out (null) instead of failing.
+ */
+async function priceFor(io: Io, s: UpgradeStatus): Promise<Price | null> {
+  if (!holds(s) && s.subscription?.renews !== true) return null;
+  const plan = s.subscription?.plan ?? s.upgrade?.plan;
+  if (!plan) return null;
+  try {
+    return (await readPlans(io))?.find((x) => x.plan === plan)?.price ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** The link, naming the team so a person can check it is the right one. */
 const linkText = (team: string, u: Upgrade) => [
@@ -66,8 +94,25 @@ const linkText = (team: string, u: Upgrade) => [
   `The link expires at ${at(u.expires_at)}.`,
 ].join("\n");
 
+/**
+ * What a completed upgrade signed the team up for: the price, that it renews until canceled and when, and how to
+ * cancel. A subscription the API reports as canceled gets its end date instead of a renewal. Renewal is named only
+ * when the API says `renews`: without it (an older API), an active subscription may already be canceled.
+ */
+function termsText(team: Omit<UpgradeStatus, "upgrade">, price: Price | null, t: string): string {
+  const sub = team.subscription;
+  const cost = `price: ${price ? priceText(price, true) : "see dalmatian plans"}`;
+  if (sub?.renews === false && sub.cancels_at) {
+    return `${cost}; canceled: it does not renew, and the team keeps plan ${p(team.plan)} until ${at(sub.cancels_at)}`;
+  }
+  const next = sub?.current_period_end ? `; next renewal ${at(sub.current_period_end)}` : "";
+  const renewal = sub?.renews === true ? `, renews automatically until canceled${next}` : "";
+  return `${cost}${renewal}\n`
+    + `to cancel: a team owner runs dalmatian billing${t}; canceling stops it at the end of the paid period`;
+}
+
 /** Where the attempt stands and what to run next. `team` is the team's plan and limit, when the response has them. */
-function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">): string {
+function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">, price: Price | null = null): string {
   const plan = p(u.plan);
   const again = `run: dalmatian upgrade --plan ${plan}${t}`, follow = `run: dalmatian upgrade status${t} --wait`;
   switch (u.state) {
@@ -83,7 +128,8 @@ function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">)
         return `the upgrade to ${plan} completed earlier, but its subscription is now ${p(team.subscription!.status)}, so the team `
           + `is on plan ${p(team.plan)} with ${limitText(team.limit)}; to subscribe again, ${again}`;
       }
-      return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}` : `upgraded to ${plan}`;
+      return team ? `upgraded: the team is on plan ${p(team.plan)} with ${limitText(team.limit)}\n${termsText(team, price, t)}`
+        : `upgraded to ${plan}`;
     case "failed": return `the upgrade to ${plan} failed: the subscription ended before it became active, so the plan did not `
       + `change; to try again, ${again}`;
     case "expired": return `the checkout link for ${plan} expired before it was paid, so nothing was charged; for a new link, ${again}`;
@@ -99,7 +145,7 @@ function stateText(u: Upgrade, t: string, team?: Omit<UpgradeStatus, "upgrade">)
  * The subscription's billing state and where to manage it, or null when no subscription ever owned
  * the team. The portal is named here so that an agent reading the status finds cancel, card and invoices.
  */
-function subscriptionText(sub: Subscription | null | undefined, t: string): string | null {
+function subscriptionText(sub: Subscription | null | undefined, t: string, price: Price | null = null): string | null {
   if (!sub) return null;
   const head = `subscription: ${p(sub.plan ?? "unknown plan")}, ${p(sub.status)}`;
   const manage = `to cancel, update the card or see invoices, a team owner runs: dalmatian billing${t}`;
@@ -108,15 +154,27 @@ function subscriptionText(sub: Subscription | null | undefined, t: string): stri
     return `${head}: the last renewal payment failed and Stripe is retrying it; the team keeps the plan meanwhile${end}; `
       + `to update the card or see invoices, a team owner runs: dalmatian billing${t}`;
   }
-  if (LIVE.includes(sub.status)) return `${head}${end}; ${manage}`;
+  if (LIVE.includes(sub.status)) {
+    // Renewal is named only as the API states it (`renews`, `cancels_at`); an API without them gets the period end.
+    if (sub.renews === true) {
+      const when = sub.current_period_end === null ? "renews automatically" : `renews on ${at(sub.current_period_end)}`;
+      return `${head}; ${when}${price ? ` at ${rateText(price)}` : ""}; ${manage}`;
+    }
+    if (sub.renews === false && sub.cancels_at) {
+      return `${head}; canceled: stays on ${sub.plan === null ? "the paid plan" : `plan ${p(sub.plan)}`} until `
+        + `${at(sub.cancels_at)}, then the team returns to its earlier plan; to undo the cancellation or see invoices, `
+        + `a team owner runs: dalmatian billing${t}`;
+    }
+    return `${head}${end}; ${manage}`;
+  }
   // The team keeps its Stripe Customer after the subscription ends, so the portal still shows its past invoices.
   return `${head}: it no longer holds the paid plan; to see past invoices, a team owner runs: dalmatian billing${t}`;
 }
 
-/** The team, its plan and limit, its subscription, then where its upgrade stands. */
-function describe(team: string, f: Followed, t: string): string {
+/** The team, its plan and limit, its subscription, then where its upgrade stands. `price` is its paid plan's, if known. */
+function describe(team: string, f: Followed, t: string, price: Price | null = null): string {
   const { s, timedOut, readError } = f;
-  const sub = subscriptionText(s.subscription, t);
+  const sub = subscriptionText(s.subscription, t, price);
   const head = `team ${p(team)}: plan ${p(s.plan)}, ${limitText(s.limit)}` + (sub === null ? "" : `\n${sub}`);
   const u = s.upgrade;
   if (!u) {
@@ -125,7 +183,7 @@ function describe(team: string, f: Followed, t: string): string {
   }
   const stale = readError === undefined ? ""
     : `; the last status reads failed (${p(readError)}), so this is the state last read; the upgrade may still finish`;
-  return `${head}\n${stateText(u, t, s)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes${stale}` : ""}`;
+  return `${head}\n${stateText(u, t, s, price)}${timedOut ? `\nstill ${p(String(u.state))} after 15 minutes${stale}` : ""}`;
 }
 
 /**
@@ -282,7 +340,8 @@ async function start(io: Io, args: string[], json: boolean): Promise<void> {
     : linkText(team, attempt) + (values.start ? `\nTo follow the payment, run: dalmatian upgrade status${t} --wait` : ""));
   if (values.start) return;
   const f = await follow(io, base, t, json);
-  emit(io, json, followedJson(team, f), () => describe(team, f, t));
+  const price = await priceFor(io, f.s);
+  emit(io, json, followedJson(team, f, price), () => describe(team, f, t, price));
 }
 
 async function status(io: Io, args: string[], json: boolean): Promise<void> {
@@ -290,10 +349,12 @@ async function status(io: Io, args: string[], json: boolean): Promise<void> {
   const { base, team, t } = await target(io, values);
   if (values.wait) {
     const f = await follow(io, base, t, json);
-    emit(io, json, followedJson(team, f), () => describe(team, f, t));
+    const price = await priceFor(io, f.s);
+    emit(io, json, followedJson(team, f, price), () => describe(team, f, t, price));
   } else {
     const s = await api<UpgradeStatus>(io, "GET", `${base}/upgrade`);
-    emit(io, json, statusJson(team, s), () => describe(team, { s, timedOut: false }, t));
+    const price = await priceFor(io, s);
+    emit(io, json, statusJson(team, s, price), () => describe(team, { s, timedOut: false }, t, price));
   }
 }
 

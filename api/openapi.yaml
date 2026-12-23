@@ -1221,7 +1221,7 @@ components:
         stops being live, so a canceled one still shows here while the team is back on its earlier plan; the team's
         plan and limit are the top-level fields, never this one's. A second subscription that was canceled and
         refunded as a duplicate never shows here.
-      required: [plan, status, current_period_end]
+      required: [plan, status, current_period_end, cancels_at, renews]
       additionalProperties: false
       properties:
         plan: { type: [string, "null"], description: "The catalogue plan the subscription's price stands for, such as pro" }
@@ -1239,6 +1239,20 @@ components:
             ISO 8601 UTC; the end of the period already paid for, as of the last sync. It is not a promise of renewal:
             a subscription canceled in the portal stays active until this time and then ends. Null when Stripe did
             not report one.
+        cancels_at:
+          type: [string, "null"]
+          pattern: "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$"
+          description: >-
+            ISO 8601 UTC; when a cancellation scheduled in Stripe ends the subscription, as of the last sync.
+            A cancel in the billing portal schedules one at current_period_end; the subscription stays active, and
+            the team keeps the paid plan, until then. Null when none is scheduled, including after the cancellation
+            is undone in the portal. Stripe keeps it once the subscription has ended, so a canceled one may show the
+            time it ended.
+        renews:
+          type: boolean
+          description: >-
+            Whether the subscription renews at current_period_end: true when status is active or trialing and
+            cancels_at is null, false otherwise.
     BillingPortal:
       type: object
       required: [url]

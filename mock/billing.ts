@@ -49,6 +49,8 @@ export interface MockBilling {
   customer_id: string; owner_subscription_id: string | null; owner_status: string | null;
   /** The owner's catalogue plan and the end of its paid period (epoch ms), as of the last sync. */
   owner_plan: string | null; current_period_end: number | null;
+  /** When a cancellation scheduled in Stripe ends the owner (epoch ms), as of the last sync; null when none is. */
+  cancels_at: number | null;
   /** The team's plan and limit before the owner took over, recorded at takeover; null until then. */
   base_plan: string | null; base_limit: number | null; current_attempt_id: string | null;
   attempts: Record<string, MockAttempt>;
@@ -68,6 +70,8 @@ export interface FakeSubscription {
   id: string; status: string; customer: string; plan: string; metadata: { team: string; attempt_id: string };
   /** Epoch ms; the end of the period paid for. */
   current_period_end: number;
+  /** Epoch ms; when a scheduled cancellation ends the subscription, or null when none is scheduled. */
+  cancel_at: number | null;
 }
 
 /** The parts of Stripe the flow touches. Tests drive it as the person on the hosted page, as Stripe's clock, and as a failing provider. */
@@ -86,7 +90,7 @@ export class FakeStripe {
   /**
    * Active prices by lookup_key. The amounts are placeholders. Delete one to model a plan with no active price.
    */
-  prices = new Map<string, FakePrice>([["pro_monthly", { unit_amount: 2900, currency: "usd", recurring: { interval: "month", interval_count: 1 } }]]);
+  prices = new Map<string, FakePrice>([["pro_monthly", { unit_amount: 9900, currency: "usd", recurring: { interval: "month", interval_count: 1 } }]]);
   /** True makes every price lookup fail, as a Stripe outage would. */
   failPrices = false;
   /** GET /v1/prices?lookup_keys[]=key&active=true: the price, or null when none is active. Throws when Stripe fails. */
@@ -125,6 +129,7 @@ export class FakeStripe {
     const sub: FakeSubscription = {
       id: "sub_" + randomBytes(8).toString("hex"), status: o.status ?? "active", customer: s.customer,
       plan: s.plan, metadata: { ...s.metadata }, current_period_end: o.periodEnd ?? s.created + 30 * 86_400_000,
+      cancel_at: null,
     };
     this.subscriptions.set(sub.id, sub);
     s.status = "complete";
@@ -149,6 +154,12 @@ export class FakeStripe {
     const sub = this.subscriptions.get(subscriptionId);
     if (!sub) throw new Error(`unknown subscription ${subscriptionId}`);
     sub.status = status;
+  }
+  /** The person cancels in the portal, which schedules the end at the period's end; `false` undoes the cancellation. */
+  cancelAtPeriodEnd(subscriptionId: string, cancel = true): void {
+    const sub = this.subscriptions.get(subscriptionId);
+    if (!sub) throw new Error(`unknown subscription ${subscriptionId}`);
+    sub.cancel_at = cancel ? sub.current_period_end : null;
   }
   private mustSession(id: string): FakeSession {
     const s = this.sessions.get(id);
@@ -179,6 +190,8 @@ const live = (status: string | null | undefined) => status === "active" || statu
 const subscriptionView = (b: MockBilling | undefined) => b?.owner_subscription_id && b.owner_status ? {
   plan: b.owner_plan, status: b.owner_status,
   current_period_end: b.current_period_end === null ? null : new Date(b.current_period_end).toISOString(),
+  cancels_at: b.cancels_at === null ? null : new Date(b.cancels_at).toISOString(),
+  renews: (b.owner_status === "active" || b.owner_status === "trialing") && b.cancels_at === null,
 } : null;
 const view = (a: MockAttempt) => ({ upgrade_id: a.id, plan: a.plan, url: a.url, expires_at: a.expires_at, state: a.state });
 const inProgress = (a: MockAttempt | null, retryAfter?: number) => new ApiError(
@@ -213,7 +226,7 @@ export function createBilling(o: {
   function ensureBilling(t: BillingTeam): MockBilling {
     t.billing ??= {
       customer_id: "cus_" + randomBytes(8).toString("hex"), owner_subscription_id: null, owner_status: null,
-      owner_plan: null, current_period_end: null,
+      owner_plan: null, current_period_end: null, cancels_at: null,
       base_plan: null, base_limit: null, current_attempt_id: null, attempts: {}, pending_actions: [], duplicates: [],
     };
     return t.billing;
@@ -236,6 +249,7 @@ export function createBilling(o: {
     if (b.owner_subscription_id === s.id) {
       b.owner_status = s.status;
       b.current_period_end = s.current_period_end;
+      b.cancels_at = s.cancel_at;
       if (s.status === "active" || s.status === "trialing") setPlan(s.plan, CATALOGUE[s.plan].limit);
       else if (s.status !== "past_due" && b.base_plan !== null) setPlan(b.base_plan, b.base_limit);
       return;
@@ -256,6 +270,7 @@ export function createBilling(o: {
       b.owner_status = s.status;
       b.owner_plan = s.plan;
       b.current_period_end = s.current_period_end;
+      b.cancels_at = s.cancel_at;
       setPlan(s.plan, CATALOGUE[s.plan].limit);
       move(NON_TERMINAL, "complete");
       // Follow-ups are recorded with the commit, from the committed state, and carried out afterwards.

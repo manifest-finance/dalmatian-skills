@@ -44,6 +44,8 @@ test("dalmatian-upgrade answers billing questions without starting an upgrade, a
   assert.match(s, /^description: '[^\n]*manage billing: cancel the subscription, change the card, see invoices or receipts, a failed payment/m);
   assert.match(s, /\*\*Billing questions, not an upgrade\.\*\*[^\n]*do not start an upgrade[^\n]*`dalmatian billing status --json`/);
   assert.match(s, /`current_period_end` is when the paid period ends, not a promise of renewal/);
+  assert.match(s, /when `subscription\.renews` is `true`, that it renews automatically until canceled/);
+  assert.match(s, /When there is no `renews` key, say nothing about renewal/);
   assert.match(s, /`past_due` means a renewal payment failed/);
   assert.match(s, /Never cancel or change anything yourself/);
   assert.doesNotMatch(s, /Billing is off on staging/);
