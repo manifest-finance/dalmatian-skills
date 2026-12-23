@@ -205,6 +205,62 @@ test("with a person session whoami names the waiting account, and claim claims d
   assert.equal(await run("claim"), EXIT.usage);
 });
 
+test("claim without --name says how to name a team still called Unclaimed", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.equal(ctx.out(), `claimed ${team}: personal plan, up to 10 monitors\nname your team: dalmatian team rename <name>\n`);
+});
+
+test("claim --name claims, then renames the team as its new owner", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  const before = ctx.mock.usage.length;
+  assert.equal(await run("claim", "--name", "Harbor Labs"), 0, ctx.err());
+  assert.equal(ctx.out(), `claimed ${team} (Harbor Labs): personal plan, up to 10 monitors\n`);
+  assert.deepEqual(ctx.mock.usage.slice(before).map((u) => `${u.method} ${u.template}`), ["POST /v1/teams/{team}/claim", "PATCH /v1/teams/{team}"]);
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+  assert.equal(existsSync(signupPath()), false);
+});
+
+test("claim --wait --name names the team after the device flow; --json prints the named team", async () => {
+  await run("signup");
+  const { team } = stored();
+  assert.equal(await run("claim", "--start", "--name", "Harbor Labs", "--json"), 0);
+  ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(ctx.mock.state.teams[team].name, "Unclaimed");
+  assert.equal(await run("claim", "--wait", "--name", "Harbor Labs", "--json"), 0, ctx.err());
+  const t = JSON.parse(ctx.out());
+  assert.equal(t.slug, team);
+  assert.equal(t.name, "Harbor Labs");
+  assert.equal(t.plan, "personal");
+});
+
+test("claim --name keeps the claim when the rename fails, prints the retry command and exits non-zero", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  const name = "x".repeat(65);
+  assert.equal(await run("claim", "--name", name), EXIT.validation_failed);
+  assert.equal(ctx.out(), `claimed ${team}: personal plan, up to 10 monitors\n`);
+  assert.ok(ctx.err().includes(`claimed ${team}, but naming it failed: name must be 1 to 64 printable characters; to retry, run: dalmatian team rename '${name}' --team ${team}`), ctx.err());
+  assert.equal(ctx.mock.state.teams[team].plan, "personal");
+  assert.equal(ctx.mock.state.teams[team].name, "Unclaimed");
+  assert.equal(existsSync(signupPath()), false);
+  // The retry it names works.
+  assert.equal(await run("team", "rename", "Harbor Labs", "--team", team), 0, ctx.err());
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+});
+
+test("claim --name with an empty name is a usage error and claims nothing", async () => {
+  await run("signup");
+  signIn(ctx);
+  assert.equal(await run("claim", "--name", " "), EXIT.usage);
+  assert.ok(existsSync(signupPath()));
+});
+
 test("a claim the API answers 404 keeps signup.json and says so", async () => {
   await run("signup");
   const s = stored();
