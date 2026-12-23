@@ -735,7 +735,9 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    // Leading slashes count as one, as in the API; `//x` would otherwise be read as a host, and `//` as no URL at all.
+    const target = new URL("http://x/" + (req.url ?? "").replace(/^[/\\]+/, ""));
+    const path = target.pathname;
     const send = (status: number, body: unknown, template = path, headers: Record<string, string> = {}) => {
       seen.add(`${method} ${template} ${status}`);
       const text = body === undefined ? undefined : JSON.stringify(body);
@@ -791,7 +793,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ ip: req.socket.remoteAddress ?? "", params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
+          reply = r.handler({ ip: req.socket.remoteAddress ?? "", params: m!.slice(1), body, raw: bytes, email, query: target.searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };

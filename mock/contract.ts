@@ -12,11 +12,13 @@ ajv.addSchema({ $id: ID, ...doc });
 /** api/openapi.yaml, parsed. */
 export const contract = doc;
 
-export function documentedOperations(): { method: string; path: string; summary?: string; statuses: number[] }[] {
+export function documentedOperations(): { method: string; path: string; summary?: string; needsToken: boolean; statuses: number[] }[] {
   return Object.entries<any>(doc.paths).flatMap(([path, ops]) =>
     // A path item's `parameters` apply to its operations; it is not an operation itself.
     Object.entries<any>(ops).filter(([key]) => key !== "parameters").map(([method, op]) => ({
-      method: method.toUpperCase(), path, summary: op.summary, statuses: Object.keys(op.responses).map(Number),
+      method: method.toUpperCase(), path, summary: op.summary,
+      // An operation's own `security` replaces the document's; an empty list means no token.
+      needsToken: (op.security ?? doc.security).length > 0, statuses: Object.keys(op.responses).map(Number),
     })));
 }
 

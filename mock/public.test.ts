@@ -134,6 +134,29 @@ test("the public reads answer HEAD without a body and OPTIONS with 204", () => w
   }
 }));
 
+test("each operation asks for a token exactly when the contract says so, and only the public reads send a CORS header", () => withMock({}, async (mock) => {
+  const open: string[] = [];
+  for (const { method, path, needsToken } of documentedOperations()) {
+    const res = await fetch(mock.url + path.replace(/\{\w+\}/g, "x"), { method });
+    await res.arrayBuffer();
+    const name = `${method} ${path}`;
+    assert.equal(res.status === 401, needsToken, name);
+    assert.equal(res.headers.get("access-control-allow-origin"), [...READS, SIGN_IN].includes(path) ? "*" : null, name);
+    if (!needsToken) open.push(name);
+  }
+  assert.deepEqual(open, [...[...READS, SIGN_IN].map((path) => `GET ${path}`), "POST /v1/signup", "POST /webhooks/stripe"]);
+}));
+
+test("leading slashes count as one, and GET // does not stop the mock", () => withMock({}, async (mock) => {
+  // A mock that stopped never answers; the time limit makes that a failure and not a hang.
+  const get = (path: string) => fetch(mock.url + path, { signal: AbortSignal.timeout(3000) });
+  for (const path of ["//", "///", "//?x=1"]) assert.equal((await (await get(path)).json() as any).name, "Dalmatian API", path);
+  const unknown = await get("//pricing");
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(await unknown.json(), { error: { code: "not_found", message: "no route GET /pricing" } });
+  assert.equal((await get("//v1/me")).status, 401);
+}));
+
 test("any site may read the 404 of a GET for an unknown one-segment path, unless the request carries credentials", () => withMock({}, async (mock) => {
   const get = async (path: string, headers: Record<string, string> = {}) => {
     const res = await fetch(mock.url + path, { headers });
