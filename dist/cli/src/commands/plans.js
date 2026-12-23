@@ -17,7 +17,7 @@ export async function readPlans(io) {
         throw e;
     }
 }
-/** A price as a person reads it, such as "29.00 USD per month"; the amount is in the currency's smallest unit. */
+/** A price as a person reads it, such as "99.00 USD per month"; the amount is in the currency's smallest unit. */
 export function priceText(price, purchasable) {
     if (!purchasable)
         return "not for sale";
@@ -27,12 +27,12 @@ export function priceText(price, purchasable) {
     const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
     return `${amountText(price)} ${every}`;
 }
-/** A price in short form, such as "29.00 USD/month", for a line that already says what it is. */
+/** A price in short form, such as "99.00 USD/month", for a line that already says what it is. */
 export function rateText(price) {
     const unit = p(price.interval);
     return price.interval_count === 1 ? `${amountText(price)}/${unit}` : `${amountText(price)} every ${price.interval_count} ${unit}s`;
 }
-/** The amount and currency, such as "29.00 USD"; the amount is in the currency's smallest unit. */
+/** The amount and currency, such as "99.00 USD"; the amount is in the currency's smallest unit. */
 function amountText(price) {
     const currency = p(price.currency).toUpperCase();
     let digits = 2;

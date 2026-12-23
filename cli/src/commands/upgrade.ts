@@ -96,7 +96,8 @@ const linkText = (team: string, u: Upgrade) => [
 
 /**
  * What a completed upgrade signed the team up for: the price, that it renews until canceled and when, and how to
- * cancel. A subscription the API reports as canceled gets its end date instead of a renewal.
+ * cancel. A subscription the API reports as canceled gets its end date instead of a renewal. Renewal is named only
+ * when the API says `renews`: without it (an older API), an active subscription may already be canceled.
  */
 function termsText(team: Omit<UpgradeStatus, "upgrade">, price: Price | null, t: string): string {
   const sub = team.subscription;
@@ -104,10 +105,9 @@ function termsText(team: Omit<UpgradeStatus, "upgrade">, price: Price | null, t:
   if (sub?.renews === false && sub.cancels_at) {
     return `${cost}; canceled: it does not renew, and the team keeps plan ${p(team.plan)} until ${at(sub.cancels_at)}`;
   }
-  // Without `renews` (an older API), an active or trialing subscription is taken to renew.
-  const renews = sub?.renews ?? (!sub || sub.status === "active" || sub.status === "trialing");
-  const next = renews && sub?.current_period_end ? `; next renewal ${at(sub.current_period_end)}` : "";
-  return `${cost}, renews automatically until canceled${next}\n`
+  const next = sub?.current_period_end ? `; next renewal ${at(sub.current_period_end)}` : "";
+  const renewal = sub?.renews === true ? `, renews automatically until canceled${next}` : "";
+  return `${cost}${renewal}\n`
     + `to cancel: a team owner runs dalmatian billing${t}; canceling stops it at the end of the paid period`;
 }
 
