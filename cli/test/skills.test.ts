@@ -270,10 +270,16 @@ test("a claim of an expired sign-up stops before any sign-in, and the skill does
   assert.match(s, /\| 11, from `claim --start` or `claim --wait` \|[^\n]*If the message says the account has expired and is deleted, no sign-in was started/);
 });
 
-test("dalmatian-monitor says a monitor has no channel in its proposal, not in the plan", () => {
+test("dalmatian-monitor says a monitor has no channel in its proposal, as the plan does", () => {
   const m = skill("dalmatian-monitor");
   assert.doesNotMatch(m, /plan the user approves shows `channels: \[\]`/);
-  assert.match(m, /state in the proposal, for each such monitor, that it has no channel: `dalmatian plan` prints only `\+ create <name>`, not the channels/);
+  assert.match(m, /state in the proposal, for each such monitor, that it has no channel; `dalmatian plan` also prints `NO CHANNEL` under it\./);
+});
+
+test("get-started and setup confirm an only team before using it, and skip that for an unclaimed one", () => {
+  const ask = /channel list --team <slug>`\), and ask whether to use it or create a new one/;
+  assert.match(skill("dalmatian-get-started"), /\*\*One team:\*\* if its plan is `unclaimed`, use it\. Otherwise/);
+  for (const name of ["dalmatian-get-started", "dalmatian-setup"]) assert.match(skill(name), ask, name);
 });
 
 test("the upgrade-is-not-a-claim sentence sits in the unclaimed branch", () => {

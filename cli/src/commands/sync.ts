@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { DalmatianError } from "../errors.js";
+import { DalmatianError, EXIT } from "../errors.js";
 import { api, baseUrl, sameApi } from "../api.js";
 import { isSignupTeam, readPrivate, removePrivate, writePrivate } from "../config.js";
 import { diff, digest, monitorFilePath, readFile, writeFile, type Change, type DalmatianFile, type Monitor } from "../file.js";
@@ -26,6 +26,16 @@ export const teamTarget = (values: { team?: string; file?: string }): string =>
 /** One change on one line: a line break or escape sequence in a name must not alter the plan a person approves. */
 const line = (c: Change) => c.action === "create" ? `+ create ${p(c.name)}` : c.action === "delete" ? `- delete ${p(c.name)}`
   : `~ update ${p(c.name)} (${(c.fields ?? []).map(p).join(", ")})`;
+
+/** What a created or updated monitor does, under its plan line: the plan is what the user approves, so it says who is told. */
+function detail(m: Monitor | undefined): string[] {
+  if (!m) return [];
+  const n = m.addresses?.length ?? 1;
+  const where = `${n === 1 ? `contract ${m.addresses?.[0] ?? m.address}` : `${n} contracts`} on ${m.network}`;
+  const channels = Array.isArray(m.channels) ? m.channels : [];
+  const to = m.enabled === false ? "paused, no alerts" : channels.length ? `alerts to ${channels.join(", ")}` : "NO CHANNEL: nobody is notified";
+  return [`    ${p(`${m.severity}, ${where}, ${to}`)}`];
+}
 
 /**
  * An internal error from apply leaves the change unconfirmed (the contract's monitor-apply 500): the server may have
@@ -113,7 +123,8 @@ export async function pull(io: Io, args: string[], json: boolean): Promise<void>
   emit(io, json, summary, message);
 }
 
-export async function plan(io: Io, args: string[], json: boolean): Promise<void> {
+/** Exits 18 (quota_exceeded), after printing the plan, when the changes do not fit the monitor limit: apply would be refused. */
+export async function plan(io: Io, args: string[], json: boolean): Promise<number> {
   const { values } = parseArgs({ args, options: { lookback: { type: "string" }, ...TEAM_OPTS }, allowPositionals: false });
   const target = teamTarget(values);
   const path = monitorFilePath(io, values);
@@ -131,10 +142,12 @@ export async function plan(io: Io, args: string[], json: boolean): Promise<void>
     const prune = r.changes.some((c) => c.action === "delete") ? " --prune" : "";
     return `ready; run: dalmatian apply${target}${prune}`;
   };
-  emit(io, json, r, () => [...r.changes.map(line), `= ${r.unchanged} unchanged`,
+  const byName = new Map(f.monitors.map((m) => [String(m.name), m]));
+  emit(io, json, r, () => [...r.changes.flatMap((c) => [line(c), ...(c.action === "delete" ? [] : detail(byName.get(c.name)))]), `= ${r.unchanged} unchanged`,
     ...r.backtest.map((b) => b.supported && b.matches !== null ? `${p(b.name)}: would have fired ${b.matches} times in ${lookback}` : `${p(b.name)}: backtest not available`),
     `monitors: ${r.usage.monitors.current} -> ${r.usage.monitors.after} of ${r.usage.monitors.limit ?? "unlimited"}`,
     next()].join("\n"));
+  return r.changes.length && !r.fits ? EXIT.quota_exceeded : 0;
 }
 
 export async function apply(io: Io, args: string[], json: boolean): Promise<void> {
