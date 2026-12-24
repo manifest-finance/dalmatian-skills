@@ -225,7 +225,7 @@ test("a refused sign-up token: the agent asks whether the account was claimed be
   assert.match(s, /\*\*The user claimed it, or is not sure:\*\* a claimed account still exists, with its monitors\.[^\n]*run `dalmatian claim --start` and then `dalmatian claim --wait`[^\n]*without `--name`/);
   // Step 2 of dalmatian-setup runs whoami, which fails the same way and leads back to this question.
   assert.match(s, /has expired and is deleted, sign in with steps 3 and 4 of the `dalmatian-setup` skill \(not its step 2/);
-  assert.match(s, /If `dalmatian claim` exits 11, or the account is not among their teams, the browser may have signed in the wrong account: read `email` from `dalmatian whoami --json`[^\n]*run `dalmatian logout --json`/);
+  assert.match(s, /If `dalmatian claim` exits 11, or the account is not among their teams, the browser may have signed in the wrong account: ask the user which account they signed in with in the browser[^\n]*If it was the wrong one, or they are not sure, run `dalmatian logout --json`/);
   assert.match(s, /\*\*Someone else claimed it:\*\*[^\n]*steps 3 and 4 of the `dalmatian-setup` skill/);
   assert.match(s, /\*\*Nobody claimed it:\*\* it is gone[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `dalmatian signup`/);
   assert.match(s, /If it refuses \(exit 2\), show the user its message and the one before it, which names the file to remove, and let the user decide/);
