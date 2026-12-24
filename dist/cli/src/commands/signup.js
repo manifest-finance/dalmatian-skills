@@ -104,10 +104,15 @@ export async function claim(io, args, json) {
         emit(io, json, t, () => line + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
         return;
     }
+    // Only a team claimed before has another name: --name is for naming a new team, so it keeps the one it has.
+    const keeps = t.name !== undefined && t.name !== UNCLAIMED_NAME;
+    if (keeps && t.name !== name) {
+        io.stderr(`the team is already named ${printable(t.name)}, so it was not renamed; to rename it, run: ${renameCommand(t.slug, name)}\n`);
+    }
     // The claim has committed: a rename that fails keeps it, and says how to retry.
     let named;
     try {
-        named = await renameTeam(io, teamBase(t.slug), name);
+        named = keeps ? t : await renameTeam(io, teamBase(t.slug), name);
     }
     catch (e) {
         if (!(e instanceof DalmatianError))

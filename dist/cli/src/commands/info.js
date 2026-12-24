@@ -1,6 +1,5 @@
 import { parseArgs } from "node:util";
-import { api } from "../api.js";
-import { isSignupTeam } from "../config.js";
+import { api, isSignupTeam } from "../api.js";
 import { emit, printable, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
 /** Aligned columns. Cells come from the server, so each is made printable before its width is measured. */

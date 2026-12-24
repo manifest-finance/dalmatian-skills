@@ -1,6 +1,5 @@
 import { parseArgs } from "node:util";
-import { api } from "../api.js";
-import { isSignupTeam } from "../config.js";
+import { api, isSignupTeam } from "../api.js";
 import type { Io } from "../main.js";
 import { emit, printable, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";

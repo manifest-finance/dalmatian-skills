@@ -172,6 +172,15 @@ export function signupInUse(io) {
     const s = readSignup(io);
     return s && sameApi(io, s.api_url) ? s : null;
 }
+/**
+ * Whether the team is the stored sign-up's and not claimed yet. The file, not the a- slug, tells an unclaimed team apart,
+ * since a claimed team keeps its slug. The file can outlast the claim, but a person's session reaches claimed teams only.
+ */
+export function isSignupTeam(io, team) {
+    const c = readCredentials(io);
+    const person = !io.env.DALMATIAN_TOKEN && c !== null && sameApi(io, c.api_url);
+    return !person && readSignup(io)?.team === team;
+}
 /** A call that needs no sign-in: the same request path as api(), with no Authorization header. */
 export const apiPublic = (io, method, path, opts = {}) => request(io, method, path, null, opts);
 export async function api(io, method, path, opts = {}) {
