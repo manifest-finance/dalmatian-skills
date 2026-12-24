@@ -61,7 +61,7 @@ export async function signup(io, args, json) {
     writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token, ...(r.team.delete_at && { delete_at: r.team.delete_at }) });
     clearSignedOut(io, baseUrl(io));
     if (old)
-        io.stderr("the earlier unclaimed account had expired; this is a new one\n");
+        io.stderr("the earlier sign-up was past its deletion date; this is a new account\n");
     const t = r.team;
     emit(io, json, t, () => {
         const dates = [t.claim_by && `claim by ${utc(t.claim_by)}`, t.delete_at && `deleted ${utc(t.delete_at)}`].filter(Boolean).join(", ");

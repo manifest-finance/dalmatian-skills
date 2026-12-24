@@ -158,6 +158,7 @@ const NOT_SIGNED_IN = `not signed in; ${LOGIN_HINT}, or dalmatian signup to star
 const SESSION_ENDED = `your session ended; ${LOGIN_HINT}`;
 const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
 
+const TEAMMATE_CLAIMED = "If someone on your team did, ask them for an invite code, then run dalmatian login and dalmatian team join. ";
 /**
  * The stored sign-up token reaches no account. The API answers the same whether the account was claimed, which can cancel
  * the token, or is gone, so the message names both and what to do in each case. signup replaces a file whose delete_at has
@@ -166,10 +167,10 @@ const SIGNED_OUT = `signed out; ${LOGIN_HINT}`;
  */
 export const signupGone = (io: Io, s: Signup): DalmatianError => new DalmatianError("unauthorized", signupExpired(s)
   ? `the unclaimed account ${s.team} has expired and is deleted, with its monitors, unless it was claimed. `
-    + "If you claimed it, run dalmatian login; otherwise dalmatian signup opens a new account"
+    + "If you claimed it, run dalmatian login. " + TEAMMATE_CLAIMED + "Only if nobody claimed it, run dalmatian signup to open a new account"
   : `the stored sign-up token no longer reaches an account: ${s.team} was claimed, has expired or was deleted. `
-    + "If you claimed it, it still exists with its monitors: run dalmatian claim again to get back to it. "
-    + `If not, dalmatian signup refuses while ${signupPath(io)} exists; remove it to open a new account`);
+    + "If you claimed it, it still exists with its monitors: run dalmatian claim again to get back to it. " + TEAMMATE_CLAIMED
+    + `Only if nobody claimed it, remove ${signupPath(io)} and run dalmatian signup to open a new account`);
 
 /** The stored sign-up when api() sends its token: DALMATIAN_TOKEN is unset and no session is stored for this API. */
 export function signupInUse(io: Io): Signup | null {
