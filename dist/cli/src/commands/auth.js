@@ -168,8 +168,11 @@ export async function whoami(io, args, json) {
         lines.push(NO_TEAM);
     }
     // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
+    // An account among the person's teams is claimed already. Its file stays: reading the account must not delete a stored
+    // token, and dalmatian claim removes it.
     const s = readSignup(io);
-    const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;
+    const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s)
+        && !me.teams.some((t) => t.slug === s.team) ? s : null;
     if (waiting)
         lines.push(`an unclaimed account ${waiting.team} is waiting: dalmatian claim`);
     emit(io, json, waiting ? { ...me, unclaimed_team: { slug: waiting.team, ...(waiting.delete_at && { delete_at: waiting.delete_at }) } } : me, lines.join("\n"));

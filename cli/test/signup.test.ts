@@ -422,6 +422,59 @@ test("whoami --json with a person session shows the waiting account as unclaimed
   assert.deepEqual(JSON.parse(ctx.out()).unclaimed_team, { slug: s.team }, "a file without delete_at");
 });
 
+/** A claimed account whose signup.json is still there, as after a lost answer or on a second machine, and its owner signed in. */
+async function leftover(): Promise<string> {
+  await run("signup");
+  const file = readFileSync(signupPath(), "utf8");
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  writeFileSync(signupPath(), file);
+  return stored().team;
+}
+
+test("whoami does not show an account as waiting when it is one of the person's teams, and leaves signup.json alone", async () => {
+  const team = await leftover();
+  const file = readFileSync(signupPath(), "utf8");
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`${team}  personal  0 of 10 monitors`));
+  assert.doesNotMatch(ctx.out(), /is waiting|dalmatian claim/);
+  assert.equal(await run("whoami", "--json"), 0);
+  const me = JSON.parse(ctx.out());
+  assert.ok(me.teams.some((t: { slug: string }) => t.slug === team));
+  assert.equal("unclaimed_team" in me, false);
+  assert.equal(readFileSync(signupPath(), "utf8"), file);
+});
+
+test("claim --name names a claimed team that is still Unclaimed, and does not rename one that has a name", async () => {
+  const team = await leftover();
+  const file = readFileSync(signupPath(), "utf8");
+  assert.equal(await run("claim", "--name", "Harbor Labs"), 0, ctx.err());
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+  const line = `claimed ${team} (Harbor Labs): personal plan, up to 10 monitors\n`;
+  for (const [name, notice] of [
+    ["Other Name", `the team is already named Harbor Labs, so it was not renamed; to rename it, run: dalmatian team rename 'Other Name' --team ${team}\n`],
+    ["Harbor Labs", ""],
+  ]) {
+    writeFileSync(signupPath(), file);
+    assert.equal(await run("claim", "--name", name), 0, ctx.err());
+    assert.deepEqual([ctx.out(), ctx.err()], [line, notice]);
+    assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+    assert.equal(existsSync(signupPath()), false);
+  }
+  writeFileSync(signupPath(), file);
+  assert.equal(await run("claim", "--name", "Other Name", "--json"), 0, ctx.err());
+  assert.equal(JSON.parse(ctx.out()).name, "Harbor Labs");
+});
+
+test("a claimed team over its limit is pointed at an upgrade, not at a claim, while signup.json is still there", async () => {
+  const team = await leftover();
+  ctx.mock.state.teams[team].limit = 1;
+  write(ctx, stringify({ team, revision: 0, monitors: ["a", "b"].map((n) => M(n, { channels: [] })) }));
+  assert.equal(await run("plan"), EXIT.quota_exceeded);
+  assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, see the plans with dalmatian plans/);
+  assert.doesNotMatch(ctx.out(), /dalmatian claim/);
+});
+
 test("whoami shows no waiting account for an expired sign-up, one for another API, or a sign-up token's own call", async () => {
   await run("signup");
   const s = stored();

@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
 import { DalmatianError } from "../errors.js";
-import { api, signupInUse } from "../api.js";
-import { isSignupTeam } from "../config.js";
+import { api, isSignupTeam, signupInUse } from "../api.js";
 import type { Io } from "../main.js";
 import { emit, printable as p, utc } from "../output.js";
 import { TEAM_OPTS, teamPath } from "../team.js";
