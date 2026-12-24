@@ -214,17 +214,23 @@ test("the deadline rule covers a claim date that has passed and an account about
   }
 });
 
-test("dalmatian-setup does not sign in to revive an expired unclaimed account", () => {
-  assert.match(skill("dalmatian-setup"), /the stored sign-up token no longer reaches an account, that account is gone and signing in does not revive it: follow step 2 of the `dalmatian-get-started` skill, which tells the user and offers a new account/);
+test("dalmatian-setup does not call an account gone when its sign-up token is refused: get-started asks first", () => {
+  assert.match(skill("dalmatian-setup"), /the stored sign-up token no longer reaches an account, that account was claimed or is gone: do not say which and do not offer a new account; follow step 2 of the `dalmatian-get-started` skill, which first asks whether they or someone on their team claimed it/);
 });
 
 // Unclaimed accounts and claiming (skills side).
-test("a gone unclaimed account is told to the user and a new one offered; signup.json is never deleted by the agent", () => {
+test("a refused sign-up token: the agent asks whether the account was claimed before it offers a new one, and never deletes signup.json", () => {
   const s = skill("dalmatian-get-started");
-  assert.match(s, /Exit 10 with a message saying the unclaimed account has expired, or that the stored sign-up token no longer reaches an account: the account opened without a sign-in is gone, with its monitors[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `dalmatian signup`/);
+  assert.match(s, /Exit 10 with a message saying the unclaimed account has expired, or that the stored sign-up token no longer reaches an account: the account opened without a sign-in was claimed, or it is gone; the CLI cannot tell which\.[^\n]*Ask first: "Did you, or someone on your team, claim this account\?"\n/);
+  assert.match(s, /\*\*The user claimed it, or is not sure:\*\* a claimed account still exists, with its monitors\.[^\n]*run `dalmatian claim --start` and then `dalmatian claim --wait`[^\n]*without `--name`/);
+  // Step 2 of dalmatian-setup runs whoami, which fails the same way and leads back to this question.
+  assert.match(s, /has expired and is deleted, sign in with steps 3 and 4 of the `dalmatian-setup` skill \(not its step 2/);
+  assert.match(s, /If `dalmatian claim` exits 11, or the account is not among their teams, the browser may have signed in the wrong account: ask the user which account they signed in with in the browser[^\n]*If it was the wrong one, or they are not sure, run `dalmatian logout --json`/);
+  assert.match(s, /\*\*Someone else claimed it:\*\*[^\n]*steps 3 and 4 of the `dalmatian-setup` skill/);
+  assert.match(s, /\*\*Nobody claimed it:\*\* it is gone[^\n]*ask whether they want a new account opened without a sign-in\. Only on a yes, run `dalmatian signup`/);
   assert.match(s, /If it refuses \(exit 2\), show the user its message and the one before it, which names the file to remove, and let the user decide/);
   assert.match(s, /Never delete `signup\.json` yourself: it is where the CLI keeps the account opened without a sign-in\. If a message names it, show the message and let the user decide\./);
-  assert.match(s, /\| 10 \|[^\n]*for a gone account, tell the user and offer a new one \|/);
+  assert.match(s, /\| 10 \|[^\n]*ask first whether they or someone on their team claimed it, and offer a new one only if nobody did \|/);
   assert.doesNotMatch(s, /`dalmatian signup` is limited or the account is gone; I will run it again/);
 });
 
