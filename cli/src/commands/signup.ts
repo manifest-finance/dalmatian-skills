@@ -12,7 +12,9 @@ import { renameCommand, renameTeam } from "./team.js";
 /** The name the API gives a team opened by sign-up; a claim keeps it. */
 const UNCLAIMED_NAME = "Unclaimed";
 
-interface Team { slug: string; name?: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string; delete_at?: string }
+interface Team { slug: string; name?: string; plan: string; monitors: { current: number; limit: number | null }; claim_by?: string; delete_at?: string;
+  /** Only in the answer to a claim, from an API whose claim cancels the token from sign-up. */
+  signup_token?: { revoked: boolean; next: string } }
 
 /** A person session stored for the API in use; one for another API is not used here (api.ts). */
 const signedIn = (io: Io): boolean => {
@@ -86,10 +88,12 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
   }
   const t = await claimTeam(io, s);
   clearSignup(io);
-  const line = (x: Team): string => `claimed ${x.slug}: ${x.plan} plan, up to ${x.monitors.limit} monitors`;
+  const cancelled = t.signup_token?.revoked === true
+    ? "\nthe token from sign-up is cancelled; for CI or another agent, issue a new one: dalmatian token issue <name>" : "";
+  const line = `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors${cancelled}`;
   if (name === undefined) {
     // The API leaves a claimed team named as sign-up named it, so the person is shown how to name it.
-    emit(io, json, t, () => line(t) + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
+    emit(io, json, t, () => line + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
     return;
   }
   // The claim has committed: a rename that fails keeps it, and says how to retry.
@@ -98,10 +102,11 @@ export async function claim(io: Io, args: string[], json: boolean): Promise<void
     named = await renameTeam(io, teamBase(t.slug), name);
   } catch (e) {
     if (!(e instanceof DalmatianError)) throw e;
-    if (!json) io.stdout(line(t) + "\n");
+    if (!json) io.stdout(line + "\n");
     throw new DalmatianError(e.code, `claimed ${t.slug}, but naming it failed: ${e.message}; to retry, run: ${renameCommand(t.slug, name)}`, e.details);
   }
-  emit(io, json, named, () => `claimed ${named.slug} (${printable(named.name ?? name)}): ${named.plan} plan, up to ${named.monitors.limit} monitors`);
+  emit(io, json, { ...named, ...(t.signup_token && { signup_token: t.signup_token }) },
+    () => `claimed ${named.slug} (${printable(named.name ?? name)}): ${named.plan} plan, up to ${named.monitors.limit} monitors${cancelled}`);
 }
 
 /** Claim the stored sign-up's team for the signed-in person, and return it. */

@@ -254,7 +254,7 @@ A command with neither `--team` nor `--file` uses `dalmatian.yaml` when that fil
 | 0 | | Success |
 | 1 | `internal` | Unexpected error |
 | 2 | `usage` | Wrong arguments, or missing or refused configuration such as `DALMATIAN_API_URL` |
-| 10 | `unauthorized` | Not signed in, the session ended or you signed out (the message says which, until the next sign-in), or the stored unclaimed account is gone |
+| 10 | `unauthorized` | Not signed in, the session ended or you signed out (the message says which, until the next sign-in), or the stored sign-up token no longer reaches an account: it was claimed, or it is gone |
 | 11 | `not_found` | Team, channel or other resource not found |
 | 12 | `stale_revision` | The server changed since the last `pull` |
 | 13 | `plan_required` | Run `plan` before `apply` |

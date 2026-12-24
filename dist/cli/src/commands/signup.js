@@ -96,10 +96,12 @@ export async function claim(io, args, json) {
     }
     const t = await claimTeam(io, s);
     clearSignup(io);
-    const line = (x) => `claimed ${x.slug}: ${x.plan} plan, up to ${x.monitors.limit} monitors`;
+    const cancelled = t.signup_token?.revoked === true
+        ? "\nthe token from sign-up is cancelled; for CI or another agent, issue a new one: dalmatian token issue <name>" : "";
+    const line = `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors${cancelled}`;
     if (name === undefined) {
         // The API leaves a claimed team named as sign-up named it, so the person is shown how to name it.
-        emit(io, json, t, () => line(t) + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
+        emit(io, json, t, () => line + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
         return;
     }
     // The claim has committed: a rename that fails keeps it, and says how to retry.
@@ -111,10 +113,10 @@ export async function claim(io, args, json) {
         if (!(e instanceof DalmatianError))
             throw e;
         if (!json)
-            io.stdout(line(t) + "\n");
+            io.stdout(line + "\n");
         throw new DalmatianError(e.code, `claimed ${t.slug}, but naming it failed: ${e.message}; to retry, run: ${renameCommand(t.slug, name)}`, e.details);
     }
-    emit(io, json, named, () => `claimed ${named.slug} (${printable(named.name ?? name)}): ${named.plan} plan, up to ${named.monitors.limit} monitors`);
+    emit(io, json, { ...named, ...(t.signup_token && { signup_token: t.signup_token }) }, () => `claimed ${named.slug} (${printable(named.name ?? name)}): ${named.plan} plan, up to ${named.monitors.limit} monitors${cancelled}`);
 }
 /** Claim the stored sign-up's team for the signed-in person, and return it. */
 async function claimTeam(io, s) {

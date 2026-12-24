@@ -423,9 +423,14 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     }
     t.plan = "personal"; t.limit = 10; t.createdBy = c.email!;
     delete t.claimBy; delete t.deleteAt;
-    t.members.push(c.email!);
+    // The claim cancels every token the account had, as the contract says.
+    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
+    t.members = [...t.members.filter((m) => !m.startsWith("token:")), c.email!];
     setRole(t, c.email!, "owner", null);
-    return { status: 200, body: summary(t, c.email!) };
+    const next = "The token from sign-up is cancelled: a request with it now answers 401, so delete your copy. "
+      + "Go on with the sign-in of the person who claimed the account. For an agent or a CI job that runs without them, "
+      + `the owner issues a new token: POST /v1/teams/${t.slug}/tokens.`;
+    return { status: 200, body: { ...summary(t, c.email!), signup_token: { revoked: true, next } } };
   });
   route("PATCH", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
