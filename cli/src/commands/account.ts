@@ -77,6 +77,10 @@ async function look(io: Io, me: Me): Promise<Preview> {
 }
 
 const who = (v: Preview): string => v.account.email ? `${p(v.account.email)} (account id ${v.account.id})` : `with account id ${v.account.id}`;
+/** Said when /v1/me gives no email: an id tells a person nothing, so name what they can recognize the account by. */
+const nameless = (v: Preview): string => "The server did not give an email address for this account. "
+  + (v.teams.length ? `Check that it is yours by its teams: ${v.teams.map((t) => `${p(t.name)} (${monitorsText(t.monitors)})`).join(", ")}. ` : "It also has no teams to recognize it by. ")
+  + "If you are not sure, delete nothing and sign in again with dalmatian login, which shows the email address when the sign-in service gives it.";
 const monitorsText = (n: number): string => `${n} monitor${n === 1 ? "" : "s"}`;
 
 /** The next step for each thing that stops the deletion. */
@@ -89,14 +93,17 @@ const NEXT: Record<Blocker, (t: TeamEffect) => string> = {
 };
 
 function describe(v: Preview, cancel: boolean): string {
-  const lines = [`Deleting the Dalmatian account ${who(v)} removes its sign-in and what is listed here. It is permanent and cannot be undone.`];
+  const lines = [`Deleting the Dalmatian account ${who(v)} removes its sign-in and what is listed here. It is permanent and cannot be undone.`,
+    ...(v.account.email ? [] : [nameless(v)])];
   const list = (effect: TeamEffect["effect"], title: string, more: (t: TeamEffect) => string[]) => {
     const teams = v.teams.filter((t) => t.effect === effect);
     if (teams.length) lines.push("", title, ...teams.flatMap((t) => [`  ${p(t.slug)} (${p(t.name)}), ${monitorsText(t.monitors)}`, ...more(t).map((l) => `    ${l}`)]));
   };
   list("delete", "Teams deleted, with their channels, tokens, invites, alert history and feedback:", (t) => t.subscription
     ? [`The paid plan ${p(t.subscription.plan ?? "")} is canceled at once, with no refund and no credit.`
-      + (t.subscription.current_period_end ? ` The paid period would have run until ${utc(t.subscription.current_period_end)}.` : "")] : []);
+      + (t.subscription.current_period_end ? ` The current period would have run until ${utc(t.subscription.current_period_end)}.` : ""),
+      "An invoice that is still open stays open. The card on file is no longer charged for it, but it can still be paid from its Stripe page, and paying it does not start the plan again.",
+      "Stripe keeps the invoices and billing records."] : []);
   list("leave", "Teams you leave. They go on without you, and tokens you issued there keep working. Feedback you sent there is deleted:", (t) => t.subscription
     ? [`Its paid plan goes on and keeps charging the card on file. If that is your card, an owner can change it first: dalmatian billing --team ${p(t.slug)}`] : []);
   list("unchanged", "Teams that do not change, because you reach them through an organization:", () => []);
@@ -113,7 +120,7 @@ const command = (v: Preview, cancel: boolean): string =>
   `dalmatian account delete --confirm ${shellArg(p(v.confirm))}${cancel ? " --cancel-subscription" : ""}`;
 
 const CANCEL_FIRST = (teams: string[], v: Preview): string => `deleting the account ends the paid plan of ${teams.map(p).join(", ")} at once, with no refund and no credit. `
-  + `To accept that, run: ${command(v, true)}. To use the rest of the paid period, cancel it with ${teams.map((t) => `dalmatian billing --team ${p(t)}`).join(" and ")} instead, and delete the account after it ends`;
+  + `To accept that, run: ${command(v, true)}. To use the rest of a paid period, cancel it with ${teams.map((t) => `dalmatian billing --team ${p(t)}`).join(" and ")} instead, and delete the account after it ends`;
 
 /** Why the deletion cannot go ahead as asked, or null. The code is the one the API would answer; the message lists every step. */
 function refusal(v: Preview, cancel: boolean): DalmatianError | null {
@@ -155,7 +162,8 @@ function explain(e: DalmatianError, v: Preview, cancel: boolean): DalmatianError
     return fail(`the deletion stopped partway (${p(e.message)}): a team may already be deleted and a paid plan canceled. The stored sign-in is kept. To finish it, ${again}`, "incomplete");
   } else if (!e.http && (e.code === "unavailable" || e.code === "internal")) {
     return fail(`there was no clear answer (${p(e.message)}), so the account may be deleted, partly or completely. The stored sign-in is kept. `
-      + `Sending the request twice is safe, so to finish it or confirm it, ${again}`, "outcome_unknown");
+      + `Sending the request twice is safe, so to finish it or confirm it, ${again}. If that says your session ended, the account may already be gone: `
+      + "do not sign in only to check, because that can open a new account", "outcome_unknown");
   } else if (e.http?.status === 404) {
     return fail(`this API does not offer account deletion (DELETE /v1/me answered 404); ${NOTHING}`, "nothing_deleted");
   } else if (e.code === "subscription_active") {
@@ -176,7 +184,7 @@ async function confirm(io: Io, v: Preview, given: string | undefined, cancel: bo
   if (given !== undefined) {
     if (!names(given)) throw refuse(`--confirm does not name the signed-in account, ${who(v)}`);
   } else if (json || !io.prompt) {
-    throw refuse(`this needs a confirmation. Only when the account's owner has seen this and clearly agrees, run: ${command(v, cancel)}`);
+    throw refuse(`this needs a confirmation. ${v.account.email ? "" : `${nameless(v)} `}Only when the account's owner has seen this and clearly agrees, run: ${command(v, cancel)}`);
   } else if (!names(await io.prompt(`\nTo delete this account, type ${p(v.confirm)}`))) {
     throw refuse("what you typed does not match");
   }

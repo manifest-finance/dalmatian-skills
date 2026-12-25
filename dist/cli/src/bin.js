@@ -30,12 +30,30 @@ function promptSecret(label) {
         stdin.on("data", onData);
     });
 }
+const cancelled = () => new DalmatianError("usage", "cancelled");
+/**
+ * Drops what was typed or pasted before a question was shown: it cannot be an answer to it. The terminal holds such input
+ * until something reads it, and raw mode also hands over a line that has no Enter yet.
+ */
+function dropEarlyInput() {
+    const stdin = process.stdin;
+    return new Promise((resolve, reject) => {
+        const done = (fn) => { clearTimeout(timer); stdin.off("data", onData); stdin.pause(); stdin.setRawMode(false); fn(); };
+        const onData = (chunk) => { if (chunk.includes("\u0003"))
+            done(() => reject(cancelled())); };
+        const timer = setTimeout(() => done(resolve), 100);
+        stdin.setRawMode(true);
+        stdin.on("data", onData);
+        stdin.resume();
+    });
+}
 /** Ctrl-C and Ctrl-D cancel. The question goes to stderr, so standard output holds only results. */
-function prompt(label) {
+async function prompt(label) {
+    await dropEarlyInput();
     return new Promise((resolve, reject) => {
         const rl = createInterface({ input: process.stdin, output: process.stderr });
         rl.on("SIGINT", () => rl.close());
-        rl.on("close", () => { process.stderr.write("\n"); reject(new DalmatianError("usage", "cancelled")); });
+        rl.on("close", () => { process.stderr.write("\n"); reject(cancelled()); });
         rl.question(`${label}: `, (answer) => { resolve(answer); rl.removeAllListeners("close"); rl.close(); });
     });
 }

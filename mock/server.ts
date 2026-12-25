@@ -732,7 +732,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       t.members = t.members.filter((m) => m !== me);
       if (t.roles) delete t.roles[me];
     }
-    // The sign-in is gone, so nothing can be refreshed; the access token works until it expires, as in the API.
+    // The sign-in is gone, so nothing can be refreshed; the access token works until it expires.
     for (const [rt, email] of refreshTokens) if (email === me) refreshTokens.delete(rt);
     return { status: 204 };
   });

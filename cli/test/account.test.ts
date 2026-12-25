@@ -68,7 +68,7 @@ test("a free account: --confirm with the email deletes it and forgets its sign-i
   assert.equal(await del("--confirm", EMAIL), 0, ctx.err());
   assert.match(ctx.out(), /^Deleting the Dalmatian account new@example\.com \(account id u-[0-9a-f]{32}\) [^\n]*permanent and cannot be undone\.\n/);
   assert.match(ctx.out(), new RegExp(`Teams deleted, with their channels, tokens, invites, alert history and feedback:\n  ${ID} \\(Personal\\), 0 monitors\n`));
-  assert.doesNotMatch(ctx.out(), /paid|refund/);
+  assert.doesNotMatch(ctx.out(), /paid|refund|invoice|did not give an email/);
   assert.match(ctx.out(), /\ndeleted the account new@example\.com [^\n]*\nremoved its sign-in from this machine\n$/);
   assert.deepEqual(deletes(), [{ method: "DELETE", path: "/v1/me", body: { confirm: ID, cancel_subscription: false } }]);
   assert.equal(ctx.mock.state.teams[ID], undefined);
@@ -133,8 +133,15 @@ test("at a terminal the person types the account, after seeing what goes", async
 test("an account with no email is named by its id", async () => {
   solo();
   ctx.mock.state.users[EMAIL].email = "";
+  ctx.mock.state.teams.acme.members.push(EMAIL);
+  ctx.mock.state.teams.acme.monitors = [M("A"), M("B")];
   assert.equal(await del(), EXIT.confirmation_required);
+  assert.match(ctx.out(), new RegExp(`^Deleting the Dalmatian account with account id ${ID} [^\n]*\nThe server did not give an email address for this account\. Check that it is yours by its teams: [^\n]*Acme Corp \\(2 monitors\\)[^\\n]*If you are not sure, delete nothing and sign in again with dalmatian login`));
+  assert.match(ctx.out(), /by its teams: [^\n]*Personal \(0 monitors\)/);
   assert.match(ctx.err(), new RegExp(`--confirm ${ID}\n$`));
+  // --json prints no preview text, so the message says it too.
+  assert.equal(await del("--json"), EXIT.confirmation_required);
+  assert.match(JSON.parse(ctx.out()).error.message, /The server did not give an email address for this account\. Check that it is yours by its teams: /);
   assert.equal(await del("--confirm", ""), EXIT.confirmation_required);
   untouched();
   assert.equal(await del("--confirm", ID), 0, ctx.err());
@@ -144,7 +151,7 @@ test("a paid plan needs its own flag, and the preview says it ends at once with 
   solo();
   const sub = await subscribe();
   assert.equal(await del("--confirm", EMAIL), EXIT.subscription_active);
-  assert.match(ctx.out(), /The paid plan pro is canceled at once, with no refund and no credit\. The paid period would have run until \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
+  assert.match(ctx.out(), /The paid plan pro is canceled at once, with no refund and no credit\. The current period would have run until \d{4}-\d\d-\d\d \d\d:\d\d UTC\.\n {4}An invoice that is still open stays open\. The card on file is no longer charged for it, but it can still be paid from its Stripe page, and paying it does not start the plan again\.\n {4}Stripe keeps the invoices and billing records\./);
   assert.match(ctx.err(), /ends the paid plan of u-[0-9a-f]+ at once, with no refund[^\n]*run: dalmatian account delete --confirm new@example\.com --cancel-subscription\. [^\n]*cancel it with dalmatian billing --team u-[0-9a-f]+ instead/);
   untouched();
   // The flag alone is not the confirmation.
@@ -280,11 +287,22 @@ test("a connection lost after the API deleted the account: the sign-in is kept, 
   solo();
   answerDelete(() => { throw new TypeError("fetch failed"); }, true);
   assert.equal(await del("--confirm", EMAIL), EXIT.unavailable);
-  assert.match(ctx.err(), /no clear answer[^\n]*may be deleted, partly or completely\. The stored sign-in is kept\. Sending the request twice is safe[^\n]*run: dalmatian account delete --confirm new@example\.com\n$/);
+  assert.match(ctx.err(), /no clear answer[^\n]*may be deleted, partly or completely\. The stored sign-in is kept\. Sending the request twice is safe[^\n]*run: dalmatian account delete --confirm new@example\.com\. If that says your session ended, the account may already be gone: do not sign in only to check, because that can open a new account\n$/);
   assert.equal(ctx.mock.state.teams[ID], undefined);
   assert.ok(readCredentials(ctx.io));
   globalThis.fetch = realFetch;
   assert.equal(await del("--confirm", EMAIL), 0, ctx.err());
+  assert.equal(readCredentials(ctx.io), null);
+});
+
+test("the same command after a lost answer, once the session has ended: exit 10, and the stored sign-in goes", async () => {
+  solo();
+  answerDelete(() => { throw new TypeError("fetch failed"); }, true);
+  assert.equal(await del("--confirm", EMAIL), EXIT.unavailable);
+  globalThis.fetch = realFetch;
+  writeCredentials(ctx.io, { ...readCredentials(ctx.io)!, access_token: "expired" });
+  assert.equal(await del("--confirm", EMAIL), EXIT.unauthorized);
+  assert.match(ctx.err(), /your session ended/);
   assert.equal(readCredentials(ctx.io), null);
 });
 
