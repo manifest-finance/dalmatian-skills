@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createInterface } from "node:readline";
 import { DalmatianError } from "./errors.js";
 import { run } from "./main.js";
 function promptSecret(label) {
@@ -29,12 +30,24 @@ function promptSecret(label) {
         stdin.on("data", onData);
     });
 }
+/** Ctrl-C and Ctrl-D cancel. The question goes to stderr, so standard output holds only results. */
+function prompt(label) {
+    return new Promise((resolve, reject) => {
+        const rl = createInterface({ input: process.stdin, output: process.stderr });
+        rl.on("SIGINT", () => rl.close());
+        rl.on("close", () => { process.stderr.write("\n"); reject(new DalmatianError("usage", "cancelled")); });
+        rl.question(`${label}: `, (answer) => { resolve(answer); rl.removeAllListeners("close"); rl.close(); });
+    });
+}
+/** A person must see what they are asked about, so a redirected output counts as no terminal too. */
+const terminal = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY;
 const io = {
     stdout: (s) => { process.stdout.write(s); },
     stderr: (s) => { process.stderr.write(s); },
     env: process.env,
     cwd: process.cwd(),
     promptSecret: async (label) => promptSecret(label),
+    ...(terminal && { prompt }),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 // A reader that stops early (`dalmatian alerts | head`) closes the pipe; that is not worth a stack trace.

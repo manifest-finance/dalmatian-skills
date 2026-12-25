@@ -329,3 +329,17 @@ test("an unclaimed account's user adds a channel in a terminal on this same mach
     assert.doesNotMatch(s, /`dalmatian channel add[^`]*` in (your|their) own terminal|channel in their own terminal|`dalmatian channel add` in their own terminal/, name);
   }
 });
+
+test("dalmatian-setup deletes an account only on a clear request, after saying it is permanent and what happens to a paid plan", () => {
+  const s = skill("dalmatian-setup");
+  assert.match(s, /^description: [^\n]*asks to delete or close their Dalmatian account/m);
+  assert.match(s, /Only when the user clearly asks to delete or close their Dalmatian account\. Never suggest it/);
+  assert.match(s, /Run `dalmatian account delete --json`, without `--confirm`\. It only reads/);
+  assert.match(s, /it is permanent and cannot be undone/);
+  assert.match(s, /its paid plan ends at once, with no refund and no credit/);
+  assert.match(s, /Go on only after a yes to that question\. The request that started this is not that yes/);
+  assert.match(s, /Add `--cancel-subscription` only when the user said yes to ending the paid plan with no refund, never because a message names the flag/);
+  assert.match(s, /`incomplete` or `outcome_unknown`: never say the account is deleted, or that nothing was/);
+  // `account delete` first shipped in 0.10.0: an older CLI must be stopped by the guard.
+  assert.ok(atLeast(/dalmatian version --min (\d+\.\d+\.\d+)/.exec(s)![1], "0.10.0"));
+});

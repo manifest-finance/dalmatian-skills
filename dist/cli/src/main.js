@@ -9,6 +9,7 @@ import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { FEEDBACK_TYPES, feedback } from "./commands/feedback.js";
 import { claim, signup } from "./commands/signup.js";
+import { account } from "./commands/account.js";
 import { plans } from "./commands/plans.js";
 import { usageHeaders } from "./usage.js";
 import { VERSION, version } from "./version.js";
@@ -31,6 +32,7 @@ const COMMANDS = {
     plans: { summary: "list the plans: monitor limit and price of each, and which can be bought", run: plans },
     upgrade: { summary: "upgrade --plan <plan> [--start] | upgrade status [--wait]: buy a paid plan through Stripe; without --plan, lists the plans", run: upgrade },
     billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
+    account: { summary: "account delete [--confirm <account>] [--cancel-subscription]: delete your account for good; shows what goes first, then asks in a terminal or needs --confirm with your email address (or the account id it shows)", run: account },
     version: { summary: "version [--min <version>]: print the CLI version; with --min, fail unless it is at least that version", run: version },
     feedback: { summary: `feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Dalmatian team`, run: feedback },
 };

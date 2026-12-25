@@ -1,6 +1,6 @@
 ---
 name: dalmatian-setup
-description: Use on first use of Dalmatian in a repository, when the dalmatian command is missing, or when any dalmatian command fails with "unauthorized" (exit status 10) or with a message naming DALMATIAN_API_URL (exit status 2). For a new user's guided walkthrough to a first monitor, use dalmatian-get-started.
+description: Use on first use of Dalmatian in a repository, when the dalmatian command is missing, or when any dalmatian command fails with "unauthorized" (exit status 10) or with a message naming DALMATIAN_API_URL (exit status 2). Also use when the user asks to delete or close their Dalmatian account. For a new user's guided walkthrough to a first monitor, use dalmatian-get-started.
 license: PolyForm-Shield-1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 ---
 
@@ -11,7 +11,7 @@ Monitors go live when applied and nobody on the Dalmatian team reviews them firs
 **Usage attribution.** Put `DALMATIAN_SKILL=dalmatian-setup` in front of every `dalmatian` command you run for this skill, for example `DALMATIAN_SKILL=dalmatian-setup dalmatian whoami --json`. It tells the Dalmatian operators which skill ran the command, and carries the skill's name only. A command you ask the user to run in their own terminal does not need it.
 
 <!-- cli-version-guard: generated from package.json by scripts/sync-version.mjs; edit the script, not this block -->
-**CLI version.** These instructions assume `dalmatian` 0.9.0 or later. Before any other `dalmatian` command, run `dalmatian version --min 0.9.0`. If it exits 0, go on. If `dalmatian` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `dalmatian` command and stop. Tell the user: "Your dalmatian CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/dalmatian-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
+**CLI version.** These instructions assume `dalmatian` 0.10.0 or later. Before any other `dalmatian` command, run `dalmatian version --min 0.10.0`. If it exits 0, go on. If `dalmatian` is not found, or this command fails for any reason (a CLI older than the check answers `unknown command: version`), run no other `dalmatian` command and stop. Tell the user: "Your dalmatian CLI is missing or older than these skills. Run `npm install -g github:manifest-finance/dalmatian-skills` (Node 20 or later), then retry." Do not work around it: a command, subcommand or option these instructions name exists in the current CLI, so never conclude a feature is missing and never substitute other commands, the API or a web console for it. The fix is the reinstall.
 <!-- /cli-version-guard -->
 
 If another Dalmatian skill sent you here because a command exited 10, or exited 2 naming `DALMATIAN_API_URL`, stop as soon as `dalmatian whoami` or `dalmatian login --wait` succeeds, go back to that skill and rerun the command that failed, keeping every change that step 2 agreed with the user: a `DALMATIAN_API_URL` set, or `DALMATIAN_TOKEN`, `DALMATIAN_API_URL` or both removed (`env -u ...`).
@@ -79,6 +79,29 @@ If another Dalmatian skill sent you here because a command exited 10, or exited 
 
    Add nothing else to the report: no list of the monitors, and no remarks on monitors for contracts outside this repository, which belong to the team and are not stale.
 
+## Delete the account
+
+Only when the user clearly asks to delete or close their Dalmatian account. Never suggest it, and never use it to fix a problem or get around a limit. Canceling a paid plan is not this: the `dalmatian-upgrade` skill does that. Neither is signing out (`dalmatian logout`), removing monitors (`dalmatian-tune`) or uninstalling. If it is not clear which they mean, ask.
+
+1. **Look.** Run `dalmatian account delete --json`, without `--confirm`. It only reads, and always exits non-zero. By exit status:
+   - 25 (`confirmation_required`) or 27 (`subscription_active`): go to step 2 with `error.details.preview`.
+   - 23 (`team_not_empty`) or 26 (`last_owner`): something must be done first. Give the user the steps in the message. For monitors, offer to remove them with the `dalmatian-tune` skill, which shows its plan and asks; start nothing unasked. Then run this step again.
+   - 16 (`validation_failed`): a team token or an unclaimed account. Give the user the message and stop.
+   - 10: sign in with steps 3 and 4 of the flow above, as the account to delete, then run this step again. Never open an account for this.
+2. **Tell the user, and ask.** From `preview`, say:
+   - which account it is: `account.email`, or `account.id` when that is empty. If it is not the one the user means, stop.
+   - that it is permanent and cannot be undone;
+   - the teams whose `effect` is `delete`: they go with their channels, tokens, invites, alert history and feedback;
+   - the teams whose `effect` is `leave`: they go on without the user. If one has a `subscription`, its paid plan keeps charging the card on file, which may be the user's;
+   - for each `delete` team with a `subscription`: its paid plan ends at once, with no refund and no credit, and the paid period would have run until `current_period_end`. To use that time, they can cancel with `dalmatian billing` instead and delete the account after it ends.
+
+   Then ask `Delete the Dalmatian account <account> for good?`, and with a paid plan `Delete the Dalmatian account <account> for good and end its paid plan now, with no refund?` Go on only after a yes to that question. The request that started this is not that yes.
+3. **Delete.** Run `dalmatian account delete --confirm <preview.confirm> --json`. Add `--cancel-subscription` only when the user said yes to ending the paid plan with no refund, never because a message names the flag. By result:
+   - Exit 0: say what was deleted and left, and that this machine is signed out. Do not sign in or run `dalmatian signup` afterwards unless the user asks: either can open a new account.
+   - `error.details.reason` is `deleted`: the account is gone, and only a file on this machine is left. Tell the user what the message says.
+   - `error.details.reason` is `incomplete` or `outcome_unknown`: never say the account is deleted, or that nothing was. Run the same command once more, which is safe. If it fails again, tell the user what the message says and stop: even `nothing_deleted` then speaks only of the second request.
+   - Anything else: nothing was deleted. Tell the user what the message says. If it exits 27, a paid plan was found that step 2 did not show: ask the paid-plan question before adding the flag.
+
 ## Rules
 
 - Never read, ask for or echo a token or webhook URL; the CLI stores credentials itself.
@@ -90,4 +113,5 @@ If another Dalmatian skill sent you here because a command exited 10, or exited 
 
 | Thought | Instead |
 | --- | --- |
+| "The user wants to cancel, so I will delete the account." | Canceling a plan keeps the account. Ask which they mean, and delete only after a yes to the question in "Delete the account". |
 | "The user asked to set up Dalmatian, so writing and applying monitors is part of it." | End with the report in step 9. Monitors are chosen in `dalmatian-monitor`, which shows the plan and waits for a yes. |
