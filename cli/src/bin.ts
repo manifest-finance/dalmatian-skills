@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createInterface } from "node:readline";
 import { DalmatianError } from "./errors.js";
 import { run, type Io } from "./main.js";
 
@@ -23,12 +24,42 @@ function promptSecret(label: string): Promise<string> {
   });
 }
 
+const cancelled = () => new DalmatianError("usage", "cancelled");
+
+/**
+ * Drops what was typed or pasted before a question was shown: it cannot be an answer to it. The terminal holds such input
+ * until something reads it, and raw mode also hands over a line that has no Enter yet.
+ */
+function dropEarlyInput(): Promise<void> {
+  const stdin = process.stdin;
+  return new Promise((resolve, reject) => {
+    const done = (fn: () => void) => { clearTimeout(timer); stdin.off("data", onData); stdin.pause(); stdin.setRawMode(false); fn(); };
+    const onData = (chunk: Buffer) => { if (chunk.includes("\u0003")) done(() => reject(cancelled())); };
+    const timer = setTimeout(() => done(resolve), 100);
+    stdin.setRawMode(true); stdin.on("data", onData); stdin.resume();
+  });
+}
+
+/** Ctrl-C and Ctrl-D cancel. The question goes to stderr, so standard output holds only results. */
+async function prompt(label: string): Promise<string> {
+  await dropEarlyInput();
+  return new Promise((resolve, reject) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.on("SIGINT", () => rl.close());
+    rl.on("close", () => { process.stderr.write("\n"); reject(cancelled()); });
+    rl.question(`${label}: `, (answer) => { resolve(answer); rl.removeAllListeners("close"); rl.close(); });
+  });
+}
+/** A person must see what they are asked about, so a redirected output counts as no terminal too. */
+const terminal = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY;
+
 const io: Io = {
   stdout: (s) => { process.stdout.write(s); },
   stderr: (s) => { process.stderr.write(s); },
   env: process.env,
   cwd: process.cwd(),
   promptSecret: async (label) => promptSecret(label),
+  ...(terminal && { prompt }),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
