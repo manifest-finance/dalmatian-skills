@@ -13,6 +13,8 @@ export class DalmatianError extends Error {
      * Retry-After header when the response carried one.
      */
     http;
+    /** The API may have done what the request asked: it was sent, and no answer, a 5xx or an unreadable success came back. */
+    outcomeUnknown;
     constructor(code, message, details) {
         super(message);
         this.code = code;

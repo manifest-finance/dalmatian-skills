@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EXIT } from "../src/errors.js";
 import { noBacktest } from "../src/commands/sync.js";
+import { writeCredentials } from "../src/config.js";
 import { setup, signIn, seed, startStub, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -83,7 +85,7 @@ test("test <monitor> sends one test to each channel the applied monitor alerts, 
   assert.deepEqual(acme().testSends!.map((s) => [s.channel, s.monitor]), [["ops", "A"], ["security", "A"]]);
   assert.equal(await ctx.dalmatian("test", "A", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()), { monitor: "A", channels: [
-    { channel: "ops", delivered: false, error: "slack 404 no_service" }, { channel: "security", delivered: true }] });
+    { channel: "ops", status: "not_delivered", delivered: false, error: "slack 404 no_service" }, { channel: "security", status: "delivered", delivered: true }] });
   assert.equal(ctx.mock.usage.at(-1)!.command, "test");
 });
 
@@ -113,7 +115,7 @@ test("test <monitor> past the rate limit lists the channels it did not reach; re
   const lines = ctx.out().trimEnd().split("\n");
   assert.deepEqual(lines.slice(0, 3), ["security: delivered", "x: not sent, rate limited", "y: not sent, rate limited"]);
   assert.match(lines[3], /^a team can send at most 5 test alerts a minute; try again in \d+s$/);
-  assert.equal(lines.length, 4);
+  assert.deepEqual(lines.slice(4), ["To send the tests that are left, run:", "  dalmatian channel test x --monitor A", "  dalmatian channel test y --monitor A"]);
   assert.equal(await ctx.dalmatian("test", "A"), EXIT.rate_limited);
   assert.equal(ctx.out(), "");
   assert.match(ctx.err(), /^error\[rate_limited\]: /);
@@ -125,7 +127,10 @@ test("test <monitor> --json lists unsent channels with error rate_limited and re
   spend(4);
   assert.equal(await ctx.dalmatian("test", "A", "--json"), 0, ctx.err());
   const r = JSON.parse(ctx.out());
-  assert.deepEqual(r.channels, [{ channel: "security", delivered: true }, { channel: "x", delivered: false, error: "rate_limited" }]);
+  assert.deepEqual(r.channels[0], { channel: "security", status: "delivered", delivered: true });
+  const { message, ...x } = r.channels[1];
+  assert.deepEqual(x, { channel: "x", status: "not_sent", delivered: false, error: "rate_limited", command: "dalmatian channel test x --monitor A" });
+  assert.match(message, /^a team can send at most 5 test alerts a minute; try again in \d+s$/);
   assert.ok(Number.isInteger(r.retry_after) && r.retry_after > 0, JSON.stringify(r));
 });
 
@@ -141,7 +146,9 @@ test("test <monitor> keeps the lines already sent when a later channel is refuse
   assert.equal(lines[2], "security: delivered");
   assert.equal(await ctx.dalmatian("test", "A", "--json"), 0, ctx.err());
   assert.deepEqual(JSON.parse(ctx.out()).channels, [
-    { channel: "ops", delivered: true }, { channel: "pager", delivered: false, error: "not_found" }, { channel: "security", delivered: true }]);
+    { channel: "ops", status: "delivered", delivered: true },
+    { channel: "pager", status: "not_sent", delivered: false, error: "not_found", message: "channel pager not found" },
+    { channel: "security", status: "delivered", delivered: true }]);
 });
 
 test("plan prints one test-alert line instead of a backtest line per monitor without one", async () => {
@@ -174,20 +181,180 @@ test("a short 429 from the destination is retried by the API within the one requ
   assert.deepEqual(ctx.sleeps, []);
 });
 
-test("test <monitor> says unconfirmed, not unsent, when the API fails partway, and goes on", async () => {
-  let sent = 0;
+const LOOK = "; the test alert may have arrived, so look at the channel before you send another";
+type Fault = "500" | "502 html" | "504 gateway" | "garbled" | "drop" | "hang" | "401" | "404";
+/** An API whose monitor A alerts `names`, answering a test to a channel in `faults` badly. `posts` lists the tests asked for, in order. */
+async function faulty(names: string[], faults: Record<string, Fault>, refresh: [number, unknown] = [400, { error: "invalid_grant" }]) {
+  const posts: string[] = [];
   const stub = await startStub((req, res) => {
-    const reply = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
-    if (req.method === "GET") return reply(200, { team: "acme", revision: 1, monitors: [{ name: "A", channels: ["a", "b", "c"] }] });
-    sent += 1;
-    return sent === 2 ? reply(500, { error: { code: "internal", message: "internal error" } }) : reply(200, { delivered: true });
+    const reply = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(typeof body === "string" ? body : JSON.stringify(body)); };
+    if (req.url === "/oauth/token") return reply(...refresh);
+    if (req.method === "GET") return reply(200, { team: "acme", revision: 1, monitors: [{ name: "A", channels: names }] });
+    const name = /\/channels\/([^/]+)\/test$/.exec(req.url!)![1];
+    posts.push(name);
+    const f = faults[name];
+    if (f === "500") return reply(500, { error: { code: "internal", message: "internal error" } });
+    if (f === "502 html") return reply(502, "<html>bad gateway</html>");
+    if (f === "504 gateway") return reply(504, { message: "Endpoint request timed out" });
+    if (f === "garbled") return reply(200, "{");
+    if (f === "drop") return void req.socket.destroy();
+    if (f === "hang") return;
+    if (f === "401") return reply(401, { error: { code: "unauthorized", message: "missing or invalid bearer token" } });
+    if (f === "404") return reply(404, { error: { code: "not_found", message: `channel ${name} not found` } });
+    return reply(200, { delivered: true });
   });
+  ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
+  return { ...stub, posts };
+}
+/** The one JSON document the command printed. */
+const doc = () => { assert.equal(ctx.out().trimEnd().split("\n").length, 1, ctx.out()); return JSON.parse(ctx.out()); };
+
+test("test <monitor> tells a test that may have arrived from one that was not sent, and goes on, in both outputs", async () => {
+  const api = await faulty(["a", "b", "c", "d", "e"], { b: "500", c: "404", d: "drop" });
   try {
-    ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
     assert.equal(await ctx.dalmatian("test", "A", "--team", "acme"), 0, ctx.err());
-    assert.equal(ctx.out(), "a: delivered\nb: unconfirmed: internal error\nc: delivered\n");
-    assert.equal(sent, 3);
-  } finally { await stub.close(); }
+    assert.equal(ctx.out(), `a: delivered\nb: unconfirmed: internal error${LOOK}\nc: not sent: channel c not found\n`
+      + `d: unconfirmed: cannot reach the API: network error${LOOK}\ne: delivered\n`);
+    assert.deepEqual(api.posts, ["a", "b", "c", "d", "e"]);
+    assert.equal(await ctx.dalmatian("test", "A", "--team", "acme", "--json"), 0, ctx.err());
+    assert.deepEqual(doc(), { monitor: "A", channels: [
+      { channel: "a", status: "delivered", delivered: true },
+      { channel: "b", status: "unconfirmed", delivered: null, error: "internal", message: "internal error" },
+      { channel: "c", status: "not_sent", delivered: false, error: "not_found", message: "channel c not found" },
+      { channel: "d", status: "unconfirmed", delivered: null, error: "unavailable", message: "cannot reach the API: network error" },
+      { channel: "e", status: "delivered", delivered: true },
+    ] });
+  } finally { await api.close(); }
+});
+
+test("test <monitor> stops when the sign-in no longer works partway: that channel and the rest are not sent", async () => {
+  const ways: [string, [number, unknown] | undefined, string, string][] = [
+    ["rejected DALMATIAN_TOKEN", undefined, "unauthorized", "the API rejected DALMATIAN_TOKEN; "],
+    ["session ended", [400, { error: "invalid_grant" }], "unauthorized", "your session ended; "],
+    ["refresh failed", [500, { error: "server_error" }], "unavailable", "the identity provider returned HTTP 500 for the refresh"],
+  ];
+  for (const [what, refresh, code, message] of ways) {
+    const api = await faulty(["a", "b", "c"], { b: "401" }, refresh);
+    const session = () => {
+      if (!refresh) return;
+      delete ctx.io.env.DALMATIAN_TOKEN;
+      writeCredentials(ctx.io, { api_url: api.url, token_endpoint: `${api.url}/oauth/token`, access_token: "x", refresh_token: "r" });
+    };
+    try {
+      session();
+      assert.equal(await ctx.dalmatian("test", "A", "--team", "acme"), 0, ctx.err());
+      const lines = ctx.out().trimEnd().split("\n");
+      assert.deepEqual(lines.slice(0, 3), ["a: delivered", `b: not sent, ${code}`, `c: not sent, ${code}`], what);
+      assert.ok(lines[3].startsWith(message), lines[3]);
+      assert.deepEqual(lines.slice(4), ["To send the tests that are left, run:", "  dalmatian channel test b --monitor A --team acme", "  dalmatian channel test c --monitor A --team acme"]);
+      assert.deepEqual(api.posts, ["a", "b"], what);
+      session();
+      assert.equal(await ctx.dalmatian("test", "A", "--team", "acme", "--json"), 0, ctx.err());
+      const [a, ...rest] = doc().channels;
+      assert.deepEqual(a, { channel: "a", status: "delivered", delivered: true });
+      assert.deepEqual(rest.map(({ message: m, ...r }: any) => { assert.ok(m.startsWith(message), m); return r; }), ["b", "c"].map((channel) =>
+        ({ channel, status: "not_sent", delivered: false, error: code, command: `dalmatian channel test ${channel} --monitor A --team acme` })));
+    } finally { await api.close(); }
+  }
+});
+
+test("no clear answer to the first send: the error says the test may have arrived and lists the channels not tried", async () => {
+  const ways: [Fault, number, string, string][] = [
+    ["500", EXIT.internal, "internal", "internal error"],
+    ["504 gateway", EXIT.internal, "internal", "the API returned HTTP 504 with an unrecognised error"],
+    ["502 html", EXIT.unavailable, "unavailable", "the API returned HTTP 502 with a non-JSON body"],
+    ["garbled", EXIT.unavailable, "unavailable", "the API returned HTTP 200 with a non-JSON body"],
+    ["drop", EXIT.unavailable, "unavailable", "cannot reach the API: network error"],
+    ["hang", EXIT.unavailable, "unavailable", "cannot reach the API: request timed out"],
+  ];
+  for (const [fault, exit, code, message] of ways) {
+    const api = await faulty(["a", "b", "c"], { a: fault });
+    ctx.io.timeoutMs = fault === "hang" ? 200 : undefined;
+    try {
+      assert.equal(await ctx.dalmatian("test", "A", "--team", "acme"), exit, fault);
+      assert.equal(ctx.out(), "");
+      assert.equal(ctx.err(), `error[${code}]: a: ${message}${LOOK}\nTo send the tests that are left, run:\n`
+        + "  dalmatian channel test b --monitor A --team acme\n  dalmatian channel test c --monitor A --team acme\n");
+      assert.equal(await ctx.dalmatian("test", "A", "--team", "acme", "--json"), exit);
+      assert.deepEqual(doc(), { error: { code, message: `a: ${message}${LOOK}`, details: { reason: "outcome_unknown", monitor: "A", channels: [
+        { channel: "a", status: "unconfirmed", delivered: null, error: code, message },
+        { channel: "b", status: "not_sent", delivered: false, command: "dalmatian channel test b --monitor A --team acme" },
+        { channel: "c", status: "not_sent", delivered: false, command: "dalmatian channel test c --monitor A --team acme" }] } } });
+      assert.equal(await ctx.dalmatian("channel", "test", "a", "--team", "acme"), exit);
+      assert.equal(ctx.err(), `error[${code}]: ${message}${LOOK}\n`);
+      assert.equal(await ctx.dalmatian("channel", "test", "a", "--team", "acme", "--json"), exit);
+      assert.deepEqual(doc(), { error: { code, message: `${message}${LOOK}`, details: { reason: "outcome_unknown" } } });
+      assert.deepEqual(api.posts, ["a", "a", "a", "a"], "one request per run, never repeated");
+    } finally { await api.close(); }
+  }
+});
+
+test("a first send that is refused, or a failure before it, does not say a test may have arrived", async () => {
+  for (const [fault, exit] of [["401", EXIT.unauthorized], ["404", EXIT.not_found]] as const) {
+    const api = await faulty(["a", "b"], { a: fault });
+    try {
+      for (const argv of [["test", "A"], ["channel", "test", "a"]]) {
+        assert.equal(await ctx.dalmatian(...argv, "--team", "acme"), exit);
+        assert.doesNotMatch(ctx.err(), /may have arrived/);
+        assert.equal(await ctx.dalmatian(...argv, "--team", "acme", "--json"), exit);
+        assert.equal(doc().error.details?.reason, undefined);
+      }
+    } finally { await api.close(); }
+  }
+  const down = await startStub((_req, res) => { res.writeHead(500, { "content-type": "application/json" }); res.end('{"error":{"code":"internal","message":"internal error"}}'); });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = down.url;
+    assert.equal(await ctx.dalmatian("test", "A", "--team", "acme"), EXIT.internal);   // the monitors could not be read
+    assert.equal(ctx.err(), "error[internal]: internal error\n");
+  } finally { await down.close(); }
+});
+
+test("a monitor with more than 5 channels: the printed commands reach the rest, and no channel gets a second test", async () => {
+  const names = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"], monitor = "Owner's $change";
+  acme().channels = names.map((name) => ({ name, type: "slack", secret: `https://hooks.example/${name}` }));
+  seed(ctx, [M(monitor, { channels: names })]);
+  write(ctx, FILE(1), "my file.yaml");
+  const argv = (command: string) => execFileSync("sh", ["-c", `dalmatian() { printf '%s\\n' "$@"; }; ${command}`], { encoding: "utf8" }).trimEnd().split("\n");
+  assert.equal(await ctx.dalmatian("test", monitor, "--file", "my file.yaml"), 0, ctx.err());
+  const lines = ctx.out().trimEnd().split("\n");
+  const commands = lines.slice(lines.indexOf("To send the tests that are left, run:") + 1).map((l) => l.trim());
+  assert.deepEqual(commands.map(argv), ["c6", "c7"].map((c) => ["channel", "test", c, "--monitor", monitor, "--file", "my file.yaml"]));
+  const first = acme().testSends!;
+  acme().testSends = [];   // the next minute
+  for (const c of commands) assert.equal(await ctx.dalmatian(...argv(c)), 0, ctx.err());
+  assert.deepEqual([...first, ...acme().testSends!].map((x) => [x.channel, x.monitor]), names.map((n) => [n, monitor]));
+  acme().testSends = [];
+  assert.equal(await ctx.dalmatian("test", monitor, "--file", "my file.yaml", "--json"), 0, ctx.err());
+  assert.deepEqual(doc().channels.map((c: any) => c.command).filter(Boolean), commands);
+});
+
+test("the printed command works for a monitor whose name starts with a dash", async () => {
+  addChannel("x");
+  seed(ctx, [M("-A", { channels: ["security", "x"] })]);
+  spend(4);
+  assert.equal(await ctx.dalmatian("test", "--json", "--", "-A"), 0, ctx.err());
+  const { command } = doc().channels[1];
+  assert.equal(command, "dalmatian channel test x --monitor=-A");
+  acme().testSends = [];
+  assert.equal(await ctx.dalmatian(...command.split(" ").slice(1)), 0, ctx.err());
+  assert.deepEqual(acme().testSends!.map((s) => [s.channel, s.monitor]), [["x", "-A"]]);
+});
+
+test("test and channel test with a --file that does not exist stop before any request", async () => {
+  seed(ctx, [M("A")]);
+  for (const argv of [["test", "A"], ["channel", "test", "security"]]) {
+    for (const team of [[], ["--team", "acme"]]) {
+      const before = ctx.mock.usage.length;
+      assert.equal(await ctx.dalmatian(...argv, ...team, "--file", "missing.yaml"), EXIT.usage);
+      assert.match(ctx.err(), /^error\[usage\]: .*missing\.yaml does not exist; no test alert was sent\n$/);
+      assert.equal(await ctx.dalmatian(...argv, ...team, "--file", "missing.yaml", "--json"), EXIT.usage);
+      assert.equal(doc().error.code, "usage");
+      assert.equal(ctx.mock.usage.length, before);
+    }
+  }
+  assert.equal(acme().testSends, undefined);
+  // Without --file, a missing dalmatian.yaml still means your only team.
+  assert.equal(await ctx.dalmatian("test", "A"), 0, ctx.err());
 });
 
 test("a rate limit without a Retry-After header keeps the API's message and adds no retry_after", async () => {

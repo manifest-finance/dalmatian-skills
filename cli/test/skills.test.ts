@@ -15,6 +15,12 @@ test("dalmatian-monitor offers a test alert after the first apply, asks first an
   assert.match(s, /Run `dalmatian test <monitor>`, with the same `--team` or `--file` as the apply, only after the user says yes/);
   assert.match(s, /`not delivered: <reason>` is what the destination answered/);
   assert.match(s, /do not retry in a loop/);
+  assert.match(s, /`unconfirmed: <reason>`, or an error that says the test alert may have arrived/);
+  assert.match(s, /do not send or offer that test again until they have looked/);
+  assert.match(s, /`To send the tests that are left, run:`.*one `dalmatian channel test <name> --monitor <monitor>` command per channel it did not reach/);
+  assert.match(s, /never run `dalmatian test <monitor>` again for them/);
+  const g = skill("dalmatian-get-started");
+  assert.match(g, /\| 1 or 19, from `test` or `channel test`, saying the test alert may have arrived \|.*Do not offer the test again until they have looked/);
   for (const name of ["dalmatian-monitor", "dalmatian-get-started", "dalmatian-tune"]) assert.doesNotMatch(skill(name), /backtest not available/, name);
 });
 

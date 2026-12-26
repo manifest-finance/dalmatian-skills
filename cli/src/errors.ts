@@ -18,6 +18,8 @@ export class DalmatianError extends Error {
    * Retry-After header when the response carried one.
    */
   http?: { status: number; code: string; retryAfter?: string };
+  /** The API may have done what the request asked: it was sent, and no answer, a 5xx or an unreadable success came back. */
+  outcomeUnknown?: boolean;
   constructor(public code: ErrorCode, message: string, public details?: Record<string, unknown>) {
     super(message);
     this.name = "DalmatianError";

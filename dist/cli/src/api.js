@@ -108,6 +108,7 @@ export async function oauthPost(io, endpoint, form, deadline) {
     return { status: r.status, body };
 }
 async function request(io, method, path, token, opts) {
+    budget(io, opts.deadline); // past the deadline it throws here, before anything is sent
     const r = await send(io, baseUrl(io) + path, {
         method,
         headers: {
@@ -117,26 +118,33 @@ async function request(io, method, path, token, opts) {
             ...(token !== null ? { authorization: `Bearer ${token}` } : {}),
         },
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    }, opts.deadline);
+    }, opts.deadline).catch((e) => { if (e instanceof DalmatianError)
+        e.outcomeUnknown = true; throw e; });
+    const failed = (code, message, details) => {
+        const err = new DalmatianError(code, message, details);
+        if (r.status >= 500 || (r.status >= 200 && r.status < 300))
+            err.outcomeUnknown = true;
+        return err;
+    };
     if (r.status >= 200 && r.status < 300) {
         if (r.status === 204 || r.text.trim() === "")
             return undefined;
         const ok = parse(r.text);
         if (ok === undefined)
-            throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+            throw failed("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
         return ok;
     }
     const body = parse(r.text);
     if (body === undefined)
-        throw new DalmatianError("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
+        throw failed("unavailable", `the API returned HTTP ${r.status} with a non-JSON body`);
     const e = body?.error;
     if (!e || typeof e.code !== "string" || !Object.hasOwn(EXIT, e.code)) {
-        throw new DalmatianError("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
+        throw failed("internal", `the API returned HTTP ${r.status} with an unrecognised error`);
     }
     // A 503 is the API saying it cannot do this right now (for an upgrade, Stripe unreachable or billing not configured
     // on the deployment), not a fault in the request: it is reported as unavailable whatever code the body carries.
     const code = r.status === 503 && e.code === "internal" ? "unavailable" : e.code;
-    const err = new DalmatianError(code, typeof e.message === "string" ? e.message : "", e.details);
+    const err = failed(code, typeof e.message === "string" ? e.message : "", e.details);
     err.http = { status: r.status, code: e.code, ...(r.retryAfter !== null ? { retryAfter: r.retryAfter } : {}) };
     throw err;
 }
