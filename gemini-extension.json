@@ -1,5 +1,5 @@
 {
   "name": "dalmatian",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Smart contract monitoring your coding agent sets up, with alerts to Discord, Slack or a webhook."
 }

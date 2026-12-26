@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT } from "../src/errors.js";
+import { readCredentials } from "../src/config.js";
 import { setup, signIn, type Ctx } from "./helpers.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -46,6 +47,76 @@ test("channel add from a non-terminal refuses and asks the user to run it", asyn
     assert.equal(r.status, EXIT.usage); assert.match(r.stderr, /yourself in a terminal/);
     assert.ok(!r.stderr.includes("secret\n"));
     assert.ok(!ctx.mock.state.teams.acme.channels.some((c) => c.name === "ops"));
+  } finally { await ctx.close(); }
+});
+
+// signIn is dev@example.com, whom nothing stops: ops@example.com owns acme too.
+const kept = (ctx: Ctx) => ctx.mock.state.teams.acme.members.includes("dev@example.com") && readCredentials(ctx.io) !== null;
+
+test("account delete never asks without a terminal: an email piped to it is not an answer", async () => {
+  const ctx = await setup(); signIn(ctx);
+  try {
+    const r = await runBin(ctx, ["account", "delete"], { stdin: "dev@example.com\n" });
+    assert.equal(r.status, EXIT.confirmation_required, r.stderr);
+    assert.doesNotMatch(r.stderr, /To delete this account, type/);
+    assert.ok(kept(ctx));
+  } finally { await ctx.close(); }
+});
+
+/**
+ * Runs `account delete` in a pseudo-terminal, which Node cannot open by itself. `early` is typed before the program can ask,
+ * `answer` once it asks. With `redirect`, standard output goes to /dev/null. Prints what the terminal showed, then the exit status.
+ */
+const PTY = `
+import os, pty, select, sys, time
+bin, early, answer, redirect = sys.argv[1:5]
+pid, fd = pty.fork()
+if pid == 0:
+    if redirect: os.dup2(os.open("/dev/null", os.O_WRONLY), 1)
+    os.execvp("node", ["node", bin, "account", "delete"])
+os.write(fd, early.encode())
+out, asked, end = b"", False, time.time() + 20
+while time.time() < end:
+    if not select.select([fd], [], [], 0.2)[0]: continue
+    try: data = os.read(fd, 4096)
+    except OSError: break
+    if not data: break
+    out += data
+    if not asked and b"To delete this account, type dev@example.com: " in out:
+        asked = True
+        time.sleep(0.3)
+        os.write(fd, answer.encode())
+else: os.kill(pid, 9)
+sys.stdout.write(out.decode() + "\\nexit " + str(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])))
+`;
+const python = spawnSync("python3", ["-c", "import pty, os; os.waitstatus_to_exitcode"]).status === 0;
+const inTerminal = (ctx: Ctx, o: { early?: string; answer?: string; redirect?: boolean }) => new Promise<string>((ok) => {
+  const p = spawn("python3", ["-c", PTY, bin, o.early ?? "", o.answer ?? "", o.redirect ? "1" : ""],
+    { env: { PATH: process.env.PATH, XDG_CONFIG_HOME: ctx.configHome, DALMATIAN_API_URL: ctx.mock.url } });
+  let out = "";
+  for (const s of [p.stdout, p.stderr]) s.setEncoding("utf8").on("data", (d) => { out += d; });
+  p.on("close", () => ok(out));
+});
+
+test("account delete in a real terminal: only an answer typed after the question counts", { skip: !python && "needs python3 for a pseudo-terminal" }, async () => {
+  const ctx = await setup(); signIn(ctx);
+  try {
+    // Typed before the question, with and without Enter. Then only Enter: an empty answer.
+    for (const early of ["dev@example.com\r", "dev@example.com"]) {
+      const out = await inTerminal(ctx, { early, answer: "\r" });
+      assert.match(out, new RegExp(`does not match[^]*\nexit ${EXIT.confirmation_required}$`), JSON.stringify(early));
+      assert.ok(kept(ctx), JSON.stringify(early));
+    }
+    // With its output redirected, a person cannot see what goes, so it does not ask.
+    const redirected = await inTerminal(ctx, { early: "dev@example.com\r", redirect: true });
+    assert.match(redirected, new RegExp(`this needs a confirmation[^]*\nexit ${EXIT.confirmation_required}$`));
+    assert.ok(kept(ctx));
+    for (const key of ["\u0003", "\u0004"]) {
+      assert.match(await inTerminal(ctx, { answer: key }), new RegExp(`cancelled[^]*\nexit ${EXIT.usage}$`));
+      assert.ok(kept(ctx));
+    }
+    assert.match(await inTerminal(ctx, { answer: "dev@example.com\r" }), /deleted the account dev@example\.com[^]*\nexit 0$/);
+    assert.ok(!kept(ctx));
   } finally { await ctx.close(); }
 });
 

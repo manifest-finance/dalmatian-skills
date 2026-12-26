@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { assertMatchesContract } from "./contract.js";
 import { diff, listKey, normalise, validate } from "./monitors.js";
-import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
+import { BILLING_OFF_MESSAGE, createBilling, FakeStripe, type MockBilling } from "./billing.js";
 import { ApiError, STATUS } from "./errors.js";
 import { submitFeedback, type MockFeedback } from "./feedback.js";
 import { CORS, indexDocument, noRouteHeaders, openapiDocument, plansDocument, PREFLIGHT, PUBLIC_CACHE, PUBLIC_READS, UNCLAIMED_LIMIT, type PublicInfo } from "./public.js";
@@ -59,6 +59,8 @@ export interface MockTeam {
   deleteAt?: number;
 }
 export type Role = "owner" | "member";
+/** The slug of a person's personal team, as the API derives it from the user id. DELETE /v1/me takes it as `confirm`. */
+export const personalSlug = (userId: string): string => "u-" + createHash("sha256").update(userId, "utf8").digest("hex").slice(0, 32);
 interface MockInvite { id: string; team: string; role: Role; label: string | null; code: string; created_by: string; created_at: string; expiresAt: number }
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
@@ -441,6 +443,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     t.name = name;
     return { status: 200, body: summary(t, c.email!) };
   });
+  /** Deletes a team with everything it holds; its slug is never used again. */
+  const dropTeam = (t: MockTeam) => {
+    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
+    for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
+    delete state.teams[t.slug];
+    deletedSlugs.add(t.slug);
+  };
   route("DELETE", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     owner(t, c, "delete the team");
@@ -456,10 +465,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         : subscribed ? "the team has a live subscription; cancel it in the billing portal first"
           : "an upgrade is in progress; let it finish first");
     }
-    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
-    for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
-    delete state.teams[t.slug];
-    deletedSlugs.add(t.slug);
+    dropTeam(t);
     return { status: 204 };
   });
   route("GET", "/v1/teams/{team}/members", true, (c) => {
@@ -670,7 +676,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now(), t.plan === "unclaimed");
   });
 
-  // Paid-plan upgrades.
+  // Paid-plan upgrades, and account deletion, which cancels them.
   const stripe = new FakeStripe();
   const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
   let billingOn = opts.billing ?? true;
@@ -696,6 +702,40 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return billing.portal(t);
   });
   route("POST", "/webhooks/stripe", false, (c) => billing.webhook(c.raw, c.headers["stripe-signature"] as string | undefined), true);
+
+  // Account deletion, with the API's checks in the API's order, all before anything is written. Left out: the 503 of a
+  // deployment that cannot delete sign-ins, and a failure partway (500), which the CLI's tests answer themselves.
+  route("DELETE", "/v1/me", true, (c) => {
+    person(c, "close an account");
+    const { confirm, cancel_subscription, ...extra } = c.body ?? {};
+    noExtra(extra);
+    if (confirm !== undefined && typeof confirm !== "string") throw new ApiError("validation_failed", "confirm must be a string");
+    if (cancel_subscription !== undefined && typeof cancel_subscription !== "boolean") throw new ApiError("validation_failed", "cancel_subscription must be a boolean");
+    const me = c.email!, userId = state.users[me].id, personal = personalSlug(userId);
+    if (confirm !== personal) throw new ApiError("confirmation_required", `to close the account, send confirm with your personal team's slug, ${personal}`);
+    const mine = Object.values(state.teams).filter((t) => live(t) && t.members.includes(me));
+    const alone = (t: MockTeam) => t.members.every((m) => m === me || m.startsWith("token:"));
+    const remove = mine.filter(alone), leave = mine.filter((t) => !alone(t));
+    const refuse = (code: string, teams: MockTeam[], message: (slugs: string) => string) => {
+      const slugs = teams.map((t) => t.slug);
+      if (slugs.length) throw new ApiError(code, message(slugs.join(", ")), { teams: slugs });
+    };
+    refuse("last_owner", leave.filter((t) => lastOwner(t, me)), (s) => `you are the last owner of ${s}, which other people belong to; make another member an owner, or remove the other members, first`);
+    refuse("team_not_empty", remove.filter((t) => t.monitors.length || billing.upgrading(t)), (s) => `${s}: the team has monitors or an upgrade in progress`);
+    if (remove.some((t) => t.billing) && !billing.enabled()) return { status: 503, body: { error: { code: "internal", message: BILLING_OFF_MESSAGE } } };
+    if (cancel_subscription !== true) {
+      refuse("subscription_active", remove.filter((t) => billing.unended(t).length), (s) => `closing the account cancels the subscription on ${s} now, with no refund, and the rest of the paid period is lost; send cancel_subscription: true to go ahead`);
+    }
+    for (const t of remove) { billing.endAll(t); dropTeam(t); }
+    for (const t of leave) {
+      t.feedback = t.feedback?.filter((f) => f.submitted_by !== userId);
+      t.members = t.members.filter((m) => m !== me);
+      if (t.roles) delete t.roles[me];
+    }
+    // The sign-in is gone, so nothing can be refreshed; the access token works until it expires.
+    for (const [rt, email] of refreshTokens) if (email === me) refreshTokens.delete(rt);
+    return { status: 204 };
+  });
 
   const oauth = (status: number, body: unknown): Reply => ({ status, body });
   const oauthErr = (error: string) => oauth(400, { error });
@@ -793,7 +833,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             email = entry.email;
           }
           let body: any;
-          if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT" || r.method === "PATCH")) {
+          if (raw && !r.rawBody && r.method !== "GET") {
             // The API refuses an oversized body before parsing it.
             if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }

@@ -77,6 +77,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: deleteMe
+      summary: Close the caller's account
+      description: >-
+        Closes the caller's Dalmatian account. A person's bearer only. Every check runs before
+        anything is written. The caller's personal team, and every shared team they are the only member of, is deleted
+        as DELETE /v1/teams/{team} deletes a team, with its alert history and feedback; the caller's feedback in other
+        teams is deleted; the caller leaves every other team; and the sign-in identity is deleted last. Every
+        subscription on a deleted team that Stripe has not already ended, an unpaid or paused one included, is canceled
+        at once, with no refund, and only when cancel_subscription is true.
+        Safe to send again after a failure partway through.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountDelete" }
+      responses:
+        "204":
+          description: Account deleted
+        "400":
+          description: confirm is missing or is not the caller's personal team slug (confirmation_required)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: >-
+            The caller is the last owner of a shared team that has other members (last_owner, details.teams); a team
+            that would be deleted still has monitors or an upgrade in progress (team_not_empty, details.teams); or one
+            has a subscription Stripe has not ended and cancel_subscription is not true (subscription_active,
+            details.teams)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: >-
+            A step failed partway through (internal); the person can still sign in, and the same request finishes the
+            deletion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The deployment cannot delete sign-in identities or reach Stripe (internal); nothing was written
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   # The plan catalogue, so a person or agent can choose a plan before POST /upgrade starts a checkout.
   /v1/plans:
     parameters:
@@ -1353,6 +1408,14 @@ components:
         currency: { type: string, pattern: "^[a-z]{3}$", description: "ISO 4217 code in lower case, as Stripe reports it, such as usd" }
         interval: { enum: [day, week, month, year], description: "The billing period's unit" }
         interval_count: { type: integer, minimum: 1, description: "Periods per billing cycle: 1 with month is monthly" }
+    AccountDelete:
+      type: object
+      additionalProperties: false
+      properties:
+        confirm: { type: string, description: "The caller's personal team slug (u-...), as GET /v1/me lists it, typed by the person" }
+        cancel_subscription:
+          type: boolean
+          description: "true cancels every live subscription on a team being deleted at once, with no refund; the rest of the paid period is lost"
     UpgradeRequest:
       type: object
       required: [plan]
@@ -1671,7 +1734,7 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited, confirmation_required, last_owner, subscription_active]
             message: { type: string }
             details:
               type: object
@@ -1692,6 +1755,7 @@ components:
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
                 reason: { description: "rate_limited from sign-up, the limit that refused it: ip (the address's sign-ups for this window, 3 per UTC day on the hosted service, or the request has no source address) or cap (the total of open unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                teams: { description: "last_owner, team_not_empty and subscription_active from DELETE /v1/me, the slugs of the teams that refuse it", type: array, items: { type: string } }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
