@@ -5,6 +5,8 @@ info:
 security:
   - bearer: []
 paths:
+  # Public reads: these three and the metadata after them. They need no token, answer everyone alike, and answer
+  # HEAD, and OPTIONS with 204, for a browser on any site (CORS). No other operation here sends a CORS header; src/public.ts has the full rule.
   /:
     get:
       operationId: getIndex
@@ -324,10 +326,19 @@ paths:
       operationId: deleteTeam
       summary: Delete a team
       description: >-
-        Deletes the team, its members, invites, channels and tokens. Refused while the team has any monitor, a live
-        subscription or an upgrade in progress: prune the monitors, cancel through the billing portal, or let the
-        upgrade finish first. The slug is not reused. A personal team cannot be deleted. Owners only, with a
-        person's bearer.
+        Deletes the team, its members, invites, channels and tokens, and its alert history. Refused while the team has any monitor or an
+        upgrade in progress (team_not_empty): prune the monitors, or let the upgrade finish first. Then refused while
+        Stripe holds a subscription of the team that has not ended, an unpaid or paused one included
+        (subscription_active): cancel it in the billing portal and delete the team once it has ended, or send
+        cancel_subscription true to cancel it at once, with no refund. A refused delete cancels none of these. It can
+        still have run a cancel that was already owed before the request, of an unpaid or paused subscription that a
+        newer one had replaced; that cancel is not undone. The slug is not reused. A personal team cannot be deleted. Owners only, with a person's
+        bearer. Safe to send again after a failure partway through.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamDelete" }
       responses:
         "204":
           description: Team deleted
@@ -347,12 +358,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
-          description: The team still has monitors, a live subscription or an upgrade in progress (team_not_empty)
+          description: >-
+            The team still has monitors or an upgrade in progress (team_not_empty), or, when it has neither, a
+            subscription Stripe has not ended and cancel_subscription is not true (subscription_active, details.teams).
+            Before cancel_subscription existed, a live subscription answered team_not_empty
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: The team is the caller's personal team (slug u-…), or the caller is a team token
+          description: Malformed body, the team is the caller's personal team (slug u-…), or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: >-
+            A step failed partway through (internal), for example the cancel in Stripe, a queued Stripe action of the
+            team (pendingActions) or deleting its alert history; the same request finishes the deletion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: >-
+            Stripe is not configured, or could not say which subscriptions of the team have not ended (internal). The
+            team was not deleted, and nothing was canceled unless it was already owed before the request
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -715,10 +743,13 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: testChannel
+      summary: Send a test alert to a channel
       description: >-
         Sends one test alert to the channel, so a person can see alerts arrive before a real event fires. The message
         is marked as a test: its title starts with "Test alert", it says no on-chain event happened, and a webhook
-        payload carries test: true. It writes no alert history and is never retried. Any member may send one, team
+        payload carries test: true. It writes no alert history and is not queued for retry; only a short 429 from
+        the destination gets one inline retry within the same request. Any member may send one, team
         tokens included; a team may send at most 5 a minute over all its channels. The body is optional; naming a
         monitor puts it in the message. What the channel's destination answered comes back with a 200.
       requestBody:
@@ -749,10 +780,6 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
           description: The team has sent 5 test alerts this minute (rate_limited); Retry-After says when to try again
-          headers:
-            Retry-After:
-              description: Seconds until the next minute, when the team may send test alerts again
-              schema: { type: integer }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1250,6 +1277,8 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
   /webhooks/stripe:
     post:
+      operationId: receiveStripeEvent
+      summary: Receive a Stripe event
       security: []
       description: >-
         Stripe's webhook endpoint, called by Stripe and never by the CLI. Authenticated by the Stripe-Signature
@@ -1457,6 +1486,13 @@ components:
         currency: { type: string, pattern: "^[a-z]{3}$", description: "ISO 4217 code in lower case, as Stripe reports it, such as usd" }
         interval: { enum: [day, week, month, year], description: "The billing period's unit" }
         interval_count: { type: integer, minimum: 1, description: "Periods per billing cycle: 1 with month is monthly" }
+    TeamDelete:
+      type: object
+      additionalProperties: false
+      properties:
+        cancel_subscription:
+          type: boolean
+          description: "true cancels every subscription of the team that Stripe has not ended, at once, with no refund; the rest of the paid period is lost"
     AccountDelete:
       type: object
       additionalProperties: false
@@ -1618,6 +1654,7 @@ components:
             Never the channel's URL.
       if: { properties: { delivered: { const: false } } }
       then: { required: [error] }
+      else: { not: { required: [error] } }
     TokenCreate:
       type: object
       required: [name]
@@ -1767,8 +1804,10 @@ components:
               # version fails to load); `reason` says why.
               state: { enum: [active, paused, pending, not_running] }
               reason: { type: string }
-              # When the compiler last compiled the team's current revision for this monitor's network (ISO 8601);
-              # null when it has not yet. Optional so an older server still conforms.
+              # When the team's current revision first compiled with this result on this monitor's network
+              # (ISO 8601). Another team's apply does not move it. null when the revision has not compiled yet.
+              # Optional so a server without a compiler (the mock) still conforms;
+              # lookout-api always sends it.
               compiled_at: { type: [string, "null"] }
               last_alert_at: { type: [string, "null"] }
               alerts_24h: { type: integer, minimum: 0 }
@@ -1806,7 +1845,7 @@ components:
             message: { type: string }
             details:
               type: object
-              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named, rate_limited carries reason.
+              description: Depends on the code. quota_exceeded carries limit, and after for monitors, unsupported_network carries network, upgrade_in_progress carries upgrade_id and state when an attempt is named, rate_limited from sign-up carries reason, and rate_limited from a channel test alert carries no details.
               properties:
                 errors:
                   description: validation_failed, one entry per problem; monitor is the name, or its position as "#0" when it has none.
@@ -1823,7 +1862,7 @@ components:
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
                 reason: { description: "rate_limited from sign-up, the limit that refused it: ip (the address's sign-ups for this window, 3 per UTC day on the hosted service, or the request has no source address) or cap (the total of open unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
-                teams: { description: "last_owner, team_not_empty and subscription_active from DELETE /v1/me, the slugs of the teams that refuse it", type: array, items: { type: string } }
+                teams: { description: "last_owner, team_not_empty and subscription_active from DELETE /v1/me, and subscription_active from DELETE /v1/teams/{team}, the slugs of the teams that refuse it", type: array, items: { type: string } }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]

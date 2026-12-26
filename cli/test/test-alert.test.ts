@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EXIT } from "../src/errors.js";
-import { NO_BACKTEST } from "../src/commands/sync.js";
+import { noBacktest } from "../src/commands/sync.js";
 import { setup, signIn, seed, startStub, write, FILE, M, type Ctx } from "./helpers.js";
 
 let ctx: Ctx;
@@ -12,7 +12,7 @@ const acme = () => ctx.mock.state.teams.acme;
 const addChannel = (name: string, testError?: string) =>
   acme().channels.push({ name, type: "slack", secret: `https://hooks.example/${name}`, ...(testError !== undefined ? { testError } : {}) });
 /** Record `n` test sends this minute, as if already sent, so the team has 5 - n left. */
-const spend = (n: number) => { acme().testSends = Array.from({ length: n }, () => ({ channel: "security", at: Date.now() })); };
+const spend = (n: number) => { acme().testSends = Array.from({ length: n }, () => ({ channel: "security", at: Date.now(), attempts: 1 })); };
 
 test("channel test prints delivered, and --json is the API's result", async () => {
   assert.equal(await ctx.dalmatian("channel", "test", "security"), 0, ctx.err());
@@ -150,12 +150,56 @@ test("plan prints one test-alert line instead of a backtest line per monitor wit
   assert.equal(await ctx.dalmatian("plan"), 0, ctx.err());
   assert.doesNotMatch(ctx.out(), /backtest not available/);
   assert.match(ctx.out(), /A: would have fired 0 times in 30d/);
-  assert.equal(ctx.out().split("\n").filter((l) => l === NO_BACKTEST).length, 1);
-  assert.equal(NO_BACKTEST, 'Backtest is not available yet. After apply, run "dalmatian test <monitor>" to send a test alert.');
+  assert.equal(ctx.out().split("\n").filter((l) => l === 'Backtest is not available yet. After apply, run "dalmatian test <monitor>" to send a test alert.').length, 1);
+  write(ctx, FILE(0, M("C", check)), "other.yaml");
+  assert.equal(await ctx.dalmatian("plan", "--file", "other.yaml"), 0, ctx.err());
+  assert.ok(ctx.out().includes('run "dalmatian test <monitor> --file other.yaml" to send'), ctx.out());
 });
 
 test("plan prints no test-alert line when every changed monitor has a backtest", async () => {
   write(ctx, FILE(0, M("A")));
   assert.equal(await ctx.dalmatian("plan"), 0, ctx.err());
-  assert.ok(!ctx.out().includes(NO_BACKTEST));
+  assert.ok(!ctx.out().includes(noBacktest("")));
+});
+
+test("a short 429 from the destination is retried by the API within the one request; a long one is not delivered", async () => {
+  acme().channels[0].testWaits = [1];
+  assert.equal(await ctx.dalmatian("channel", "test", "security"), 0, ctx.err());
+  assert.equal(ctx.out(), "delivered\n");
+  acme().channels[0].testWaits = [30];
+  assert.equal(await ctx.dalmatian("channel", "test", "security"), 0, ctx.err());
+  assert.equal(ctx.out(), "not delivered: discord POST 429\n");
+  // The command sends one request each time and never repeats it.
+  assert.deepEqual(acme().testSends!.map((x) => x.attempts), [2, 1]);
+  assert.deepEqual(ctx.sleeps, []);
+});
+
+test("test <monitor> says unconfirmed, not unsent, when the API fails partway, and goes on", async () => {
+  let sent = 0;
+  const stub = await startStub((req, res) => {
+    const reply = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (req.method === "GET") return reply(200, { team: "acme", revision: 1, monitors: [{ name: "A", channels: ["a", "b", "c"] }] });
+    sent += 1;
+    return sent === 2 ? reply(500, { error: { code: "internal", message: "internal error" } }) : reply(200, { delivered: true });
+  });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
+    assert.equal(await ctx.dalmatian("test", "A", "--team", "acme"), 0, ctx.err());
+    assert.equal(ctx.out(), "a: delivered\nb: unconfirmed: internal error\nc: delivered\n");
+    assert.equal(sent, 3);
+  } finally { await stub.close(); }
+});
+
+test("a rate limit without a Retry-After header keeps the API's message and adds no retry_after", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(429, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "rate_limited", message: "at most 5 a minute; try again in 9s" } }));
+  });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
+    assert.equal(await ctx.dalmatian("channel", "test", "security", "--team", "acme"), EXIT.rate_limited);
+    assert.equal(ctx.err(), "error[rate_limited]: at most 5 a minute; try again in 9s\n");
+    await ctx.dalmatian("channel", "test", "security", "--team", "acme", "--json");
+    assert.deepEqual(JSON.parse(ctx.out()), { error: { code: "rate_limited", message: "at most 5 a minute; try again in 9s" } });
+  } finally { await stub.close(); }
 });

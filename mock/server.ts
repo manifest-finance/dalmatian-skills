@@ -26,10 +26,15 @@ export interface Monitor {
   expression: string | null; check?: Check; severity: Severity;
   channels: string[]; enabled: boolean; reason?: string;
 }
-/** `testError`: a test alert to this channel is not delivered, and the API reports this as the destination's answer. */
-export interface MockChannel { name: string; type: string; secret: string; testError?: string }
-/** A test alert the mock accepted: what POST .../channels/{name}/test was asked to send, and when (epoch ms). */
-export interface MockTestSend { channel: string; monitor?: string; at: number }
+/**
+ * `testError`: a test alert to this channel is not delivered, and the API reports this as the destination's answer.
+ * `testWaits`: the destination first answers a 429 for each of these, asking to wait that many seconds; each is used once.
+ */
+export interface MockChannel { name: string; type: string; secret: string; testError?: string; testWaits?: number[] }
+/** A test alert the mock accepted: what POST .../channels/{name}/test was asked to send, when (epoch ms), and how often the destination was asked. */
+export interface MockTestSend { channel: string; monitor?: string; at: number; attempts: number }
+/** The longest wait after a destination's 429 that the API sits out, once, within the same request. */
+const MAX_INLINE_WAIT_S = 2;
 export interface MockAlert {
   id: string; monitor: string; severity: Severity; at: string; network: string; tx_hash: string; summary: string;
 }
@@ -455,21 +460,25 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     delete state.teams[t.slug];
     deletedSlugs.add(t.slug);
   };
+  // The API's checks in the API's order, all before anything is written. Left out: a failure partway (500).
   route("DELETE", "/v1/teams/{team}", true, (c) => {
+    const body = c.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) throw new ApiError("validation_failed", "body must be an object");
+    const { cancel_subscription, ...extra } = body;
+    noExtra(extra);
+    if (cancel_subscription !== undefined && typeof cancel_subscription !== "boolean") throw new ApiError("validation_failed", "cancel_subscription must be a boolean");
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     owner(t, c, "delete the team");
     // A personal team (u-<hash of the user id>) is implicit in the API: it exists for everyone in no team.
     if (t.slug.startsWith("u-")) throw new ApiError("validation_failed", "a personal team cannot be deleted");
-    const b = t.billing;
-    const subscribed = b?.owner_subscription_id != null && ["active", "trialing", "past_due"].includes(b.owner_status ?? "");
-    const attempt = b?.current_attempt_id ? b.attempts[b.current_attempt_id] : undefined;
-    const upgrading = attempt !== undefined && ["reserving", "pending", "processing"].includes(attempt.state);
-    if (t.monitors.length || subscribed || upgrading) {
-      throw new ApiError("team_not_empty", t.monitors.length
-        ? `the team has ${t.monitors.length} monitor(s); prune them first`
-        : subscribed ? "the team has a live subscription; cancel it in the billing portal first"
-          : "an upgrade is in progress; let it finish first");
+    if (t.monitors.length) throw new ApiError("team_not_empty", `the team has ${t.monitors.length} monitor(s); prune them first`);
+    if (billing.upgrading(t)) throw new ApiError("team_not_empty", "an upgrade is in progress; let it finish first (dalmatian upgrade status)");
+    if ((t.billing?.customer_id || t.billing?.owner_subscription_id) && !billing.enabled()) return { status: 503, body: { error: { code: "internal", message: BILLING_OFF_MESSAGE } } };
+    if (billing.unended(t).length && cancel_subscription !== true) {
+      throw new ApiError("subscription_active", "the team has a subscription that has not ended; cancel it in the billing portal and delete the team once it has ended, "
+        + "or send cancel_subscription: true to cancel it now, with no refund: the rest of the paid period is lost", { teams: [t.slug] });
     }
+    billing.endAll(t);
     dropTeam(t);
     return { status: 204 };
   });
@@ -573,12 +582,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return { status: 204 };
   });
   // A test alert, as the API sends one: any member, team tokens included; at most 5 a team per clock minute. The mock
-  // reaches no destination: a channel's testError stands for what its destination answered.
+  // reaches no destination: a channel's testWaits and testError stand for what its destination answered. Like the API, it
+  // tries once more after a short 429 (without the wait) and reports a longer or second one as not delivered.
   route("POST", "/v1/teams/{team}/channels/{name}/test", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     const name = decodeURIComponent(c.params[1]);
-    const body = c.body ?? {};
-    if (typeof body !== "object" || Array.isArray(body)) throw new ApiError("validation_failed", "body must be an object");
+    const body = c.body === undefined ? {} : c.body;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) throw new ApiError("validation_failed", "body must be an object");
     const { monitor, ...extra } = body;
     if (Object.keys(extra).length) throw new ApiError("validation_failed", `unknown field ${Object.keys(extra)[0]}`);
     if (monitor !== undefined && (typeof monitor !== "string" || !monitor || monitor.length > 256)) {
@@ -595,8 +605,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       const wait = Math.ceil((60_000 - (at % 60_000)) / 1000);
       throw new ApiError("rate_limited", `a team can send at most 5 test alerts a minute; try again in ${wait}s`, undefined, { "retry-after": String(wait) });
     }
-    sends.push({ channel: name, ...(monitor !== undefined ? { monitor } : {}), at });
-    return { status: 200, body: ch.testError === undefined ? { delivered: true } : { delivered: false, error: ch.testError } };
+    let attempts = 1, wait = ch.testWaits?.shift();
+    if (wait !== undefined && wait <= MAX_INLINE_WAIT_S) { attempts = 2; wait = ch.testWaits?.shift(); }
+    sends.push({ channel: name, ...(monitor !== undefined ? { monitor } : {}), at, attempts });
+    const error = wait !== undefined ? `${ch.type === "discord" ? "discord POST" : ch.type} 429` : ch.testError;
+    return { status: 200, body: error === undefined ? { delivered: true } : { delivered: false, error } };
   });
 
   // Plan ids are random handles; the server remembers what each was issued for.

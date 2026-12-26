@@ -61,9 +61,8 @@ export async function channel(io: Io, args: string[], json: boolean): Promise<vo
 
 /**
  * `dalmatian test <monitor>`: one test alert to each channel the applied monitor alerts, one line per channel. When the
- * team's test sends run out partway, the channels not reached are listed as not sent; another refusal after the first
- * send is that channel's line and the rest are still sent; when the first send is refused, nothing was sent and the
- * error is the command's.
+ * team's test sends run out partway, the channels not reached are listed as not sent; another failure after the first
+ * send is that channel's line and the rest are still sent; when the first send fails, the error is the command's.
  */
 export async function testAlert(io: Io, args: string[], json: boolean): Promise<void> {
   const { values, positionals } = parseArgs({ args, options: TEAM_OPTS, allowPositionals: true });
@@ -89,11 +88,11 @@ export async function testAlert(io: Io, args: string[], json: boolean): Promise<
         continue;
       } catch (e) {
         if (!(e instanceof DalmatianError) || !channels.length) throw e;
-        // After the first send, another refusal (a channel removed mid-run, say) is that channel's line, so the
-        // lines already sent are still printed.
+        // After the first send, another failure (a channel removed mid-run, say) is that channel's line, so the
+        // lines already sent are still printed. A refusal sent nothing. With no answer, or a 5xx, the test may have gone out.
         if (e.code !== "rate_limited") {
           channels.push({ channel: name, delivered: false, error: e.code });
-          lines.push(`${p(name)}: not sent: ${p(e.message)}`);
+          lines.push(`${p(name)}: ${e.http && e.http.status < 500 ? "not sent" : "unconfirmed"}: ${p(e.message)}`);
           continue;
         }
         limited = e;

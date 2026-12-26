@@ -40,6 +40,20 @@ test("a destination that refuses comes back as a 200 with delivered false and it
   assert.deepEqual(r.body, { delivered: false, error: "discord POST 404 code 10015" });
 });
 
+test("a short 429 is tried once more in the same request and counts as one send; a longer or second one is not delivered", async () => {
+  const ch = mock.state.teams.acme.channels[0];
+  ch.testWaits = [2];
+  assert.deepEqual((await send("security")).body, { delivered: true });
+  ch.testWaits = [2.1];
+  assert.deepEqual((await send("security")).body, { delivered: false, error: "discord POST 429" });
+  ch.testWaits = [1, 1];
+  assert.deepEqual((await send("security")).body, { delivered: false, error: "discord POST 429" });
+  ch.testWaits = [1];
+  ch.testError = "discord POST 404 code 10015";
+  assert.deepEqual((await send("security")).body, { delivered: false, error: "discord POST 404 code 10015" });
+  assert.deepEqual(mock.state.teams.acme.testSends!.map((s) => s.attempts), [2, 1, 2, 2]);
+});
+
 test("an unknown team, channel or monitor is 404; a monitor that does not alert the channel is 422", async () => {
   assert.equal((await send("security", undefined, { team: "nope" })).status, 404);
   assert.equal((await send("ops")).body.error.message, "channel ops not found");
@@ -48,7 +62,7 @@ test("an unknown team, channel or monitor is 404; a monitor that does not alert 
   const r = await send("security", { monitor: "A" });
   assert.deepEqual([r.status, r.body.error.code, r.body.error.message], [422, "validation_failed", "monitor A does not alert channel security"]);
   assert.equal((await send("security", { monitor: "" })).status, 422);
-  assert.equal((await send("security", { other: 1 })).status, 422);
+  for (const body of [{ other: 1 }, [], null, "ops"]) assert.equal((await send("security", body)).status, 422, JSON.stringify(body));
   assert.equal(mock.state.teams.acme.testSends, undefined);
 });
 

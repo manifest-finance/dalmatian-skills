@@ -3,6 +3,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { startMock, type MockHandle } from "./server.js";
 import { assertMatchesContract } from "./contract.js";
+import { signStripe } from "./billing.js";
 
 let mock: MockHandle;
 beforeEach(async () => { mock = await startMock(); });
@@ -232,7 +233,7 @@ test("roles change, and a team always keeps an owner", async () => {
   assert.equal((await call("PATCH", member("solo", "user:user_1"), MEMBER, { token: "new-token", body: { role: "admin" } })).status, 422);
 });
 
-test("delete is refused while the team has monitors or a live subscription, and removes everything else", async () => {
+test("delete is refused while the team has monitors or an upgrade in progress, and removes everything else", async () => {
   await create({ name: "Solo" });
   const tok = await tokenFor("solo");
   const inv = await invite("solo");
@@ -243,12 +244,10 @@ test("delete is refused while the team has monitors or a live subscription, and 
   assert.equal(busy.body.error.code, "team_not_empty");
   await fetch(mock.url + "/__mock/seed", { method: "POST", body: JSON.stringify({ team: "solo", monitors: [] }) });
 
-  mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "active" } as any;
-  assert.equal((await call("DELETE", "/v1/teams/solo", TEAM)).status, 409);
   mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "canceled", current_attempt_id: "upg_1",
     attempts: { upg_1: { state: "pending" } } } as any;
   const upgrading = await call("DELETE", "/v1/teams/solo", TEAM);
-  assert.equal(upgrading.status, 409);
+  assert.deepEqual([upgrading.status, upgrading.body.error.code], [409, "team_not_empty"]);
   assert.match(upgrading.body.error.message, /upgrade/);
   mock.state.teams.solo.billing = { owner_subscription_id: "sub_1", owner_status: "canceled", current_attempt_id: "upg_1",
     attempts: { upg_1: { state: "expired" } } } as any;
@@ -260,6 +259,36 @@ test("delete is refused while the team has monitors or a live subscription, and 
   assert.deepEqual((await me()).teams.map((t: any) => t.slug), ["acme"]);
   // The slug is not reused.
   assert.equal((await create({ name: "Solo" })).status, 422);
+});
+
+test("delete is refused while a subscription has not ended, unless told to cancel it, and names monitors first", async () => {
+  await create({ name: "Solo" });
+  assert.equal((await call("POST", "/v1/teams/solo/upgrade", "/v1/teams/{team}/upgrade", { body: { plan: "pro" } })).status, 201);
+  const paid = [...mock.stripe.sessions.values()][0];
+  const sub = mock.stripe.complete(paid.id);
+  const raw = JSON.stringify({ id: "evt_1", type: "checkout.session.completed", data: { object: { id: paid.id, subscription: sub, metadata: paid.metadata } } });
+  assert.equal(mock.stripeWebhook(raw, signStripe(mock.webhookSecret, raw)), 200);
+  const del = (body?: unknown) => call("DELETE", "/v1/teams/solo", TEAM, { body });
+  for (const body of [{ cancel_subscription: "true" }, { cancel: true }, []]) assert.equal((await del(body)).status, 422, JSON.stringify(body));
+  // Unpaid is not ended: Stripe can bill it again. The recorded status does not decide.
+  for (const status of ["active", "unpaid", "paused"]) {
+    mock.stripe.subscriptions.get(sub)!.status = status;
+    for (const body of [undefined, {}, { cancel_subscription: false }]) {
+      const r = await del(body);
+      assert.deepEqual([r.status, r.body.error.code, r.body.error.details], [409, "subscription_active", { teams: ["solo"] }], status);
+    }
+  }
+  const m = { name: "Paused", network: "ethereum_mainnet", address: "0x" + "ab".repeat(20), events: ["event Paused(address account)"], severity: "HIGH", channels: [] };
+  mock.state.teams.solo.monitors = [m as any];
+  assert.equal((await del({ cancel_subscription: true })).body.error.code, "team_not_empty");
+  mock.state.teams.solo.monitors = [];
+  mock.setBilling(false);
+  assert.equal((await del({ cancel_subscription: true })).status, 503);
+  mock.setBilling(true);
+  assert.equal(mock.stripe.subscriptions.get(sub)!.status, "paused");
+  assert.equal((await del({ cancel_subscription: true })).status, 204);
+  assert.equal(mock.stripe.subscriptions.get(sub)!.status, "canceled");
+  assert.equal(mock.state.teams.solo, undefined);
 });
 
 test("organization members are listed with kind org, can be removed by an owner, and never count as the last owner", async () => {
