@@ -483,7 +483,7 @@ export function createBilling(o: {
   const unended = (t: BillingTeam): string[] => [...stripe.subscriptions.values()]
     .filter((s) => s.customer === t.billing?.customer_id && s.metadata.team === t.slug && !["canceled", "incomplete_expired"].includes(s.status))
     .map((s) => s.id);
-  /** Account deletion: cancels them at once, with no refund, and records it. */
+  /** Account and team deletion: cancels them at once, with no refund, and records it. */
   const endAll = (t: BillingTeam): void => { for (const id of unended(t)) { stripe.cancel(id); settle(id); } };
   /** Whether an upgrade of the team is still under way. */
   const upgrading = (t: BillingTeam): boolean => { const c = current(t.billing); return c !== undefined && !isTerminal(c.state); };
