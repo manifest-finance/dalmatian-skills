@@ -3,8 +3,12 @@ import { parseArgs } from "node:util";
 import { DalmatianError } from "../errors.js";
 import { api, apiPublic, baseUrl, LOGIN_HINT, sameApi, signupGone } from "../api.js";
 import { clearSignedOut, clearSignup, readCredentials, readSignedOut, readSignup, removePrivate, signupExpired, signupPath, writePrivate, writeSignup } from "../config.js";
-import { emit, utc } from "../output.js";
+import { emit, printable, utc } from "../output.js";
+import { teamBase } from "../team.js";
 import { loginStart, loginWait } from "./auth.js";
+import { renameCommand, renameTeam } from "./team.js";
+/** The name the API gives a team opened by sign-up; a claim keeps it. */
+const UNCLAIMED_NAME = "Unclaimed";
 /** A person session stored for the API in use; one for another API is not used here (api.ts). */
 const signedIn = (io) => {
     const c = readCredentials(io);
@@ -18,10 +22,10 @@ export async function signup(io, args, json) {
     // A session stored for another API does not count here; signing up leaves it as it is.
     if (signedIn(io))
         throw new DalmatianError("usage", "you are signed in; sign up is for use without an account");
-    // A person whose session ended or who signed out has an account: a second one only when they ask for it by name.
+    // This machine was signed in before (the account may have no team): a second account only when asked for by name.
     const out = readSignedOut(io);
     if (out && sameApi(io, out.api_url) && !values["new-account"]) {
-        throw new DalmatianError("usage", `${out.reason === "ended" ? "your session ended" : "you signed out"}, so there is an account to sign in to; `
+        throw new DalmatianError("usage", `${out.reason === "ended" ? "your session ended" : "you signed out"}; this machine was signed in before, so sign in with that account; `
             + `${LOGIN_HINT}. To open a second, separate account without a sign-in instead, run: dalmatian signup --new-account`);
     }
     const old = readSignup(io);
@@ -57,7 +61,7 @@ export async function signup(io, args, json) {
     writeSignup(io, { api_url: baseUrl(io), team: r.team.slug, token: r.token, ...(r.team.delete_at && { delete_at: r.team.delete_at }) });
     clearSignedOut(io, baseUrl(io));
     if (old)
-        io.stderr("the earlier unclaimed account had expired; this is a new one\n");
+        io.stderr("the earlier sign-up was past its deletion date; this is a new account\n");
     const t = r.team;
     emit(io, json, t, () => {
         const dates = [t.claim_by && `claim by ${utc(t.claim_by)}`, t.delete_at && `deleted ${utc(t.delete_at)}`].filter(Boolean).join(", ");
@@ -66,9 +70,12 @@ export async function signup(io, args, json) {
     });
 }
 export async function claim(io, args, json) {
-    const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" } }, allowPositionals: false });
+    const { values } = parseArgs({ args, options: { start: { type: "boolean" }, wait: { type: "boolean" }, name: { type: "string" } }, allowPositionals: false });
     if (values.start && values.wait)
         throw new DalmatianError("usage", "use --start or --wait, not both");
+    const name = values.name;
+    if (name !== undefined && !name.trim())
+        throw new DalmatianError("usage", "--name needs a team name");
     const s = readSignup(io);
     if (!s)
         throw new DalmatianError("usage", "nothing to claim; dalmatian signup opens an account");
@@ -87,12 +94,39 @@ export async function claim(io, args, json) {
             return;
         await loginWait({ ...io, stdout: () => { } }, json, "claim");
     }
-    const done = (t) => {
-        clearSignup(io);
-        emit(io, json, t, `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors`);
-    };
+    const t = await claimTeam(io, s);
+    clearSignup(io);
+    const cancelled = t.signup_token?.revoked === true
+        ? "\nthe token from sign-up is cancelled; for CI or another agent, issue a new one: dalmatian token issue <name>" : "";
+    const line = `claimed ${t.slug}: ${t.plan} plan, up to ${t.monitors.limit} monitors${cancelled}`;
+    if (name === undefined) {
+        // The API leaves a claimed team named as sign-up named it, so the person is shown how to name it.
+        emit(io, json, t, () => line + (t.name === UNCLAIMED_NAME ? "\nname your team: dalmatian team rename <name>" : ""));
+        return;
+    }
+    // Only a team claimed before has another name: --name is for naming a new team, so it keeps the one it has.
+    const keeps = t.name !== undefined && t.name !== UNCLAIMED_NAME;
+    if (keeps && t.name !== name) {
+        io.stderr(`the team is already named ${printable(t.name)}, so it was not renamed; to rename it, run: ${renameCommand(t.slug, name)}\n`);
+    }
+    // The claim has committed: a rename that fails keeps it, and says how to retry.
+    let named;
     try {
-        done(await api(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } }));
+        named = keeps ? t : await renameTeam(io, teamBase(t.slug), name);
+    }
+    catch (e) {
+        if (!(e instanceof DalmatianError))
+            throw e;
+        if (!json)
+            io.stdout(line + "\n");
+        throw new DalmatianError(e.code, `claimed ${t.slug}, but naming it failed: ${e.message}; to retry, run: ${renameCommand(t.slug, name)}`, e.details);
+    }
+    emit(io, json, { ...named, ...(t.signup_token && { signup_token: t.signup_token }) }, () => `claimed ${named.slug} (${printable(named.name ?? name)}): ${named.plan} plan, up to ${named.monitors.limit} monitors${cancelled}`);
+}
+/** Claim the stored sign-up's team for the signed-in person, and return it. */
+async function claimTeam(io, s) {
+    try {
+        return await api(io, "POST", `/v1/teams/${encodeURIComponent(s.team)}/claim`, { body: { token: s.token } });
     }
     catch (e) {
         // The variable wins over any sign-in, so the API's "sign in as a person" cannot help while it is set.
@@ -106,6 +140,6 @@ export async function claim(io, args, json) {
         if (!mine) {
             throw new DalmatianError("not_found", `the account ${s.team} was not found, was claimed by someone else, or has expired; dalmatian whoami shows your teams; the stored sign-up is kept`);
         }
-        done(mine);
+        return mine;
     }
 }

@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeCredentials } from "../src/config.js";
 import { EXIT } from "../src/errors.js";
 import { setup, signIn, startStub, write, M, type Ctx } from "./helpers.js";
 import { stringify } from "yaml";
@@ -23,6 +24,16 @@ const run = async (...argv: string[]) => {
   if (existsSync(signupPath())) noSecret(stored().token);
   return code;
 };
+
+const TEAMMATE = "If someone on your team did, ask them for an invite code, then run dalmatian login and dalmatian team join. ";
+/** What a command prints when the stored sign-up token is refused before the account's deletion date. */
+const refused = (team: string) => `error[unauthorized]: the stored sign-up token no longer reaches an account: ${team} was claimed, has expired or was deleted. `
+  + "If you claimed it, it still exists with its monitors: run dalmatian claim again to get back to it. " + TEAMMATE
+  + `Only if nobody claimed it, remove ${signupPath()} and run dalmatian signup to open a new account\n`;
+/** The same past the deletion date, which `dalmatian signup` replaces and `dalmatian claim` refuses. */
+const expired = (team: string, code = "unauthorized") => `error[${code}]: the unclaimed account ${team} has expired and is deleted, with its monitors, unless it was claimed. `
+  + "If you claimed it, run dalmatian login. " + TEAMMATE + "Only if nobody claimed it, run dalmatian signup to open a new account\n";
+const CANCELLED = "the token from sign-up is cancelled; for CI or another agent, issue a new one: dalmatian token issue <name>\n";
 
 test("signup opens an account, prints no token and stores it privately", async () => {
   assert.equal(await run("signup"), 0);
@@ -205,6 +216,63 @@ test("with a person session whoami names the waiting account, and claim claims d
   assert.equal(await run("claim"), EXIT.usage);
 });
 
+test("claim without --name says how to name a team still called Unclaimed", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.equal(ctx.out(), `claimed ${team}: personal plan, up to 10 monitors\n${CANCELLED}name your team: dalmatian team rename <name>\n`);
+});
+
+test("claim --name claims, then renames the team as its new owner", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  const before = ctx.mock.usage.length;
+  assert.equal(await run("claim", "--name", "Harbor Labs"), 0, ctx.err());
+  assert.equal(ctx.out(), `claimed ${team} (Harbor Labs): personal plan, up to 10 monitors\n${CANCELLED}`);
+  assert.deepEqual(ctx.mock.usage.slice(before).map((u) => `${u.method} ${u.template}`), ["POST /v1/teams/{team}/claim", "PATCH /v1/teams/{team}"]);
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+  assert.equal(existsSync(signupPath()), false);
+});
+
+test("claim --wait --name names the team after the device flow; --json prints the named team", async () => {
+  await run("signup");
+  const { team } = stored();
+  assert.equal(await run("claim", "--start", "--name", "Harbor Labs", "--json"), 0);
+  ctx.mock.approve(JSON.parse(ctx.out()).user_code);
+  assert.equal(ctx.mock.state.teams[team].name, "Unclaimed");
+  assert.equal(await run("claim", "--wait", "--name", "Harbor Labs", "--json"), 0, ctx.err());
+  const t = JSON.parse(ctx.out());
+  assert.equal(t.slug, team);
+  assert.equal(t.name, "Harbor Labs");
+  assert.equal(t.plan, "personal");
+  assert.equal(t.signup_token.revoked, true, "the claim's answer is kept beside the named team");
+});
+
+test("claim --name keeps the claim when the rename fails, prints the retry command and exits non-zero", async () => {
+  await run("signup");
+  const { team } = stored();
+  signIn(ctx);
+  const name = "x".repeat(65);
+  assert.equal(await run("claim", "--name", name), EXIT.validation_failed);
+  assert.equal(ctx.out(), `claimed ${team}: personal plan, up to 10 monitors\n${CANCELLED}`);
+  assert.ok(ctx.err().includes(`claimed ${team}, but naming it failed: name must be 1 to 64 printable characters; to retry, run: dalmatian team rename '${name}' --team ${team}`), ctx.err());
+  assert.equal(ctx.mock.state.teams[team].plan, "personal");
+  assert.equal(ctx.mock.state.teams[team].name, "Unclaimed");
+  assert.equal(existsSync(signupPath()), false);
+  // The retry it names works.
+  assert.equal(await run("team", "rename", "Harbor Labs", "--team", team), 0, ctx.err());
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+});
+
+test("claim --name with an empty name is a usage error and claims nothing", async () => {
+  await run("signup");
+  signIn(ctx);
+  assert.equal(await run("claim", "--name", " "), EXIT.usage);
+  assert.ok(existsSync(signupPath()));
+});
+
 test("a claim the API answers 404 keeps signup.json and says so", async () => {
   await run("signup");
   const s = stored();
@@ -216,6 +284,60 @@ test("a claim the API answers 404 keeps signup.json and says so", async () => {
   assert.equal(stored().team, s.team);
   assert.equal(await ctx.dalmatian("claim", "--json"), EXIT.not_found);
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer|test-token/);
+});
+
+test("a claim whose answer was lost: after logout, status says the account may be claimed, and claim gets back to it", async () => {
+  await run("signup");
+  const before = readFileSync(signupPath(), "utf8");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  writeFileSync(signupPath(), before);   // the answer never arrived, so the CLI kept the file; a copy on another machine is the same
+  assert.equal(await run("logout"), 0);
+  assert.equal(await run("status"), EXIT.unauthorized);
+  assert.equal(ctx.err(), refused(team));
+  // What the message says to run: the account is found, nothing is claimed twice and the file goes.
+  ctx.io.sleep = async (ms) => { ctx.sleeps.push(ms); ctx.mock.approve(/([0-9A-F]{4}-[0-9A-F]{4})/.exec(ctx.out())![1]); };
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.match(ctx.out(), new RegExp(`claimed ${team}: personal plan, up to 10 monitors\nname your team`));
+  assert.equal(existsSync(signupPath()), false);
+  assert.equal(await run("status", "--team", team), 0, ctx.err());
+});
+
+test("an account a teammate claimed: the message leads to an invite, and joining with it reaches the account", async () => {
+  await run("signup");
+  const copy = readFileSync(signupPath(), "utf8");
+  const { team } = stored();
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  assert.equal(await run("team", "invite", "--team", team), 0, ctx.err());
+  const code = /lki_\S+/.exec(ctx.out())![0];
+  await run("logout");
+  // The other machine: a copy of the sign-up, and a person who is not the one who claimed it.
+  writeFileSync(signupPath(), copy);
+  assert.equal(await run("status"), EXIT.unauthorized);
+  assert.equal(ctx.err(), refused(team));
+  writeCredentials(ctx.io, { api_url: ctx.mock.url, token_endpoint: `${ctx.mock.url}/oauth/token`, access_token: "new-token", refresh_token: "" });
+  assert.equal(await run("team", "join", code), 0, ctx.err());
+  assert.equal(await run("status", "--team", team), 0, ctx.err());
+});
+
+test("claim says nothing of the sign-up token when the API does not say that it is cancelled", async () => {
+  const team = { slug: "a-" + "3".repeat(32), name: "Unclaimed", plan: "personal", monitors: { current: 0, limit: 10 }, role: "owner" };
+  const stub = await startStub((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(team)); });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url;
+    for (const [argv, out] of [
+      [["claim"], `claimed ${team.slug}: personal plan, up to 10 monitors\nname your team: dalmatian team rename <name>\n`],
+      [["claim", "--json"], JSON.stringify(team) + "\n"],
+      [["claim", "--name", "Unclaimed", "--json"], JSON.stringify(team) + "\n"],
+    ] as const) {
+      writeCredentials(ctx.io, { api_url: stub.url, token_endpoint: `${stub.url}/oauth/token`, access_token: "test-token", refresh_token: "" });
+      writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team: team.slug, token: "lkt_old_secret" }));
+      assert.equal(await ctx.dalmatian(...argv), 0, ctx.err());
+      assert.equal(ctx.out(), out, argv.join(" "));
+    }
+  } finally { await stub.close(); }
 });
 
 test("logout keeps signup.json and says so", async () => {
@@ -253,17 +375,15 @@ test("DALMATIAN_TOKEN and stored credentials both win over a stored sign-up", as
   assert.match(ctx.out(), /^dev@example\.com\n/);
 });
 
-test("a rejected sign-up token keeps signup.json, exits 10, says the account is gone and names the file signup needs removed", async () => {
+test("a rejected sign-up token keeps signup.json, exits 10, says the account was claimed or is gone and names the file signup needs removed", async () => {
   await run("signup");
   const s = stored();
   writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret" }));
   assert.equal(await ctx.dalmatian("whoami"), EXIT.unauthorized);
-  assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token no longer reaches an account; the unclaimed account ${s.team} has expired or was deleted, `
-    + `with its monitors. dalmatian signup refuses while ${signupPath()} exists; remove it to open a new account\n`);
-  assert.doesNotMatch(ctx.err(), /dalmatian login/);
+  assert.equal(ctx.err(), refused(s.team));
   assert.doesNotMatch(ctx.out() + ctx.err(), /lkt_|Bearer/);
   assert.equal(stored().team, s.team);
-  // The message is true: signup refuses while the file is there.
+  // The file has to go first, as the message says: signup refuses while it is there.
   assert.equal(await ctx.dalmatian("signup"), EXIT.usage);
 });
 
@@ -272,7 +392,7 @@ test("a rejected sign-up token whose delete_at has passed says dalmatian signup 
   const s = stored();
   writeFileSync(signupPath(), JSON.stringify({ ...s, token: "lkt_rejected_secret", delete_at: new Date(Date.now() - 1000).toISOString() }));
   assert.equal(await ctx.dalmatian("whoami"), EXIT.unauthorized);
-  assert.equal(ctx.err(), `error[unauthorized]: the unclaimed account ${s.team} has expired and is deleted, with its monitors; dalmatian signup opens a new account\n`);
+  assert.equal(ctx.err(), expired(s.team));
   assert.equal(await run("signup"), 0, ctx.err());
   assert.notEqual(stored().team, s.team);
 });
@@ -284,7 +404,7 @@ test("a stored sign-up past delete_at is not sent: the same expired message, and
     mkdirSync(join(ctx.configHome, "dalmatian"), { recursive: true });
     writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team: "a-" + "1".repeat(32), token: "lkt_expired_secret", delete_at: new Date(Date.now() - 1000).toISOString() }));
     assert.equal(await ctx.dalmatian("whoami"), EXIT.unauthorized);
-    assert.equal(ctx.err(), `error[unauthorized]: the unclaimed account a-${"1".repeat(32)} has expired and is deleted, with its monitors; dalmatian signup opens a new account\n`);
+    assert.equal(ctx.err(), expired("a-" + "1".repeat(32)));
     assert.doesNotMatch(ctx.out(), /dalmatian team create|you are in no team/);
     assert.deepEqual(stub.authHeaders, []);
   } finally { await stub.close(); }
@@ -300,6 +420,59 @@ test("whoami --json with a person session shows the waiting account as unclaimed
   writeFileSync(signupPath(), JSON.stringify(older));
   assert.equal(await run("whoami", "--json"), 0);
   assert.deepEqual(JSON.parse(ctx.out()).unclaimed_team, { slug: s.team }, "a file without delete_at");
+});
+
+/** A claimed account whose signup.json is still there, as after a lost answer or on a second machine, and its owner signed in. */
+async function leftover(): Promise<string> {
+  await run("signup");
+  const file = readFileSync(signupPath(), "utf8");
+  signIn(ctx);
+  assert.equal(await run("claim"), 0, ctx.err());
+  writeFileSync(signupPath(), file);
+  return stored().team;
+}
+
+test("whoami does not show an account as waiting when it is one of the person's teams, and leaves signup.json alone", async () => {
+  const team = await leftover();
+  const file = readFileSync(signupPath(), "utf8");
+  assert.equal(await run("whoami"), 0);
+  assert.match(ctx.out(), new RegExp(`${team}  personal  0 of 10 monitors`));
+  assert.doesNotMatch(ctx.out(), /is waiting|dalmatian claim/);
+  assert.equal(await run("whoami", "--json"), 0);
+  const me = JSON.parse(ctx.out());
+  assert.ok(me.teams.some((t: { slug: string }) => t.slug === team));
+  assert.equal("unclaimed_team" in me, false);
+  assert.equal(readFileSync(signupPath(), "utf8"), file);
+});
+
+test("claim --name names a claimed team that is still Unclaimed, and does not rename one that has a name", async () => {
+  const team = await leftover();
+  const file = readFileSync(signupPath(), "utf8");
+  assert.equal(await run("claim", "--name", "Harbor Labs"), 0, ctx.err());
+  assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+  const line = `claimed ${team} (Harbor Labs): personal plan, up to 10 monitors\n`;
+  for (const [name, notice] of [
+    ["Other Name", `the team is already named Harbor Labs, so it was not renamed; to rename it, run: dalmatian team rename 'Other Name' --team ${team}\n`],
+    ["Harbor Labs", ""],
+  ]) {
+    writeFileSync(signupPath(), file);
+    assert.equal(await run("claim", "--name", name), 0, ctx.err());
+    assert.deepEqual([ctx.out(), ctx.err()], [line, notice]);
+    assert.equal(ctx.mock.state.teams[team].name, "Harbor Labs");
+    assert.equal(existsSync(signupPath()), false);
+  }
+  writeFileSync(signupPath(), file);
+  assert.equal(await run("claim", "--name", "Other Name", "--json"), 0, ctx.err());
+  assert.equal(JSON.parse(ctx.out()).name, "Harbor Labs");
+});
+
+test("a claimed team over its limit is pointed at an upgrade, not at a claim, while signup.json is still there", async () => {
+  const team = await leftover();
+  ctx.mock.state.teams[team].limit = 1;
+  write(ctx, stringify({ team, revision: 0, monitors: ["a", "b"].map((n) => M(n, { channels: [] })) }));
+  assert.equal(await run("plan"), EXIT.quota_exceeded);
+  assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, see the plans with dalmatian plans/);
+  assert.doesNotMatch(ctx.out(), /dalmatian claim/);
 });
 
 test("whoami shows no waiting account for an expired sign-up, one for another API, or a sign-up token's own call", async () => {
@@ -350,7 +523,7 @@ test("a plan that does not fit an unclaimed team's limit points at dalmatian cla
   await run("signup");
   const team = stored().team;
   write(ctx, stringify({ team, revision: 0, monitors: ["a", "b", "c", "d"].map((n) => M(n, { channels: [] })) }));
-  assert.equal(await run("plan"), 0, ctx.err());
+  assert.equal(await run("plan"), EXIT.quota_exceeded, ctx.err());
   assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, claim the account: dalmatian claim\n$/);
   assert.doesNotMatch(ctx.out(), /dalmatian upgrade/);
 });
@@ -390,7 +563,7 @@ test("a sign-up past delete_at is replaced by signup, with a one-line notice and
   await ctx.dalmatian("logout");
   // After a logout signup asks for --new-account: the person has an account to sign in to.
   assert.equal(await run("signup", "--new-account"), 0, ctx.err());
-  assert.match(ctx.out() + ctx.err(), /the earlier unclaimed account had expired/);
+  assert.match(ctx.out() + ctx.err(), /the earlier sign-up was past its deletion date; this is a new account/);
   assert.notEqual(stored().team, old.team);
   assert.ok(!ctx.out().includes(old.team));
   assert.ok(stored().delete_at);
@@ -450,13 +623,13 @@ test("claim checks a stored sign-up past delete_at before any sign-in starts: ex
   writeFileSync(signupPath(), JSON.stringify({ ...s, delete_at: new Date(Date.now() - 1000).toISOString() }));
   for (const argv of [["claim"], ["claim", "--start"]]) {
     assert.equal(await run(...argv), EXIT.not_found, argv.join(" "));
-    assert.equal(ctx.err(), `error[not_found]: the unclaimed account ${s.team} has expired and is deleted, with its monitors; dalmatian signup opens a new account\n`);
+    assert.equal(ctx.err(), expired(s.team, "not_found"));
   }
   assert.equal(existsSync(join(ctx.configHome, "dalmatian", "pending-login.json")), false);
   assert.equal([...ctx.mock.seen].some((x) => x.includes("/oauth/device")), false, "no device flow was started");
 });
 
-test("a sign-up token that reaches no team says the account is gone in whoami, status and team resolution", async () => {
+test("a sign-up token that reaches no team says the same in whoami, status and team resolution", async () => {
   const stub = await startStub((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ user: { id: "token:x", email: "" }, teams: [] })); });
   try {
     ctx.io.env.DALMATIAN_API_URL = stub.url;
@@ -465,8 +638,7 @@ test("a sign-up token that reaches no team says the account is gone in whoami, s
     writeFileSync(signupPath(), JSON.stringify({ api_url: stub.url, team, token: "lkt_gone_secret", delete_at: new Date(Date.now() + 86_400_000).toISOString() }));
     for (const cmd of ["whoami", "status", "alerts"]) {
       assert.equal(await ctx.dalmatian(cmd), EXIT.unauthorized, cmd);
-      assert.equal(ctx.err(), `error[unauthorized]: the stored sign-up token no longer reaches an account; the unclaimed account ${team} has expired or was deleted, `
-        + `with its monitors. dalmatian signup refuses while ${signupPath()} exists; remove it to open a new account\n`, cmd);
+      assert.equal(ctx.err(), refused(team), cmd);
       assert.doesNotMatch(ctx.out() + ctx.err(), /team create|no team|lkt_/, cmd);
     }
   } finally { await stub.close(); }

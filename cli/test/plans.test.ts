@@ -11,13 +11,13 @@ beforeEach(async () => { ctx = await setup(); signIn(ctx); realFetch = globalThi
 afterEach(async () => { globalThis.fetch = realFetch; await ctx.close(); });
 
 const TABLE = [
-  "PLAN      MONITORS  PRICE",
-  "personal  10        not for sale",
-  "pro       100       29.00 USD per month",
+  "PLAN             MONITORS  PRICE",
+  "free (personal)  10        free",
+  "pro              100       99.00 USD per month",
 ].join("\n");
 const PLANS = [
   { plan: "personal", limit: 10, purchasable: false, price: null },
-  { plan: "pro", limit: 100, purchasable: true, price: { amount: 2900, currency: "usd", interval: "month", interval_count: 1 } },
+  { plan: "pro", limit: 100, purchasable: true, price: { amount: 9900, currency: "usd", interval: "month", interval_count: 1 } },
 ];
 /** No checkout session was created and no attempt recorded. */
 const nothingStarted = () => {
@@ -46,7 +46,7 @@ test("dalmatian plans --json prints the API's listing", async () => {
 test("dalmatian plans says when the deployment cannot price a plan, instead of inventing one", async () => {
   ctx.mock.setBilling(false);
   assert.equal(await ctx.dalmatian("plans"), 0, ctx.err());
-  assert.match(ctx.out(), /^pro {7}100 {7}price not available$/m);
+  assert.match(ctx.out(), /^pro {14}100 {7}price not available$/m);
 });
 
 test("dalmatian plans against an API without GET /v1/plans exits 11 and names the paid plan", async () => {
@@ -143,11 +143,11 @@ test("a signed-out plans read keeps its own exit status, so the skills send the 
 
 test("dalmatian plans accepts and ignores --team and --file: the listing names no team", async () => {
   assert.equal(await ctx.dalmatian("plans", "--team", "acme"), 0, ctx.err());
-  assert.match(ctx.out(), /^PLAN {6}MONITORS {2}PRICE\n/);
+  assert.match(ctx.out(), /^PLAN {13}MONITORS {2}PRICE\n/);
 });
 
 test("priceText reads the amount in the currency's smallest unit and the billing period", () => {
-  assert.equal(priceText({ amount: 2900, currency: "usd", interval: "month", interval_count: 1 }, true), "29.00 USD per month");
+  assert.equal(priceText({ amount: 9900, currency: "usd", interval: "month", interval_count: 1 }, true), "99.00 USD per month");
   assert.equal(priceText({ amount: 5000, currency: "jpy", interval: "year", interval_count: 1 }, true), "5000 JPY per year");
   assert.equal(priceText({ amount: 7500, currency: "eur", interval: "month", interval_count: 3 }, true), "75.00 EUR every 3 months");
   assert.equal(priceText(null, true), "price not available");

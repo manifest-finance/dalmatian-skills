@@ -8,12 +8,21 @@ import { TEAM_OPTS, teamPath } from "../team.js";
 interface TeamSummary { slug: string; name: string; plan: string; role: string; monitors: { current: number; limit: number | null } }
 interface InviteIssued { id: string; role: string; label: string | null; expires_at: string; code: string }
 
-const USAGE = "usage: dalmatian team create <name> [--slug <slug>] | join [<code>] | invite [--role owner|member] [--label <text>]";
+const USAGE = "usage: dalmatian team create <name> [--slug <slug>] | join [<code>] | invite [--role owner|member] [--label <text>] | rename <name> [--team <slug>]";
+const RENAME_USAGE = "usage: dalmatian team rename <name> [--team <slug>]";
 /** An invite code is lki_<id>_<secret>. Only the prefix is checked here; the API decides whether it is open. */
 const INVITE_CODE = /^lki_[A-Za-z0-9_-]+$/;
 const INVITE_GONE = "that invite code is unknown, already used, revoked or expired; ask a team owner for a new one (dalmatian team invite)";
 
 const usage = (t: TeamSummary) => `${t.monitors.current} of ${t.monitors.limit ?? "unlimited"} monitors`;
+
+/** Rename a team; the slug does not change. The API allows it to owners only. */
+export const renameTeam = (io: Io, path: string, name: string): Promise<TeamSummary> =>
+  api<TeamSummary>(io, "PATCH", path, { body: { name } });
+
+/** The `team rename` command for a team and name, quoted for a POSIX shell, to show as a retry hint. */
+export const renameCommand = (slug: string, name: string): string =>
+  `dalmatian team rename '${p(name).replace(/'/g, "'\\''")}' --team ${p(slug)}`;
 
 export async function team(io: Io, args: string[], json: boolean): Promise<void> {
   const [sub, ...rest] = args;
@@ -57,5 +66,10 @@ export async function team(io: Io, args: string[], json: boolean): Promise<void>
       io.stderr(`invite ${p(r.id)} to team ${p(slug)} as ${p(r.role)}, expires ${p(r.expires_at)}\n`
         + "It works once and is not shown again. Pass it privately to one person; they run dalmatian team join and type it at the prompt.\n");
     }
+  } else if (sub === "rename") {
+    const { values, positionals } = parseArgs({ args: rest, options: TEAM_OPTS, allowPositionals: true });
+    if (positionals.length !== 1) throw new DalmatianError("usage", RENAME_USAGE);
+    const t = await renameTeam(io, await teamPath(io, values), positionals[0]);
+    emit(io, json, t, `renamed team ${p(t.slug)} to ${p(t.name)}`);
   } else throw new DalmatianError("usage", USAGE);
 }

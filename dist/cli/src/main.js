@@ -9,6 +9,7 @@ import { team } from "./commands/team.js";
 import { billing, upgrade } from "./commands/upgrade.js";
 import { FEEDBACK_TYPES, feedback } from "./commands/feedback.js";
 import { claim, signup } from "./commands/signup.js";
+import { account } from "./commands/account.js";
 import { plans } from "./commands/plans.js";
 import { usageHeaders } from "./usage.js";
 import { VERSION, version } from "./version.js";
@@ -16,10 +17,10 @@ import { VERSION, version } from "./version.js";
 const COMMANDS = {
     login: { summary: "sign in with the device flow (--start, --wait)", run: login },
     signup: { summary: "open an account without signing in (3 monitors, claim within 14 days); --new-account after a session ended or a logout", run: signup },
-    claim: { summary: "take over the account dalmatian signup opened, as the signed-in person (--start, --wait)", run: claim },
+    claim: { summary: "take over the account dalmatian signup opened, as the signed-in person (--start, --wait, --name <team name>)", run: claim },
     logout: { summary: "forget the stored credentials", run: logout },
     whoami: { summary: "show the signed-in user and team usage", run: whoami },
-    team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>]", run: team },
+    team: { summary: "team create <name> [--slug <slug>] | team join [<code>] | team invite [--role <role>] [--label <text>] | team rename <name> [--team <slug>]", run: team },
     pull: { summary: "write the server's monitors to a file (--team, --force, --file)", run: pull },
     plan: { summary: "preview the file's changes (--team, --lookback, --file)", run: plan },
     apply: { summary: "apply the planned changes (--team, --prune, --file)", run: apply },
@@ -32,6 +33,7 @@ const COMMANDS = {
     plans: { summary: "list the plans: monitor limit and price of each, and which can be bought", run: plans },
     upgrade: { summary: "upgrade --plan <plan> [--start] | upgrade status [--wait]: buy a paid plan through Stripe; without --plan, lists the plans", run: upgrade },
     billing: { summary: "billing | billing status: a team owner's link to cancel, update the card or see invoices; status shows the plan and subscription", run: billing },
+    account: { summary: "account delete [--confirm <account>] [--cancel-subscription]: delete your account for good; shows what goes first, then asks in a terminal or needs --confirm with your email address, or with the account id it shows", run: account },
     version: { summary: "version [--min <version>]: print the CLI version; with --min, fail unless it is at least that version", run: version },
     feedback: { summary: `feedback <${FEEDBACK_TYPES.join("|")}> "<message>" [--monitor <name>] [--command "<cmd>"]: tell the Dalmatian team`, run: feedback },
 };
@@ -60,8 +62,7 @@ export async function run(argv, io) {
             io.stdout(`usage: dalmatian ${name} [--json]\n  ${COMMANDS[name].summary}\n`);
             return 0;
         }
-        await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json);
-        return 0;
+        return await COMMANDS[name].run({ ...io, usage: usageHeaders(name, rest, io.env) }, rest, json) ?? 0;
     }
     catch (e) {
         let err;

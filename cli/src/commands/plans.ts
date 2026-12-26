@@ -24,26 +24,40 @@ export async function readPlans(io: Io): Promise<CataloguePlan[] | null> {
   }
 }
 
-/** A price as a person reads it, such as "29.00 USD per month"; the amount is in the currency's smallest unit. */
+/** A price as a person reads it, such as "99.00 USD per month"; the amount is in the currency's smallest unit. */
 export function priceText(price: Price | null, purchasable: boolean): string {
   if (!purchasable) return "not for sale";
   if (!price) return "price not available";
+  const unit = p(price.interval);
+  const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
+  return `${amountText(price)} ${every}`;
+}
+
+/** A price in short form, such as "99.00 USD/month", for a line that already says what it is. */
+export function rateText(price: Price): string {
+  const unit = p(price.interval);
+  return price.interval_count === 1 ? `${amountText(price)}/${unit}` : `${amountText(price)} every ${price.interval_count} ${unit}s`;
+}
+
+/** The amount and currency, such as "99.00 USD"; the amount is in the currency's smallest unit. */
+function amountText(price: Price): string {
   const currency = p(price.currency).toUpperCase();
   let digits = 2;
   try {
     digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
   } catch { /* an unknown code keeps two decimals */ }
-  const amount = (price.amount / 10 ** digits).toFixed(digits);
-  const unit = p(price.interval);
-  const every = price.interval_count === 1 ? `per ${unit}` : `every ${price.interval_count} ${unit}s`;
-  return `${amount} ${currency} ${every}`;
+  return `${(price.amount / 10 ** digits).toFixed(digits)} ${currency}`;
 }
+
+/** The free plans by id. The site calls `personal` Free, so the table says both; the id is what --json and whoami print. */
+const FREE: Record<string, string> = { unclaimed: "unclaimed", personal: "free (personal)" };
 
 /** The catalogue as a table, with the command that buys a plan. */
 export function plansTable(plans: CataloguePlan[], t = ""): string {
   if (!plans.length) return "no plans";
   const rows = [["PLAN", "MONITORS", "PRICE"], ...plans.map((x) => [
-    p(x.plan), x.limit === null ? "unlimited" : String(x.limit), priceText(x.price, x.purchasable),
+    Object.hasOwn(FREE, x.plan) ? FREE[x.plan] : p(x.plan), x.limit === null ? "unlimited" : String(x.limit),
+    !x.purchasable && Object.hasOwn(FREE, x.plan) ? "free" : priceText(x.price, x.purchasable),
   ])];
   const w = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
   const table = rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");

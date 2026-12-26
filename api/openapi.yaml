@@ -5,8 +5,52 @@ info:
 security:
   - bearer: []
 paths:
+  /:
+    get:
+      operationId: getIndex
+      summary: List what this API offers
+      security: []
+      description: >-
+        What this API offers. The links name the documentation, this OpenAPI description, the plans and where to sign in.
+        The MCP links are present only when the deployment serves MCP, the sign-up link only when sign-up is open, and
+        the upgrade link only when it takes new upgrades. The routes are every operation of this OpenAPI description, on
+        every deployment.
+      responses:
+        "200":
+          description: The index
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiIndex" }
+  /openapi.json:
+    get:
+      operationId: getOpenApi
+      summary: Get this OpenAPI description
+      security: []
+      description: This OpenAPI description, with the deployment's own address in servers.
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OpenApiDocument" }
+  /plans:
+    get:
+      operationId: listPublicPlans
+      summary: List plans, prices and how to upgrade, without a token
+      security: []
+      description: >-
+        The plans with their prices and limits, and how an agent starts an upgrade. Needs no token and never calls
+        Stripe. GET /v1/plans, which needs a token, reads the price from Stripe; that is the price a checkout charges.
+      responses:
+        "200":
+          description: The plans, in the order of GET /v1/plans
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicPlans" }
   /.well-known/oauth-authorization-server:
     get:
+      operationId: getSignInMetadata
+      summary: Get the sign-in metadata
       security: []
       responses:
         "200":
@@ -20,6 +64,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: getMe
+      summary: Get the caller and their teams
       responses:
         "200":
           description: The caller and their teams
@@ -31,6 +77,61 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: deleteMe
+      summary: Close the caller's account
+      description: >-
+        Closes the caller's Dalmatian account. A person's bearer only. Every check runs before
+        anything is written. The caller's personal team, and every shared team they are the only member of, is deleted
+        as DELETE /v1/teams/{team} deletes a team, with its alert history and feedback; the caller's feedback in other
+        teams is deleted; the caller leaves every other team; and the sign-in identity is deleted last. Every
+        subscription on a deleted team that Stripe has not already ended, an unpaid or paused one included, is canceled
+        at once, with no refund, and only when cancel_subscription is true.
+        Safe to send again after a failure partway through.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountDelete" }
+      responses:
+        "204":
+          description: Account deleted
+        "400":
+          description: confirm is missing or is not the caller's personal team slug (confirmation_required)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: >-
+            The caller is the last owner of a shared team that has other members (last_owner, details.teams); a team
+            that would be deleted still has monitors or an upgrade in progress (team_not_empty, details.teams); or one
+            has a subscription Stripe has not ended and cancel_subscription is not true (subscription_active,
+            details.teams)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Malformed body, or the caller is a team token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: >-
+            A step failed partway through (internal); the person can still sign in, and the same request finishes the
+            deletion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The deployment cannot delete sign-in identities or reach Stripe (internal); nothing was written
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   # The plan catalogue, so a person or agent can choose a plan before POST /upgrade starts a checkout.
   /v1/plans:
     parameters:
@@ -38,6 +139,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listPlans
+      summary: List plans with the prices Stripe charges
       description: >-
         Every plan in the catalogue: its id, its monitor limit, whether it can be
         bought with POST /v1/teams/{team}/upgrade, and the price of a plan that can. The same for every caller: it
@@ -65,6 +168,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: createTeam
+      summary: Create a team
       description: >-
         Creates a team. The caller becomes its owner, and the team starts on the personal
         plan's limit. A person's bearer only. A person may have created at most 10 teams that still exist.
@@ -100,13 +205,16 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: signUp
+      summary: Open an unclaimed account without a sign-in
       security: []
       description: >-
         Opens an unclaimed team without a login. The response carries the team and a team token; no other call
         returns that token. The team must be claimed within 14 days (claim_by) or its monitors stop, and it is
         deleted after 30 days (delete_at). A team that has not applied a monitor 24 hours after it was opened, and is
         still unclaimed, is deleted then, which frees its place in the total cap; claim_by and delete_at do not show
-        this. Limited to 5 sign-ups per IP address per UTC hour and to a total cap.
+        this. The hosted service allows 3 sign-ups per IP address per UTC day and limits the open (unclaimed) teams
+        in total; a self-hosted service can set both.
       responses:
         "201":
           description: Unclaimed team created
@@ -125,11 +233,16 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: claimTeam
+      summary: Claim an unclaimed account
       description: >-
-        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan. The team
-        token in the body stays valid after the claim; the owner can revoke it like any token. Every refusal other
-        than the created-teams limit (unknown team, wrong or revoked token, a token of another team, an already
-        claimed or expired team) is the same 404 not_found.
+        Claims an unclaimed team for the caller, a person. The team becomes theirs on the personal plan, with its
+        monitors, channels and alerts as they were. The claim cancels every token the team had while it was unclaimed,
+        the one in the body included: the next request with it answers 401. Go on with the person's access token; for
+        an agent or a CI job that runs without them, the owner issues a new team token. A refused claim cancels
+        nothing. Every refusal other than the created-teams limit (unknown team, wrong or revoked token, a token of
+        another team, an already claimed or expired team) is the same 404 not_found. That includes a claim repeated
+        after its answer was lost: GET /v1/me as the person then lists the team.
       requestBody:
         required: true
         content:
@@ -142,7 +255,7 @@ paths:
                 token: { type: string, description: The team token that sign-up returned }
       responses:
         "200":
-          description: Team claimed
+          description: Team claimed; signup_token says that the old token is cancelled and what to use instead
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TeamSummary" }
@@ -173,6 +286,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     patch:
+      operationId: updateTeam
+      summary: Rename a team
       description: Renames the team; the slug does not change. Owners only, with a person's bearer.
       requestBody:
         required: true
@@ -206,6 +321,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     delete:
+      operationId: deleteTeam
+      summary: Delete a team
       description: >-
         Deletes the team, its members, invites, channels and tokens. Refused while the team has any monitor, a live
         subscription or an upgrade in progress: prune the monitors, cancel through the billing portal, or let the
@@ -246,6 +363,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listMembers
+      summary: "List a team's members"
       description: >-
         The team's people and organizations, ordered by principal. Team tokens are listed under /tokens, not here.
         Any member, team tokens included. Organization members are added by operators and can be removed here.
@@ -273,6 +392,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     patch:
+      operationId: updateMember
+      summary: "Change a member's role"
       description: >-
         Changes a member's role. A team always keeps at least one person as owner; an organization member's role
         does not count. Owners only, with a person's bearer.
@@ -308,6 +429,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     delete:
+      operationId: removeMember
+      summary: Remove a member
       description: >-
         Removes a member, a person or an organization. An owner may remove anyone; any person may remove
         themselves, which is leaving the team. A team always keeps at least one person as owner. A person's bearer
@@ -342,6 +465,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listInvites
+      summary: "List a team's open invites"
       description: The team's invites that are neither redeemed, revoked nor expired, never their codes. Owners only, with a person's bearer.
       responses:
         "200":
@@ -370,6 +495,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     post:
+      operationId: createInvite
+      summary: Invite a person to a team
       description: >-
         Creates a one-time invite. The code is returned once; whoever redeems it with POST /v1/invites/accept joins
         the team with the invite's role. It expires after 7 days. A team holds at most 50 open invites. Owners
@@ -413,6 +540,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     delete:
+      operationId: revokeInvite
+      summary: Revoke an invite
       description: Revokes an open invite; its code stops working. Owners only, with a person's bearer.
       responses:
         "204":
@@ -443,6 +572,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: acceptInvite
+      summary: Accept an invite
       description: >-
         Redeems an invite code: the caller joins its team with the invite's role and label, and the code stops
         working. A caller who is already a member gets the team back, and the code stays open. The code goes in the
@@ -479,6 +610,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: getMonitorSchema
+      summary: Get the monitor schema
       responses:
         "200":
           description: Supported networks, severities, channel types and check parameters
@@ -497,6 +630,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listChannels
+      summary: "List a team's channels"
       responses:
         "200":
           description: Channels of the team
@@ -514,6 +649,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     post:
+      operationId: createChannel
+      summary: Add a channel
       requestBody:
         required: true
         content:
@@ -524,7 +661,7 @@ paths:
           description: Channel created
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Channel" }
+              schema: { $ref: "#/components/schemas/ChannelCreated" }
         "401":
           description: Unauthorized
           content:
@@ -550,6 +687,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     delete:
+      operationId: deleteChannel
+      summary: Delete a channel
       responses:
         "204":
           description: Channel deleted
@@ -624,6 +763,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listTokens
+      summary: "List a team's tokens"
       description: The team's unrevoked tokens, never their secrets. A person's bearer only; a team token is refused.
       responses:
         "200":
@@ -647,6 +788,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     post:
+      operationId: createToken
+      summary: Create a team token
       description: Issues a team-scoped bearer token for an agent or CI job. The value is returned once. A person's bearer only.
       requestBody:
         required: true
@@ -687,6 +830,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     delete:
+      operationId: revokeToken
+      summary: Revoke a team token
       description: Revokes the token; the next request that presents it is refused. A person's bearer only.
       responses:
         "204":
@@ -713,6 +858,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listMonitors
+      summary: "List a team's monitors"
       responses:
         "200":
           description: Monitors and the team revision
@@ -730,6 +877,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     put:
+      operationId: applyMonitors
+      summary: Apply a set of monitors
       parameters:
         - { name: If-Match, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -798,6 +947,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: planMonitors
+      summary: Preview what an apply would change
       requestBody:
         required: true
         content:
@@ -836,6 +987,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: getStatus
+      summary: "Get the status of a team's monitors"
       responses:
         "200":
           description: Monitor states and recent alert counts
@@ -859,6 +1012,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     get:
+      operationId: listAlerts
+      summary: "List a team's alerts"
       parameters:
         - { name: monitor, in: query, required: false, schema: { type: string } }
         - { name: since, in: query, required: false, schema: { type: string, pattern: "^[0-9]+[hd]$" } }
@@ -892,6 +1047,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: startUpgrade
+      summary: Start an upgrade to a paid plan
       description: >-
         Starts a paid-plan upgrade and returns a Stripe-hosted Checkout URL for a person to open and pay. Any member
         identity may start one, team tokens included, because only a person on Stripe's page can pay. Asking again
@@ -955,6 +1112,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
     get:
+      operationId: getUpgrade
+      summary: "Get the state of a team's upgrade"
       description: >-
         The team's current upgrade attempt, the team's current plan and limit, and its subscription's billing
         state. A pending attempt past its expires_at is resolved from Stripe, never from the clock alone, so a paid
@@ -986,6 +1145,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: openBillingPortal
+      summary: Open the Billing Portal
       description: >-
         Returns a Stripe Customer Portal URL for the team's Stripe Customer, where a person cancels the
         subscription, updates the card or views invoices; plan changes are not offered. Owners only,
@@ -1036,6 +1197,8 @@ paths:
       - $ref: "#/components/parameters/dalmatianCommand"
       - $ref: "#/components/parameters/dalmatianSkill"
     post:
+      operationId: sendFeedback
+      summary: Send feedback
       description: >-
         Sends feedback, a bug report or a feature request to the people who build Dalmatian, or records a gap:
         something a person asked for that Dalmatian cannot do, sent by their agent without a confirmation. Any member
@@ -1156,6 +1319,103 @@ components:
       description: "The agent skill that ran the command, from the CLI's `DALMATIAN_SKILL` environment variable: `dalmatian-monitor`. Absent when a person runs the CLI directly."
       schema: { type: string, maxLength: 64, examples: ["dalmatian-monitor"] }
   schemas:
+    ApiIndex:
+      type: object
+      required: [name, description, links, routes]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        description: { type: string }
+        links:
+          type: object
+          required: [openapi, plans, authorization, source]
+          description: What the API offers, by name
+          additionalProperties:
+            type: object
+            required: [url, description]
+            additionalProperties: false
+            properties:
+              url: { type: string, description: "An absolute URL; one with {team} takes a team slug there" }
+              description: { type: string }
+        routes:
+          type: array
+          minItems: 1
+          description: Every operation of this OpenAPI description, in its order
+          items:
+            type: object
+            required: [method, path, summary]
+            additionalProperties: false
+            properties:
+              method: { type: string, examples: [GET] }
+              path: { type: string, description: "As in this description, such as /v1/teams/{team}/monitors" }
+              summary: { type: string }
+    OpenApiDocument:
+      type: object
+      required: [openapi, info, servers, paths, components]
+      properties:
+        openapi: { type: string }
+        info: { type: object }
+        servers:
+          type: array
+          minItems: 1
+          items: { type: object, required: [url], properties: { url: { type: string } } }
+        paths: { type: object }
+        components: { type: object }
+    PublicPlans:
+      type: object
+      required: [networks, plans, upgrade]
+      additionalProperties: false
+      properties:
+        networks:
+          type: array
+          items: { type: string }
+          description: The chains this deployment watches, the same on every plan, such as ethereum_mainnet
+        plans: { type: array, items: { $ref: "#/components/schemas/PublicPlan" } }
+        upgrade: { $ref: "#/components/schemas/PublicUpgrade" }
+    PublicPlan:
+      type: object
+      required: [plan, name, description, limits, price]
+      additionalProperties: false
+      properties:
+        plan: { type: string, description: "The plan id, as in GET /v1/plans" }
+        name: { type: string }
+        description: { type: string }
+        limits:
+          type: object
+          required: [monitors]
+          additionalProperties: false
+          properties:
+            monitors: { type: [integer, "null"], minimum: 0, description: "Monitors a team can hold; null is unlimited" }
+        price:
+          description: Null for a paid plan on a deployment that does not sell plans
+          oneOf:
+            - $ref: "#/components/schemas/PublicPrice"
+            - type: "null"
+    PublicPrice:
+      type: object
+      required: [amount, currency, interval, interval_count, display]
+      additionalProperties: false
+      properties:
+        amount: { type: integer, minimum: 0, description: "In the currency's smallest unit: 9900 with currency usd is 99.00 USD" }
+        currency: { type: string, pattern: "^[a-z]{3}$", description: ISO 4217 code in lower case }
+        interval: { enum: [day, week, month, year] }
+        interval_count: { type: integer, minimum: 1 }
+        display: { type: string, description: "The price as text, such as 99.00 USD per month, or free" }
+    PublicUpgrade:
+      type: object
+      description: How an agent starts an upgrade, or why this deployment takes none
+      required: [available]
+      additionalProperties: false
+      properties:
+        available: { type: boolean }
+        reason: { type: string, description: Present when available is false }
+        plans: { type: array, items: { type: string }, description: The ids of the plans that can be bought }
+        method: { const: POST }
+        url: { type: string, description: "The upgrade address; {team} is the team's slug" }
+        steps: { type: array, items: { type: string } }
+      if: { properties: { available: { const: true } } }
+      then: { required: [plans, method, url, steps] }
+      else: { required: [reason] }
     Plans:
       type: object
       required: [plans]
@@ -1193,10 +1453,18 @@ components:
         amount:
           type: integer
           minimum: 0
-          description: "In the currency's smallest unit, as Stripe's unit_amount: 2900 with currency usd is 29.00 USD"
+          description: "In the currency's smallest unit, as Stripe's unit_amount: 9900 with currency usd is 99.00 USD"
         currency: { type: string, pattern: "^[a-z]{3}$", description: "ISO 4217 code in lower case, as Stripe reports it, such as usd" }
         interval: { enum: [day, week, month, year], description: "The billing period's unit" }
         interval_count: { type: integer, minimum: 1, description: "Periods per billing cycle: 1 with month is monthly" }
+    AccountDelete:
+      type: object
+      additionalProperties: false
+      properties:
+        confirm: { type: string, description: "The caller's personal team slug (u-...), as GET /v1/me lists it, typed by the person" }
+        cancel_subscription:
+          type: boolean
+          description: "true cancels every live subscription on a team being deleted at once, with no refund; the rest of the paid period is lost"
     UpgradeRequest:
       type: object
       required: [plan]
@@ -1270,7 +1538,7 @@ components:
         stops being live, so a canceled one still shows here while the team is back on its earlier plan; the team's
         plan and limit are the top-level fields, never this one's. A second subscription that was canceled and
         refunded as a duplicate never shows here.
-      required: [plan, status, current_period_end]
+      required: [plan, status, current_period_end, cancels_at, renews]
       additionalProperties: false
       properties:
         plan: { type: [string, "null"], description: "The catalogue plan the subscription's price stands for, such as pro" }
@@ -1288,6 +1556,20 @@ components:
             ISO 8601 UTC; the end of the period already paid for, as of the last sync. It is not a promise of renewal:
             a subscription canceled in the portal stays active until this time and then ends. Null when Stripe did
             not report one.
+        cancels_at:
+          type: [string, "null"]
+          pattern: "^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$"
+          description: >-
+            ISO 8601 UTC; when a cancellation scheduled in Stripe ends the subscription, as of the last sync.
+            A cancel in the billing portal schedules one at current_period_end; the subscription stays active, and
+            the team keeps the paid plan, until then. Null when none is scheduled, including after the cancellation
+            is undone in the portal. Stripe keeps it once the subscription has ended, so a canceled one may show the
+            time it ended.
+        renews:
+          type: boolean
+          description: >-
+            Whether the subscription renews at current_period_end: true when status is active or trialing and
+            cancels_at is null, false otherwise.
     BillingPortal:
       type: object
       required: [url]
@@ -1477,11 +1759,17 @@ components:
             properties:
               name: { type: string }
               enabled: { type: boolean }
-              # not_running: enabled, but the compiler left it out of the engine's rules, or the engine reports it
-              # not running (its network has stalled, failed or is not watched, or it is missing from the engine's
-              # running rules while a newer version fails to load); `reason` says why.
-              state: { enum: [active, paused, not_running] }
+              # active: enabled, its revision compiled clean and, when the engine's status is fresh, the engine has
+              # loaded that version. paused: disabled. pending: enabled, but its revision is not compiled yet, or it
+              # compiled and the engine still runs an older version; `reason` says which. not_running: enabled, but
+              # the compiler left it out of the engine's rules, or the engine reports it not running (its network has
+              # stalled, failed or is not watched, or it is missing from the engine's running rules while a newer
+              # version fails to load); `reason` says why.
+              state: { enum: [active, paused, pending, not_running] }
               reason: { type: string }
+              # When the compiler last compiled the team's current revision for this monitor's network (ISO 8601);
+              # null when it has not yet. Optional so an older server still conforms.
+              compiled_at: { type: [string, "null"] }
               last_alert_at: { type: [string, "null"] }
               alerts_24h: { type: integer, minimum: 0 }
     Alerts:
@@ -1514,7 +1802,7 @@ components:
           additionalProperties: false
           properties:
             code:
-              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited]
+              enum: [internal, unauthorized, not_found, stale_revision, plan_required, prune_required, validation_failed, unsupported_network, quota_exceeded, already_subscribed, upgrade_in_progress, forbidden, team_not_empty, rate_limited, confirmation_required, last_owner, subscription_active]
             message: { type: string }
             details:
               type: object
@@ -1534,7 +1822,8 @@ components:
                 names: { description: "prune_required, the monitors that would be deleted", type: array, items: { type: string } }
                 upgrade_id: { description: "upgrade_in_progress, the attempt in progress", type: string }
                 state: { description: "upgrade_in_progress, that attempt's state", $ref: "#/components/schemas/UpgradeState" }
-                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (5 sign-ups from the address this UTC hour, or the request has no source address) or cap (the total of unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                reason: { description: "rate_limited from sign-up, the limit that refused it: ip (the address's sign-ups for this window, 3 per UTC day on the hosted service, or the request has no source address) or cap (the total of open unclaimed teams, or sign-up is closed)", enum: [ip, cap] }
+                teams: { description: "last_owner, team_not_empty and subscription_active from DELETE /v1/me, the slugs of the teams that refuse it", type: array, items: { type: string } }
     OAuthMetadata:
       type: object
       required: [issuer, device_authorization_endpoint, token_endpoint]
@@ -1587,13 +1876,21 @@ components:
         role: { $ref: "#/components/schemas/Role", description: "The caller's role in the team; a team token is a member" }
         claim_by: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; monitors stop after this time }
         delete_at: { type: string, description: ISO 8601 timestamp. Present only on an unclaimed team; the team is deleted at this time }
+        signup_token:
+          type: object
+          required: [revoked, next]
+          additionalProperties: false
+          description: Present only in the answer to a claim. What became of the token from sign-up
+          properties:
+            revoked: { const: true, description: "The claim cancelled the token; a request with it answers 401" }
+            next: { type: string, description: "What to use instead, for the agent that sent the claim" }
     SignupResult:
       type: object
       required: [team, token]
       additionalProperties: false
       properties:
         team: { $ref: "#/components/schemas/TeamSummary" }
-        token: { type: string, description: The team token; no other call returns it }
+        token: { type: string, description: "The team token; no other call returns it. It works until the team is claimed or deleted, 90 days at most" }
     TeamCreate:
       type: object
       required: [name]
@@ -1701,6 +1998,20 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         type: { enum: [discord, slack, webhook] }
+    ChannelCreated:
+      type: object
+      required: [name, type]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1 }
+        type: { enum: [discord, slack, webhook] }
+        signing_key:
+          type: string
+          pattern: "^dwk_[A-Za-z0-9_-]{43}$"
+          description: >-
+            Only for a webhook channel, and only in this response. Every delivery carries x-dalmatian-timestamp (Unix
+            seconds) and x-dalmatian-signature, "v1=" and the hex HMAC-SHA256, keyed with this whole string, of the
+            timestamp, a full stop and the raw request body.
     ChannelCreate:
       type: object
       required: [name, type, secret]
@@ -1774,6 +2085,25 @@ components:
               prefixItems: [{ type: string }, { type: string }]
               minItems: 2
               maxItems: 2
+        - type: object
+          required: [type, holder, decimals, min]
+          additionalProperties: false
+          properties:
+            type: { const: balance_below }
+            holder: { type: string }
+            decimals: { type: integer, minimum: 0 }
+            min: { type: string, pattern: "^[0-9]+(\\.[0-9]+)?$" }
+        - type: object
+          required: [type, holder, decimals, reserve, reserve_function, reserve_decimals, ratio]
+          additionalProperties: false
+          properties:
+            type: { const: reserve_below }
+            holder: { type: string }
+            decimals: { type: integer, minimum: 0 }
+            reserve: { type: string }
+            reserve_function: { type: string, pattern: "^[A-Za-z_$][A-Za-z0-9_$]*\\(\\)$" }
+            reserve_decimals: { type: integer, minimum: 0 }
+            ratio: { type: number, exclusiveMinimum: 0 }
         - type: object
           required: [type]
           additionalProperties: false

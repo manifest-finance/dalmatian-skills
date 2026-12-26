@@ -12,9 +12,10 @@ export const CLIENT = `cli/${VERSION}`;
 const SUBCOMMANDS: Record<string, readonly string[]> = {
   channel: ["list", "add", "remove", "test"],
   token: ["list", "issue", "revoke"],
-  team: ["create", "join", "invite"],
+  team: ["create", "join", "invite", "rename"],
   upgrade: ["status"],
   billing: ["status"],
+  account: ["delete"],
 };
 
 /** `token issue`, `upgrade status`, `plan`: the command and a known subcommand, never anything else the caller typed. */

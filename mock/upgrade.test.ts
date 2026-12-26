@@ -68,16 +68,20 @@ test("the contract describes the upgrade attempt, its states and both new error 
   assertMatchesContract("GET", UPGRADE, 200, { upgrade: null, plan: "enterprise", limit: null, subscription: null });
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { plan: "personal", limit: 10, subscription: null }));
   // The owner subscription's billing state, required, null when none ever owned the team.
-  const subscription = { plan: "pro", status: "active", current_period_end: "2027-01-07T18:00:00Z" };
+  const subscription = { plan: "pro", status: "active", current_period_end: "2027-01-07T18:00:00Z", cancels_at: null, renews: true };
   for (const status of ["incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused"]) {
     assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, status } });
   }
-  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10, subscription: { plan: null, status: "canceled", current_period_end: null } });
+  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10, subscription: { plan: null, status: "canceled", current_period_end: null, cancels_at: null, renews: false } });
+  assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, cancels_at: "2027-01-07T18:00:00Z", renews: false } });
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "personal", limit: 10 }));
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, status: "ended" } }));
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, cancel_at_period_end: true } }));
   assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, current_period_end: "2027-01-07" } }));
-  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { plan: "pro", status: "active" } }));
+  assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, current_period_end: undefined } }));
+  for (const wrong of [{ cancels_at: undefined }, { cancels_at: "2027-01-07" }, { renews: undefined }, { renews: null }]) {
+    assert.throws(() => assertMatchesContract("GET", UPGRADE, 200, { upgrade, plan: "pro", limit: 100, subscription: { ...subscription, ...wrong } }), JSON.stringify(wrong));
+  }
   for (const code of ["already_subscribed", "upgrade_in_progress"]) assertMatchesContract("POST", UPGRADE, 409, { error: { code, message: "m" } });
   assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { upgrade_id: UPG, state: "processing" } } });
   assert.throws(() => assertMatchesContract("POST", UPGRADE, 409, { error: { code: "upgrade_in_progress", message: "m", details: { state: "paid" } } }));
@@ -156,11 +160,27 @@ test("a paid checkout completes the attempt and upgrades the team; a second upgr
   assert.equal(p.upgrade.state, "complete");
   assert.deepEqual([p.plan, p.limit], ["pro", 100]);
   // The session was created at 18:00; the fake subscription's period runs 30 days from then.
-  assert.deepEqual(p.subscription, { plan: "pro", status: "active", current_period_end: "2027-01-06T18:00:00.000Z" });
+  assert.deepEqual(p.subscription, { plan: "pro", status: "active", current_period_end: "2027-01-06T18:00:00.000Z", cancels_at: null, renews: true });
   assert.deepEqual((await me()).monitors, { current: 0, limit: 100 });
   const again = await start();
   assert.equal(again.status, 409);
   assert.equal(again.body.error.code, "already_subscribed");
+});
+
+test("a cancellation in the portal shows as cancels_at and stops the renewal, and undoing it renews again", async () => {
+  const sub = await pay((await start()).body.upgrade_id);
+  const end = "2027-01-06T18:00:00.000Z";
+  mock.stripe.cancelAtPeriodEnd(sub);
+  await subscriptionEvent(sub);
+  const p = (await poll()).body;
+  assert.deepEqual([p.plan, p.subscription], ["pro", { plan: "pro", status: "active", current_period_end: end, cancels_at: end, renews: false }]);
+  mock.stripe.cancelAtPeriodEnd(sub, false);
+  await subscriptionEvent(sub);
+  assert.deepEqual((await poll()).body.subscription, { plan: "pro", status: "active", current_period_end: end, cancels_at: null, renews: true });
+  mock.stripe.setStatus(sub, "past_due");   // a failed payment: nothing is scheduled, and it does not count as renewing
+  await subscriptionEvent(sub);
+  const { cancels_at, renews } = (await poll()).body.subscription;
+  assert.deepEqual([cancels_at, renews], [null, false]);
 });
 
 test("checkout.session.expired expires the attempt and frees the team for a new link", async () => {

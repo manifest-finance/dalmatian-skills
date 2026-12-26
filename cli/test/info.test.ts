@@ -48,6 +48,54 @@ test("status without a reason still flags the monitor as not running", async () 
   } finally { await stub.close(); }
 });
 
+test("status shows a pending monitor with its reason, or not compiled yet without one", async () => {
+  seed(ctx, [M("A"), M("B"), M("C"), M("D", { enabled: false })]);
+  team().pending = { B: "revision 1 is not compiled yet", C: "", D: "ignored while paused" };
+  team().compiledAt = null;
+  assert.equal(await ctx.dalmatian("status"), 0, ctx.err());
+  assert.match(ctx.out(), /A\s+active\s+0\s+-/);
+  assert.match(ctx.out(), /B\s+pending\s+0\s+-/);
+  assert.match(ctx.out(), /C\s+pending\s+0\s+-/);
+  assert.match(ctx.out(), /D\s+paused\s+0\s+-/);
+  assert.match(ctx.out(), /^B is pending: revision 1 is not compiled yet$/m);
+  assert.match(ctx.out(), /^C is pending: not compiled yet$/m);
+  assert.ok(!ctx.out().includes("ignored while paused"));
+  assert.ok(!ctx.out().includes("A is"));
+});
+
+test("status lists pending and not running lines in table order", async () => {
+  seed(ctx, [M("A"), M("B")]);
+  team().notRunning = { B: "bad expression" };
+  team().pending = { A: "compiled, waiting for the engine to load it" };
+  assert.equal(await ctx.dalmatian("status"), 0, ctx.err());
+  assert.match(ctx.out(), /\n\nA is pending: compiled, waiting for the engine to load it\nB is not running: bad expression\n$/);
+});
+
+test("status --json keeps compiled_at and the pending state", async () => {
+  seed(ctx, [M("A"), M("B")]);
+  team().pending = { B: "revision 1 is not compiled yet" };
+  team().compiledAt = "2026-12-21T18:42:00.000Z";
+  assert.equal(await ctx.dalmatian("status", "--json"), 0, ctx.err());
+  const [a, b] = JSON.parse(ctx.out()).monitors;
+  assert.deepEqual([a.state, a.compiled_at, Object.hasOwn(a, "reason")], ["active", "2026-12-21T18:42:00.000Z", false]);
+  assert.deepEqual([b.state, b.reason, b.compiled_at], ["pending", "revision 1 is not compiled yet", "2026-12-21T18:42:00.000Z"]);
+});
+
+test("status renders a response from an older server without pending or compiled_at", async () => {
+  const stub = await startStub((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ revision: 1, monitors: [{ name: "X", enabled: true, state: "active", last_alert_at: null, alerts_24h: 0 }] }));
+  });
+  try {
+    ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
+    assert.equal(await ctx.dalmatian("status", "--team", "acme"), 0, ctx.err());
+    assert.match(ctx.out(), /^X\s+active\s+0\s+-$/m);
+    assert.ok(!ctx.out().includes("pending"));
+    assert.equal(await ctx.dalmatian("status", "--team", "acme", "--json"), 0, ctx.err());
+    assert.ok(!Object.hasOwn(JSON.parse(ctx.out()).monitors[0], "compiled_at"));
+  } finally { await stub.close(); }
+});
+
 test("status --json prints the server response", async () => {
   seed(ctx, [M("A")]);
   assert.equal(await ctx.dalmatian("status", "--json"), 0);
@@ -142,6 +190,14 @@ test("channel add takes the secret from the prompt and never prints it", async (
   assert.equal(team().channels.find((c) => c.name === "ops")!.secret, "https://hooks.example/s3cret");
 });
 
+test("channel add shows a webhook's signing key, and none for other types", async () => {
+  ctx.io.promptSecret = async () => "https://hooks.example/s3cret";
+  assert.equal(await ctx.dalmatian("channel", "add", "siem", "--type", "webhook"), 0, ctx.err());
+  assert.match(ctx.out(), /added channel siem \(webhook\)\nsigning key, shown only once: dwk_[\w-]{43}\n/);
+  assert.equal(await ctx.dalmatian("channel", "add", "chat", "--type", "slack"), 0, ctx.err());
+  assert.ok(ctx.out().endsWith("added channel chat (slack)\n"));
+});
+
 test("channel add rejects a secret passed as an argument", async () => {
   assert.equal(await ctx.dalmatian("channel", "add", "ops", "--type", "slack", "--secret", "x"), EXIT.usage);
   assert.ok(!team().channels.some((c) => c.name === "ops"));
@@ -183,7 +239,8 @@ test("channel remove refuses a name that would address another path, and sends n
 test("status, alerts, schema and channel output strip control characters from what the server sends", async () => {
   const bad = "evil\u001b[2J\r\nname\u009b1m", clean = "evil[2Jname1m";
   const replies: Record<string, object> = {
-    status: { revision: 1, monitors: [{ name: bad, state: "not_running", reason: bad, alerts_24h: 0, last_alert_at: bad }] },
+    status: { revision: 1, monitors: [{ name: bad, state: "not_running", reason: bad, alerts_24h: 0, last_alert_at: bad },
+      { name: bad, state: "pending", reason: bad, alerts_24h: 0, last_alert_at: bad }] },
     alerts: { alerts: [{ at: bad, severity: bad, monitor: bad, summary: bad, tx_hash: bad }] },
     channels: { channels: [{ name: bad, type: bad }], name: bad, type: bad },
     schema: { version: 1, fields: { [bad]: bad }, networks: [bad], severities: [bad], channel_types: [bad], checks: { [bad]: { [bad]: bad } } },
@@ -196,7 +253,7 @@ test("status, alerts, schema and channel output strip control characters from wh
     ctx.io.env.DALMATIAN_API_URL = stub.url; ctx.io.env.DALMATIAN_TOKEN = "t";
     ctx.io.promptSecret = async () => "s";
     for (const [argv, count, lines] of [
-      [["status", "--team", "acme"], 4, 4], [["alerts", "--team", "acme"], 5, 1], [["channel", "list", "--team", "acme"], 2, 1],
+      [["status", "--team", "acme"], 8, 6], [["alerts", "--team", "acme"], 5, 1], [["channel", "list", "--team", "acme"], 2, 1],
       [["channel", "add", "x", "--type", "slack", "--team", "acme"], 2, 1], [["schema"], 8, 10],
     ] as [string[], number, number][]) {
       assert.equal(await ctx.dalmatian(...argv), 0, ctx.err());

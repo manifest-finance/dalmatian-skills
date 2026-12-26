@@ -17,7 +17,7 @@ async function list(token: string | null = "test-token") {
   assertMatchesContract("GET", PLANS, res.status, body);
   return { status: res.status, body };
 }
-const PRO_PRICE = { amount: 2900, currency: "usd", interval: "month", interval_count: 1 };
+const PRO_PRICE = { amount: 9900, currency: "usd", interval: "month", interval_count: 1 };
 
 test("GET /v1/plans lists every plan with its limit, whether it can be bought, and the paid plan's price", async () => {
   const r = await list();
@@ -88,7 +88,7 @@ test("POST /upgrade accepts each plan listed as purchasable and refuses each pla
 });
 
 const TIERED = { unit_amount: null, currency: "usd", recurring: { interval: "month" as const, interval_count: 1 } };   // tiered or metered
-const ONE_TIME = { unit_amount: 2900, currency: "usd", recurring: null };
+const ONE_TIME = { unit_amount: 9900, currency: "usd", recurring: null };
 
 test("GET /v1/plans answers a null price for an active price that is not a flat recurring amount", async () => {
   for (const unsupported of [TIERED, ONE_TIME]) {

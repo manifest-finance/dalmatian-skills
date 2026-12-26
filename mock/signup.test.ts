@@ -79,18 +79,24 @@ test("an unclaimed team cannot upgrade, and the message names dalmatian claim", 
   assert.match(r.body.error.message, /dalmatian claim/);
 });
 
-test("a person claims the team: owner, personal plan, limit 10, monitors kept, sign-up token still valid", async () => {
+test("a person claims the team: owner, personal plan, limit 10, monitors kept, sign-up token cancelled", async () => {
   await boot();
   const { team, token } = (await signup()).body;
   await apply(team.slug, token, ["a"]);
   const r = await claim(team.slug, { token });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { slug: team.slug, name: "Unclaimed", plan: "personal", monitors: { current: 1, limit: 10 }, role: "owner" });
+  const { signup_token, ...summary } = r.body;
+  assert.deepEqual(summary, { slug: team.slug, name: "Unclaimed", plan: "personal", monitors: { current: 1, limit: 10 }, role: "owner" });
+  assert.equal(signup_token.revoked, true);
+  assert.match(signup_token.next, new RegExp(`POST /v1/teams/${team.slug}/tokens\\.$`));
   const mine = (await call("GET", "/v1/me", "/v1/me")).body.teams.find((t: any) => t.slug === team.slug);
-  assert.deepEqual(mine, r.body);
-  const mons = await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", { token });
+  assert.deepEqual(mine, summary, "only the answer to a claim has signup_token");
+  const mons = await call("GET", `/v1/teams/${team.slug}/monitors`, "/v1/teams/{team}/monitors", {});
   assert.equal(mons.status, 200);
   assert.equal(mons.body.monitors.length, 1);
+  assert.equal((await call("GET", "/v1/me", "/v1/me", { token })).status, 401);
+  assert.deepEqual((await call("GET", `/v1/teams/${team.slug}/tokens`, "/v1/teams/{team}/tokens")).body.tokens, []);
+  assert.deepEqual(mock.state.teams[team.slug].members, ["dev@example.com"]);
 });
 
 test("every claim refusal other than the team cap is one identical 404", async () => {
@@ -122,6 +128,7 @@ test("claim stops at the cap of created teams with 403 quota_exceeded", async ()
   const r = await claim(team.slug, { token });
   assert.equal(r.status, 403);
   assert.equal(r.body.error.code, "quota_exceeded");
+  assert.equal((await call("GET", "/v1/me", "/v1/me", { token })).status, 200, "a refused claim cancels nothing");
 });
 
 test("past delete_at the team answers 404 to its still-valid token, is left out of /v1/me and cannot be claimed", async () => {
@@ -168,7 +175,7 @@ test("POST /v1/teams refuses a given or derived slug of a- and 32 hex characters
 test("an unclaimed team adds Discord and Slack channels only, and a webhook channel once claimed", async () => {
   await boot();
   const { team, token } = (await signup()).body;
-  const add = (name: string, type: string) => call("POST", `/v1/teams/${team.slug}/channels`, "/v1/teams/{team}/channels", { token, body: { name, type, secret: "https://hooks.example/x" } });
+  const add = (name: string, type: string, t = token) => call("POST", `/v1/teams/${team.slug}/channels`, "/v1/teams/{team}/channels", { token: t, body: { name, type, secret: "https://hooks.example/x" } });
   const hook = await add("hook", "webhook");
   assert.equal(hook.status, 422);
   assert.equal(hook.body.error.message, "an unclaimed account can add only Discord and Slack channels; claim the account first: dalmatian claim");
@@ -176,7 +183,7 @@ test("an unclaimed team adds Discord and Slack channels only, and a webhook chan
   assert.equal((await add("d", "discord")).status, 201);
   assert.equal((await add("s", "slack")).status, 201);
   assert.equal((await claim(team.slug, { token })).status, 200);
-  assert.equal((await add("hook", "webhook")).status, 201);
+  assert.equal((await add("hook", "webhook", "test-token")).status, 201);
 });
 
 test("an unclaimed team's gaps count toward its 20 a day and are refused past them, as in the API; a claimed team's are not", async () => {
@@ -189,7 +196,7 @@ test("an unclaimed team's gaps count toward its 20 a day and are refused past th
   assert.deepEqual([over.status, over.body.error.code], [403, "quota_exceeded"]);
   assert.deepEqual(over.body, (await send("feedback")).body, "the error ordinary feedback gives");
   assert.equal((await claim(team.slug, { token })).status, 200);
-  assert.equal((await send("gap")).status, 201);
+  assert.equal((await send("gap", "test-token")).status, 201);
 });
 
 test("claim refuses an expired sign-up token with the same 404 as a wrong one, as the API does", async () => {

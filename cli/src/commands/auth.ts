@@ -22,6 +22,12 @@ interface Pending {
 export const switchAccountHint = (host?: string): string =>
   `If the browser signs you in as the wrong account, open the device link in a private window, or clear that browser's cookies for ${host ?? "the Dalmatian sign-in site"} first`;
 
+/** A device code's lifetime in words: "5 minutes", "1 minute", "45 seconds". */
+const lifetime = (s: number): string => {
+  const n = s >= 60 ? Math.round(s / 60) : s;
+  return `${n} ${s >= 60 ? "minute" : "second"}${n === 1 ? "" : "s"}`;
+};
+
 const hostOf = (u: unknown): string | undefined => typeof u === "string" && endpointOk(u) ? new URL(u).host : undefined;
 
 /**
@@ -68,8 +74,11 @@ export async function loginStart(io: Io, json: boolean): Promise<void> {
     ...(host && { sign_in_host: host }),
   };
   writePrivate(io, PENDING, JSON.stringify(pending));
-  const open = complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`;
-  emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in,
+  // The identity provider sets the lifetime (WorkOS: 300 s), so the person relaying the code needs to see the deadline.
+  const expires_at = new Date(Date.now() + pending.expires_in * 1000).toISOString();
+  const open = (complete ? `Open ${d.verification_uri_complete}\nand confirm the code ${d.user_code}` : `Open ${d.verification_uri}\nand enter the code ${d.user_code}`)
+    + `\nCode expires in ${lifetime(pending.expires_in)} (at ${utc(expires_at)})`;
+  emit(io, json, { user_code: d.user_code, verification_uri: d.verification_uri, verification_uri_complete: d.verification_uri_complete, expires_in: pending.expires_in, expires_at,
     ...(end ? { switch_account_uri: end } : { switch_account_hint: switchAccountHint(host) }) },
     end ? `${open}\nTo sign in as a different account than this browser uses, first open ${end}\nthen the link above` : `${open}\n${switchAccountHint(host)}`);
 }
@@ -88,6 +97,8 @@ export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = 
     removePrivate(io, PENDING);
     throw new DalmatianError("usage", `the pending login was started against a different API; run: dalmatian ${cmd} --start`);
   }
+  // Says plainly that the code ran out unapproved and how to get a new one; the error code stays `unauthorized`.
+  const expired = `login code expired after ${lifetime(p.expires_in!)} before it was approved; run dalmatian ${cmd} --start for a new code`;
   const polls = Math.ceil(p.expires_in! / p.interval!);
   let interval = p.interval! * 1000;
   for (let i = 0; i < polls; i++) {
@@ -112,12 +123,12 @@ export async function loginWait(io: Io, json: boolean, cmd: "login" | "claim" = 
     else if (t.error !== "authorization_pending") {
       removePrivate(io, PENDING);
       throw new DalmatianError("unauthorized", t.error === "access_denied" ? "login was denied"
-        : t.error === "expired_token" ? `login expired; ${hint}` : `login failed; ${hint}`);
+        : t.error === "expired_token" ? expired : `login failed; ${hint}`);
     }
     if (i < polls - 1) await io.sleep(interval);
   }
   removePrivate(io, PENDING);
-  throw new DalmatianError("unauthorized", `login expired; ${hint}`);
+  throw new DalmatianError("unauthorized", expired);
 }
 
 export async function login(io: Io, args: string[], json: boolean): Promise<void> {
@@ -162,8 +173,11 @@ export async function whoami(io: Io, args: string[], json: boolean): Promise<voi
     lines.push(NO_TEAM);
   }
   // A person (an empty email included) whose sign-up on this API is still live has an account to claim. Never the token.
+  // An account among the person's teams is claimed already. Its file stays: reading the account must not delete a stored
+  // token, and dalmatian claim removes it.
   const s = readSignup(io);
-  const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s) ? s : null;
+  const waiting = s && !me.user.id.startsWith("token:") && sameApi(io, s.api_url) && !signupExpired(s)
+    && !me.teams.some((t) => t.slug === s.team) ? s : null;
   if (waiting) lines.push(`an unclaimed account ${waiting.team} is waiting: dalmatian claim`);
   emit(io, json, waiting ? { ...me, unclaimed_team: { slug: waiting.team, ...(waiting.delete_at && { delete_at: waiting.delete_at }) } } : me,
     lines.join("\n"));

@@ -196,7 +196,7 @@ test("autoApprove issues tokens on the first poll", async () => {
 
 test("schema lists the checks with their parameters", async () => {
   const s = await get("/v1/schema");
-  assert.deepEqual(Object.keys(s.checks).sort(), ["depeg", "eoa_approval", "frequency", "oracle_change", "rate_limit", "supply_change"]);
+  assert.deepEqual(Object.keys(s.checks).sort(), ["balance_below", "depeg", "eoa_approval", "frequency", "oracle_change", "rate_limit", "reserve_below", "supply_change"]);
   assert.deepEqual(Object.keys(s.checks.depeg).sort(),
     ["critical_band", "feeds", "pool", "token0_decimals", "token1_decimals", "warn_band"]);
 });

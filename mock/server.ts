@@ -1,11 +1,12 @@
 import { createServer, type IncomingMessage } from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { assertMatchesContract } from "./contract.js";
 import { diff, listKey, normalise, validate } from "./monitors.js";
-import { createBilling, FakeStripe, type MockBilling } from "./billing.js";
+import { BILLING_OFF_MESSAGE, createBilling, FakeStripe, type MockBilling } from "./billing.js";
 import { ApiError, STATUS } from "./errors.js";
 import { submitFeedback, type MockFeedback } from "./feedback.js";
+import { CORS, indexDocument, noRouteHeaders, openapiDocument, plansDocument, PREFLIGHT, PUBLIC_CACHE, PUBLIC_READS, UNCLAIMED_LIMIT, type PublicInfo } from "./public.js";
 
 export type Severity = "INFO" | "HIGH" | "CRITICAL";
 export type Check =
@@ -15,6 +16,9 @@ export type Check =
   | { type: "oracle_change"; percent: number; window_seconds: number; decimals: number }
   | { type: "depeg"; pool: string; token0_decimals: number; token1_decimals: number;
       warn_band: [number, number]; critical_band: [number, number]; feeds: [string, string] }
+  | { type: "balance_below"; holder: string; decimals: number; min: string }
+  | { type: "reserve_below"; holder: string; decimals: number; reserve: string; reserve_function: string;
+      reserve_decimals: number; ratio: number }
   | { type: "eoa_approval" };
 export interface Monitor {
   name: string; network: string; address?: string; addresses?: string[]; events?: string[]; functions?: string[];
@@ -35,6 +39,13 @@ export interface MockTeam {
   limit: number | null; alerts: MockAlert[]; backtest: Record<string, { matches: number; samples: string[] }>;
   /** Compile errors by monitor name at the current revision, as the API records them; an apply that changes the set clears them. */
   notRunning: Record<string, string>;
+  /**
+   * Monitors at the current revision that are not compiled or loaded yet, with the reason status gives, and when the
+   * compiler last compiled the revision. Unset, status sends neither `pending` nor `compiled_at`, as an older
+   * server does; an apply that changes the set clears both.
+   */
+  pending?: Record<string, string>;
+  compiledAt?: string | null;
   /** The team's billing item and upgrade attempts, created by its first upgrade or portal request. */
   billing?: MockBilling;
   /**
@@ -53,6 +64,8 @@ export interface MockTeam {
   deleteAt?: number;
 }
 export type Role = "owner" | "member";
+/** The slug of a person's personal team, as the API derives it from the user id. DELETE /v1/me takes it as `confirm`. */
+export const personalSlug = (userId: string): string => "u-" + createHash("sha256").update(userId, "utf8").digest("hex").slice(0, 32);
 interface MockInvite { id: string; team: string; role: Role; label: string | null; code: string; created_by: string; created_at: string; expiresAt: number }
 interface MockToken { id: string; team: string; name: string; token: string; created_by: string; created_at: string; expires_at: string }
 export interface MockState { users: Record<string, { id: string; email: string }>; teams: Record<string, MockTeam> }
@@ -138,6 +151,19 @@ const SCHEMA = {
       warn_band: "[low, high], price of token0 in token1",
       critical_band: "[low, high], price of token0 in token1",
       feeds: "[feed0, feed1], oracle feed addresses",
+    },
+    balance_below: {
+      holder: "address whose balance of the watched token is read, such as a treasury or vault",
+      decimals: "integer, token decimals",
+      min: "decimal string, whole token units; alerts when the balance falls below it",
+    },
+    reserve_below: {
+      holder: "address whose balance of the watched token is read, such as a vault",
+      decimals: "integer, token decimals",
+      reserve: "address of the contract that states what the holder must cover",
+      reserve_function: 'view function on it with no arguments that returns one uint256, such as "redemptionReserve()"',
+      reserve_decimals: "integer, decimals of the number it returns",
+      ratio: "fraction of that number the balance must cover; 1 is all of it, 0.2 is 20 percent",
     },
     eoa_approval: {},
   },
@@ -377,7 +403,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     const expiresAt = createdAt + 90 * 86_400_000;
     const t: MockTeam = {
       slug: `a-${randomBytes(16).toString("hex")}`, name: "Unclaimed", plan: "unclaimed", members: [`token:${id}`], revision: 0,
-      monitors: [], channels: [], limit: 3, alerts: [], backtest: {}, notRunning: {}, feedback: [],
+      monitors: [], channels: [], limit: UNCLAIMED_LIMIT, alerts: [], backtest: {}, notRunning: {}, feedback: [],
       claimBy: createdAt + 14 * 86_400_000, deleteAt: createdAt + 30 * 86_400_000,
     };
     teamTokens.set(id, {
@@ -404,9 +430,14 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     }
     t.plan = "personal"; t.limit = 10; t.createdBy = c.email!;
     delete t.claimBy; delete t.deleteAt;
-    t.members.push(c.email!);
+    // The claim cancels every token the account had, as the contract says.
+    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
+    t.members = [...t.members.filter((m) => !m.startsWith("token:")), c.email!];
     setRole(t, c.email!, "owner", null);
-    return { status: 200, body: summary(t, c.email!) };
+    const next = "The token from sign-up is cancelled: a request with it now answers 401, so delete your copy. "
+      + "Go on with the sign-in of the person who claimed the account. For an agent or a CI job that runs without them, "
+      + `the owner issues a new token: POST /v1/teams/${t.slug}/tokens.`;
+    return { status: 200, body: { ...summary(t, c.email!), signup_token: { revoked: true, next } } };
   });
   route("PATCH", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
@@ -417,6 +448,13 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     t.name = name;
     return { status: 200, body: summary(t, c.email!) };
   });
+  /** Deletes a team with everything it holds; its slug is never used again. */
+  const dropTeam = (t: MockTeam) => {
+    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
+    for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
+    delete state.teams[t.slug];
+    deletedSlugs.add(t.slug);
+  };
   route("DELETE", "/v1/teams/{team}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
     owner(t, c, "delete the team");
@@ -432,10 +470,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         : subscribed ? "the team has a live subscription; cancel it in the billing portal first"
           : "an upgrade is in progress; let it finish first");
     }
-    for (const [id, tok] of teamTokens) if (tok.team === t.slug) { teamTokens.delete(id); accessTokens.delete(tok.token); }
-    for (const [id, inv] of invites) if (inv.team === t.slug) invites.delete(id);
-    delete state.teams[t.slug];
-    deletedSlugs.add(t.slug);
+    dropTeam(t);
     return { status: 204 };
   });
   route("GET", "/v1/teams/{team}/members", true, (c) => {
@@ -527,7 +562,7 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     if (typeof secret !== "string" || !secret) throw new ApiError("validation_failed", "secret is required");
     if (t.channels.some((ch) => ch.name === name)) throw new ApiError("validation_failed", `channel ${name} already exists`);
     t.channels.push({ name, type, secret });
-    return { status: 201, body: { name, type } };
+    return { status: 201, body: { name, type, ...(type === "webhook" ? { signing_key: `dwk_${randomBytes(32).toString("base64url")}` } : {}) } };
   });
   route("DELETE", "/v1/teams/{team}/channels/{name}", true, (c) => {
     const t = teamFor(c.email!, decodeURIComponent(c.params[0]));
@@ -630,6 +665,8 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       t.monitors = next;
       t.revision += 1;
       t.notRunning = {};
+      delete t.pending;
+      delete t.compiledAt;
       for (const [id, p] of plans) if (p.team === t.slug) plans.delete(id);
     }
     return { status: 200, body: { team: t.slug, revision: t.revision, monitors: t.monitors } };
@@ -641,8 +678,11 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
       const mine = t.alerts.filter((a) => a.monitor === m.name);
       const last = mine.map((a) => a.at).sort().at(-1) ?? null;
       const reason = m.enabled && Object.hasOwn(t.notRunning, m.name) ? t.notRunning[m.name] : undefined;
-      return { name: m.name, enabled: m.enabled, state: !m.enabled ? "paused" : reason !== undefined ? "not_running" : "active",
-        ...(reason !== undefined ? { reason } : {}), last_alert_at: last,
+      const pending = m.enabled && reason === undefined && t.pending && Object.hasOwn(t.pending, m.name) ? t.pending[m.name] : undefined;
+      return { name: m.name, enabled: m.enabled,
+        state: !m.enabled ? "paused" : reason !== undefined ? "not_running" : pending !== undefined ? "pending" : "active",
+        ...(reason !== undefined ? { reason } : pending ? { reason: pending } : {}),
+        ...(t.compiledAt !== undefined ? { compiled_at: t.compiledAt } : {}), last_alert_at: last,
         alerts_24h: mine.filter((a) => Date.parse(a.at) >= day).length };
     }) } };
   });
@@ -667,12 +707,20 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return submitFeedback((t.feedback ??= []), c.body, state.users[c.email!].id, now(), t.plan === "unclaimed");
   });
 
-  // Paid-plan upgrades.
+  // Paid-plan upgrades, and account deletion, which cancels them.
   const stripe = new FakeStripe();
   const webhookSecret = "whsec_mock_" + randomBytes(16).toString("hex");
   let billingOn = opts.billing ?? true;
   const billing = createBilling({ stripe, secret: webhookSecret, now, findTeam, enabled: () => billingOn });
   route("GET", "/v1/plans", true, () => billing.plans());
+  // Public reads: no token, and the same answer for everyone.
+  const publicRead = (path: string, document: (info: PublicInfo) => unknown) => route("GET", path, false, () => ({
+    status: 200, headers: PUBLIC_CACHE,
+    body: document({ url, networks: SCHEMA.networks, signup: maxUnclaimed > 0, billing: billingOn }),
+  }));
+  publicRead("/", indexDocument);
+  publicRead("/openapi.json", openapiDocument);
+  publicRead("/plans", plansDocument);
   route("POST", "/v1/teams/{team}/upgrade", true, (c) => {
     const t = teamParam(c);
     if (t.plan === "unclaimed") throw new ApiError("validation_failed", "an unclaimed team cannot upgrade; claim it first with dalmatian claim");
@@ -685,6 +733,40 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
     return billing.portal(t);
   });
   route("POST", "/webhooks/stripe", false, (c) => billing.webhook(c.raw, c.headers["stripe-signature"] as string | undefined), true);
+
+  // Account deletion, with the API's checks in the API's order, all before anything is written. Left out: the 503 of a
+  // deployment that cannot delete sign-ins, and a failure partway (500), which the CLI's tests answer themselves.
+  route("DELETE", "/v1/me", true, (c) => {
+    person(c, "close an account");
+    const { confirm, cancel_subscription, ...extra } = c.body ?? {};
+    noExtra(extra);
+    if (confirm !== undefined && typeof confirm !== "string") throw new ApiError("validation_failed", "confirm must be a string");
+    if (cancel_subscription !== undefined && typeof cancel_subscription !== "boolean") throw new ApiError("validation_failed", "cancel_subscription must be a boolean");
+    const me = c.email!, userId = state.users[me].id, personal = personalSlug(userId);
+    if (confirm !== personal) throw new ApiError("confirmation_required", `to close the account, send confirm with your personal team's slug, ${personal}`);
+    const mine = Object.values(state.teams).filter((t) => live(t) && t.members.includes(me));
+    const alone = (t: MockTeam) => t.members.every((m) => m === me || m.startsWith("token:"));
+    const remove = mine.filter(alone), leave = mine.filter((t) => !alone(t));
+    const refuse = (code: string, teams: MockTeam[], message: (slugs: string) => string) => {
+      const slugs = teams.map((t) => t.slug);
+      if (slugs.length) throw new ApiError(code, message(slugs.join(", ")), { teams: slugs });
+    };
+    refuse("last_owner", leave.filter((t) => lastOwner(t, me)), (s) => `you are the last owner of ${s}, which other people belong to; make another member an owner, or remove the other members, first`);
+    refuse("team_not_empty", remove.filter((t) => t.monitors.length || billing.upgrading(t)), (s) => `${s}: the team has monitors or an upgrade in progress`);
+    if (remove.some((t) => t.billing) && !billing.enabled()) return { status: 503, body: { error: { code: "internal", message: BILLING_OFF_MESSAGE } } };
+    if (cancel_subscription !== true) {
+      refuse("subscription_active", remove.filter((t) => billing.unended(t).length), (s) => `closing the account cancels the subscription on ${s} now, with no refund, and the rest of the paid period is lost; send cancel_subscription: true to go ahead`);
+    }
+    for (const t of remove) { billing.endAll(t); dropTeam(t); }
+    for (const t of leave) {
+      t.feedback = t.feedback?.filter((f) => f.submitted_by !== userId);
+      t.members = t.members.filter((m) => m !== me);
+      if (t.roles) delete t.roles[me];
+    }
+    // The sign-in is gone, so nothing can be refreshed; the access token works until it expires.
+    for (const [rt, email] of refreshTokens) if (email === me) refreshTokens.delete(rt);
+    return { status: 204 };
+  });
 
   const oauth = (status: number, body: unknown): Reply => ({ status, body });
   const oauthErr = (error: string) => oauth(400, { error });
@@ -729,11 +811,15 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    // Leading slashes count as one, as in the API; `//x` would otherwise be read as a host, and `//` as no URL at all.
+    const target = new URL("http://x/" + (req.url ?? "").replace(/^[/\\]+/, ""));
+    const path = target.pathname;
     const send = (status: number, body: unknown, template = path, headers: Record<string, string> = {}) => {
       seen.add(`${method} ${template} ${status}`);
-      res.writeHead(status, body === undefined ? headers : { ...headers, "content-type": "application/json" });
-      res.end(body === undefined ? undefined : JSON.stringify(body));
+      const text = body === undefined ? undefined : JSON.stringify(body);
+      // Node sends no body for HEAD; the length is still the one GET has.
+      res.writeHead(status, text === undefined ? headers : { ...headers, "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) });
+      res.end(text);
     };
     try {
       const bytes = await readBody(req);
@@ -758,9 +844,12 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
         const r = await oauthRoutes(method, path, new URLSearchParams(raw));
         return r ? send(r.status, r.body) : send(404, { error: "not_found" });
       }
-      const match = routes.map((r) => ({ r, m: r.method === method ? r.re.exec(path) : null })).find((x) => x.m);
+      const publicPath = PUBLIC_READS.has(path);
+      if (publicPath && method === "OPTIONS") return send(204, undefined, path, PREFLIGHT);
+      const routed = publicPath && method === "HEAD" ? "GET" : method;
+      const match = routes.map((r) => ({ r, m: r.method === routed ? r.re.exec(path) : null })).find((x) => x.m);
       let reply: Reply;
-      if (!match) reply = { status: 404, body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
+      if (!match) reply = { status: 404, headers: noRouteHeaders(method, path, req.headers), body: { error: { code: "not_found", message: `no route ${method} ${path}` } } };
       else {
         const { r, m } = match;
         // Like the API, the mock accepts the optional usage headers on any route and never fails a request over them.
@@ -775,24 +864,24 @@ export async function startMock(opts: MockOptions = {}): Promise<MockHandle> {
             email = entry.email;
           }
           let body: any;
-          if (raw && !r.rawBody && (r.method === "POST" || r.method === "PUT" || r.method === "PATCH")) {
+          if (raw && !r.rawBody && r.method !== "GET") {
             // The API refuses an oversized body before parsing it.
             if (bytes.length > MAX_BODY_BYTES) throw new ApiError("validation_failed", `body exceeds ${MAX_BODY_BYTES} bytes`);
             try { body = JSON.parse(raw); } catch { throw new ApiError("validation_failed", "body is not valid JSON"); }
           }
-          reply = r.handler({ ip: req.socket.remoteAddress ?? "", params: m!.slice(1), body, raw: bytes, email, query: new URL(req.url ?? "/", "http://x").searchParams, headers: req.headers });
+          reply = r.handler({ ip: req.socket.remoteAddress ?? "", params: m!.slice(1), body, raw: bytes, email, query: target.searchParams, headers: req.headers });
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           reply = { status: STATUS[e.code], headers: e.headers, body: { error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) } } };
         }
         try {
-          assertMatchesContract(method, r.template, reply.status, reply.body);
+          assertMatchesContract(routed, r.template, reply.status, reply.body);
         } catch (e) {
           return send(500, { error: { code: "internal", message: (e as Error).message } }, r.template);
         }
-        return send(reply.status, reply.body, r.template, reply.headers);
+        return send(reply.status, reply.body, r.template, publicPath ? { ...reply.headers, ...CORS } : reply.headers);
       }
-      send(reply.status, reply.body);
+      send(reply.status, reply.body, path, reply.headers);
     } catch (e) {
       send(500, { error: { code: "internal", message: (e as Error).message } });
     }

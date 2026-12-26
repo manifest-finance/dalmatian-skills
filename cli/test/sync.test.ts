@@ -82,6 +82,18 @@ test("a validation error's monitor, field and message each stay on their own lin
   } finally { globalThis.fetch = real; }
 });
 
+test("apply says to confirm the compile with status, and --json output is unchanged", async () => {
+  write(ctx, FILE(0, M("A"))); assert.equal(await ctx.dalmatian("plan"), 0);
+  assert.equal(await ctx.dalmatian("apply"), 0);
+  assert.equal(ctx.out(), `applied; revision 1\nrun "dalmatian status" to confirm the monitors are compiled (pending until then)\n`);
+  write(ctx, FILE(1, M("A"), M("B"))); assert.equal(await ctx.dalmatian("plan", "--file", "dalmatian.yaml"), 0, ctx.err());
+  assert.equal(await ctx.dalmatian("apply", "--file", "dalmatian.yaml"), 0, ctx.err());
+  assert.match(ctx.out(), /\nrun "dalmatian status --file dalmatian\.yaml" to confirm/);
+  write(ctx, FILE(2, M("A"), M("B"), M("C"))); assert.equal(await ctx.dalmatian("plan"), 0);
+  assert.equal(await ctx.dalmatian("apply", "--json"), 0, ctx.err());
+  assert.deepEqual(JSON.parse(ctx.out()), { applied: true, revision: 3 });
+});
+
 test("apply without a prior plan is plan_required", async () => {
   write(ctx, FILE(0, M("A"))); assert.equal(await ctx.dalmatian("apply"), EXIT.plan_required);
   assert.equal(server().monitors.length, 0);
@@ -228,9 +240,20 @@ test("re-planning a shared file after another session changed it shows a differe
 
 test("over the limit: plan says it does not fit and apply is quota_exceeded", async () => {
   server().limit = 1; write(ctx, FILE(0, M("A"), M("B")));
-  assert.equal(await ctx.dalmatian("plan"), 0);
+  assert.equal(await ctx.dalmatian("plan", "--json"), EXIT.quota_exceeded);
+  assert.equal(JSON.parse(ctx.out()).fits, false);
+  assert.equal(await ctx.dalmatian("plan"), EXIT.quota_exceeded);
   assert.match(ctx.out(), /monitors: 0 -> 2 of 1/); assert.match(ctx.out(), /does not fit the team's monitor limit; to raise the limit, see the plans with dalmatian plans, then run: dalmatian upgrade --plan <plan>\n$/);
   assert.equal(await ctx.dalmatian("apply"), EXIT.quota_exceeded);
+});
+
+test("a plan shows each new monitor's severity, contracts and channels, and flags one that notifies nobody", async () => {
+  const two = ["0x" + "1".repeat(40), "0x" + "2".repeat(40)];
+  write(ctx, FILE(0, M("A", { channels: [], severity: "HIGH" }), M("B", { address: undefined, addresses: two, channels: [] }), M("C", { enabled: false })));
+  assert.equal(await ctx.dalmatian("plan"), 0, ctx.err());
+  assert.match(ctx.out(), /\+ create A\n    HIGH, contract 0x[0-9a-fA-F]{40} on ethereum_mainnet, NO CHANNEL: nobody is notified\n/);
+  assert.match(ctx.out(), /\+ create B\n    \w+, 2 contracts on ethereum_mainnet, NO CHANNEL/);
+  assert.match(ctx.out(), /\+ create C\n    .*, paused, no alerts\n/);
 });
 
 test("an update lists its changed fields", async () => {
